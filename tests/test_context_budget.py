@@ -97,3 +97,12 @@ def test_trim_limit_must_be_non_negative_integer():
     manager = ContextBudgetManager()
     with pytest.raises(ValueError):
         manager.trim_ephemeral([], input_limit=-1)
+
+
+def test_output_reserve_is_capped_for_tiny_context_windows():
+    budget = ContextBudgetManager().budget(
+        context_window=512,
+        parameter_billions=3,
+    )
+    assert budget.output_reserve + budget.safety_margin < budget.working_limit
+    assert budget.input_limit >= 1
