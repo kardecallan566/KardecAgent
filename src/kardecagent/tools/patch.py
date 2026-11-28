@@ -254,11 +254,20 @@ def apply_unified_patch(root: Path, patch: str) -> PatchResult:
             for path in reversed(committed):
                 try:
                     current = fs.safe_path(path)
+                    original = originals[path]
+                    desired = prepared[path]
+                    # Never roll back over a concurrent external edit. Only
+                    # reverse a path if the committed desired state is still
+                    # present on disk.
+                    if desired is None:
+                        if current.exists():
+                            continue
+                    elif not current.is_file() or current.read_bytes() != desired.encode("utf-8"):
+                        continue
                     current_digest = (
                         hashlib.sha256(current.read_bytes()).hexdigest()
                         if current.is_file() and not current.is_symlink() else None
                     )
-                    original = originals[path]
                     if original is None:
                         if current.exists():
                             fs.delete_file(path, expected_sha256=current_digest)
