@@ -746,7 +746,7 @@ def test_agent_executes_full_existing_file_replacement_and_reads_back(tmp_path: 
 
     result = loop.execute_approved_plan(tmp_path, "Replace the code in loucura.py with the calculator", plan, make_state(tmp_path))
 
-    assert result.status is TaskStatus.COMPLETED, [(e.event_type, e.message, e.data) for e in result.events]
+    assert result.status is TaskStatus.COMPLETED, next((e.data.get("verification") for e in result.events if e.event_type == "verification"), [(e.event_type, e.message) for e in result.events[-10:]])
     assert target.read_text(encoding="utf-8") == calculator
     assert any(event.event_type == "tool_result" and event.data.get("tool") == "write_file" for event in result.events)
     assert any(event.event_type == "tool_result" and event.data.get("tool") == "read_file" for event in result.events)
