@@ -105,6 +105,15 @@ class AgentLoop:
         messages = list(base_messages)
         for _ in range(min(2, self.settings.max_iterations)):
             response = self.llm.chat(messages)
+            raw_response = getattr(response, "raw", {}) or {}
+            context_budget = raw_response.get("_kardecagent_context_budget") if isinstance(raw_response, dict) else None
+            if isinstance(context_budget, dict):
+                state.record(
+                    "context_budget_measured",
+                    "Context budget measured for the planning request.",
+                    phase="planning",
+                    **context_budget,
+                )
             state.record("plan_response", response.content)
             plan = None
             try:
