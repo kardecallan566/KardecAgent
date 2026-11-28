@@ -1,7 +1,7 @@
 import pytest
 from kardecagent.llm.cleaner import extract_json_payload
 from kardecagent.agent.tools_schema import ToolCallError, parse_tool_call
-def test_valid(): assert parse_tool_call('{"tool":"read_file","arguments":{"path":"a.py"}}').tool == 'read_file'
+def test_valid(): assert parse_tool_call('{"tool":"read_file","arguments":{"path":"a.py"},"plan_step":1}').tool == 'read_file'
 def test_unknown_tool():
     with pytest.raises(ToolCallError, match='unknown tool'): parse_tool_call('{"tool":"bad","arguments":{}}')
 def test_missing_arg():
@@ -101,7 +101,7 @@ def test_arguments_json_string_is_normalized_to_object():
 
 
 def test_arguments_nested_object_is_unwrapped():
-    action = parse_tool_call('{"tool":"read_file","arguments":{"arguments":{"path":"a.py"}}}')
+    action = parse_tool_call('{"tool":"read_file","arguments":{"arguments":{"path":"a.py"}},"plan_step":1}')
     assert action.arguments == {"path": "a.py"}
 
 
