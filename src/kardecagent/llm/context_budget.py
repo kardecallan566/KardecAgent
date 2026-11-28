@@ -36,6 +36,15 @@ class ContextBudgetManager:
     output_reserve: int = 1024
     safety_ratio: float = 0.10
     tokenizer: TokenCounter | None = None
+    source_budgets: dict[str, int] = field(default_factory=lambda: {
+        "project_files": 1200,
+        "conversation_history": 900,
+        "available_skills": 400,
+        "project_memory": 1000,
+        "project_brief": 1000,
+        "project_map": 500,
+        "active_editor": 1200,
+    })
     _last_measurement: ContextMeasurement | None = field(default=None, init=False)
 
     @staticmethod
@@ -144,6 +153,92 @@ class ContextBudgetManager:
         )
         self._last_measurement = result
         return result
+
+    def trim_structured_context(
+        self,
+        messages: list[dict[str, Any]],
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Apply source-specific budgets to optional project-context lists.
+
+        Conversation history is trimmed oldest-first; ranked project paths and
+        skill metadata are trimmed from the tail. Approved project memory,
+        project brief, project map and active-editor context are protected:
+        their overages are reported, never silently discarded.
+        """
+        result = [dict(message) for message in messages]
+        reports: list[dict[str, Any]] = []
+        context_keys = {
+            "project_files", "conversation_history", "available_skills",
+            "project_memory", "project_brief", "project_map", "active_editor",
+        }
+        trim_from_front = {"conversation_history"}
+
+        for message_index, message in enumerate(result):
+            if message.get("role") != "user" or not isinstance(message.get("content"), str):
+                continue
+            try:
+                payload = __import__("json").loads(message["content"])
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(payload, dict) or not (context_keys & set(payload)):
+                continue
+
+            source_report: dict[str, Any] = {}
+            changed = False
+            for source, limit in self.source_budgets.items():
+                if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+                    raise ValueError(f"source budget for {source} must be a non-negative integer")
+                if source not in payload:
+                    continue
+
+                value = payload[source]
+                before_tokens, count_kind = self.count_text(
+                    __import__("json").dumps(value, ensure_ascii=False, separators=(",", ":"))
+                )
+                removed_items = 0
+                trim_allowed = source in {"project_files", "conversation_history", "available_skills"}
+                if trim_allowed and isinstance(value, list):
+                    retained = list(value)
+                    while len(retained) > 1:
+                        current_tokens, _ = self.count_text(
+                            __import__("json").dumps(retained, ensure_ascii=False, separators=(",", ":"))
+                        )
+                        if current_tokens <= limit:
+                            break
+                        if source in trim_from_front:
+                            retained.pop(0)
+                        else:
+                            retained.pop()
+                        removed_items += 1
+                    if removed_items:
+                        payload[source] = retained
+                        changed = True
+
+                after_value = payload[source]
+                after_tokens, after_kind = self.count_text(
+                    __import__("json").dumps(after_value, ensure_ascii=False, separators=(",", ":"))
+                )
+                source_report[source] = {
+                    "budget_tokens": limit,
+                    "before_tokens": before_tokens,
+                    "after_tokens": after_tokens,
+                    "removed_items": removed_items,
+                    "trimmed": removed_items > 0,
+                    "overflow_tokens": max(0, after_tokens - limit),
+                    "count_kind": "exact" if count_kind == after_kind == "exact" else "estimated",
+                    "policy": (
+                        "oldest_first" if source == "conversation_history"
+                        else "relevance_order_prefix" if source in {"project_files", "available_skills"}
+                        else "preserve_and_report_overflow"
+                    ),
+                }
+
+            if source_report:
+                reports.append({"message_index": message_index, "sources": source_report})
+            if changed:
+                message["content"] = __import__("json").dumps(payload, ensure_ascii=False)
+
+        return result, reports
 
     def trim_ephemeral(
         self,
