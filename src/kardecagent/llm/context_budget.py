@@ -158,6 +158,8 @@ class ContextBudgetManager:
     def trim_structured_context(
         self,
         messages: list[dict[str, Any]],
+        *,
+        input_limit: int | None = None,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Apply source-specific budgets to optional project-context lists.
 
@@ -166,8 +168,17 @@ class ContextBudgetManager:
         project brief, project map and active-editor context are protected:
         their overages are reported, never silently discarded.
         """
+        if input_limit is not None and (
+            isinstance(input_limit, bool) or not isinstance(input_limit, int) or input_limit < 0
+        ):
+            raise ValueError("input_limit must be a non-negative integer or None")
         result = [dict(message) for message in messages]
         reports: list[dict[str, Any]] = []
+        source_shares = {
+            "project_files": 0.25,
+            "conversation_history": 0.20,
+            "available_skills": 0.10,
+        }
         context_keys = {
             "project_files", "conversation_history", "available_skills",
             "project_memory", "project_brief", "project_map", "active_editor",
@@ -186,11 +197,15 @@ class ContextBudgetManager:
 
             source_report: dict[str, Any] = {}
             changed = False
-            for source, limit in self.source_budgets.items():
-                if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+            for source, configured_limit in self.source_budgets.items():
+                if isinstance(configured_limit, bool) or not isinstance(configured_limit, int) or configured_limit < 0:
                     raise ValueError(f"source budget for {source} must be a non-negative integer")
                 if source not in payload:
                     continue
+                share = source_shares.get(source)
+                limit = configured_limit
+                if input_limit is not None and share is not None:
+                    limit = min(configured_limit, max(1, int(input_limit * share)))
 
                 value = payload[source]
                 before_tokens, count_kind = self.count_text(
@@ -221,6 +236,8 @@ class ContextBudgetManager:
                 )
                 source_report[source] = {
                     "budget_tokens": limit,
+                    "configured_budget_tokens": configured_limit,
+                    "input_limit_share": share,
                     "before_tokens": before_tokens,
                     "after_tokens": after_tokens,
                     "removed_items": removed_items,
