@@ -355,6 +355,7 @@ class Orchestrator:
         skill_prompt_sections: list[str] | None = None,
         skill_catalog: SkillCatalog | None = None,
         skill_approval_callback: Callable[[tuple[str, ...]], bool] | None = None,
+        model_switch_approval_callback: Callable[[ModelSwitchRequest], bool] | None = None,
         parallelism_limit: int | None = None,
     ) -> TaskBoard:
         """Execute approved subtasks with bounded adaptive scheduling and per-subtask Skill consent."""
