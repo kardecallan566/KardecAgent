@@ -42,8 +42,9 @@ class ContextBudgetManager:
     def estimate_tokens(text: str) -> int:
         if not text:
             return 0
-        # Conservative fallback, not a substitute for a model-compatible tokenizer.
-        return max(1, ceil(len(text) / 3))
+        # UTF-8 byte length is a deliberately high fallback bound when tokenizer
+        # identity is unknown; it is still labelled estimated, never exact.
+        return max(1, len(text.encode("utf-8")))
 
     def count_text(self, text: str) -> tuple[int, str]:
         if self.tokenizer is None:
@@ -76,6 +77,8 @@ class ContextBudgetManager:
         parameter_billions: float | None = None,
         output_reserve: int | None = None,
     ) -> ContextBudget:
+        if not isinstance(self.safety_ratio, (int, float)) or not isfinite(self.safety_ratio) or not 0 <= self.safety_ratio < 1:
+            raise ValueError("safety_ratio must be between 0 (inclusive) and 1 (exclusive)")
         if parameter_billions is not None and (
             isinstance(parameter_billions, bool)
             or not isinstance(parameter_billions, (int, float))
