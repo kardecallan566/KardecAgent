@@ -590,6 +590,7 @@ class Orchestrator:
                 persistence_callback=persist_subtask_progress,
                 resume_step=max(1, requested_resume_step),
             )
+            persist_subtask_progress(result_state, subplan)
             if result_state.status.value != "completed":
                 failure_status = result_state.status.value
                 failure = diagnose_failure(
@@ -696,6 +697,7 @@ class Orchestrator:
                         persistence_callback=persist_subtask_progress,
                         resume_step=recovery.resume_step,
                     )
+                    persist_subtask_progress(result_state, subplan)
                     summary = (
                         "Subtask retry completed and verified."
                         if result_state.status is TaskStatus.COMPLETED
