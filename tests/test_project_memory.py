@@ -113,8 +113,7 @@ def test_project_memory_uses_memory_json_and_reads_legacy_filename(tmp_path: Pat
 
 def test_memory_catalog_lists_and_forgets_user_and_project_records(tmp_path: Path):
     profile = tmp_path / "profile"
-    store = ProjectMemoryStore(tmp_path / "workspace")
-    store.record_approved_plan(
+    ProjectMemoryStore(tmp_path / "workspace").record_approved_plan(
         "Build project",
         {"delivery_requirements": ["Preserve keyboard navigation"]},
         SimpleNamespace(steps=("Implement navigation",), completion_criteria=("Keyboard works",)),
