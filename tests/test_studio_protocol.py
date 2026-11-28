@@ -596,3 +596,113 @@ def test_run_stdio_rejects_task_delete_outside_active_workspace(monkeypatch, tmp
     rejected = next(item for item in messages if item.get("command_id") == "delete-outside")
     assert rejected["type"] == "command.rejected"
     assert "active runtime workspace" in rejected["reason"]
+
+
+
+def _restore_protocol_record(before: bytes | None, after: bytes | None) -> dict:
+    import base64
+    import hashlib
+
+    return {
+        "path": "sample.py",
+        "exists_before": before is not None,
+        "exists_after": after is not None,
+        "before_data_b64": base64.b64encode(before).decode("ascii") if before is not None else None,
+        "sha256_before": hashlib.sha256(before).hexdigest() if before is not None else None,
+        "sha256_after": hashlib.sha256(after).hexdigest() if after is not None else None,
+    }
+
+
+def test_studio_restore_preview_is_read_only_and_returns_diff(monkeypatch, tmp_path):
+    target = tmp_path / "sample.py"
+    target.write_bytes(b"value = 2\n")
+    command = {
+        "type": "files.restore.preview",
+        "schema_version": 1,
+        "command_id": "restore-preview-command",
+        "payload": {"project_root": str(tmp_path), "change": _restore_protocol_record(b"value = 1\n", b"value = 2\n")},
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    class FakeAgent:
+        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0)
+
+    assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    response = next(item for item in messages if item["type"] == "files.restore.preview.response")
+    assert response["payload"]["available"] is True
+    assert response["payload"]["can_restore"] is True
+    assert "+value = 1" in response["payload"]["diff"]
+    assert target.read_bytes() == b"value = 2\n"
+
+
+def test_studio_restore_apply_requires_valid_preview_and_updates_file(monkeypatch, tmp_path):
+    target = tmp_path / "sample.py"
+    target.write_bytes(b"value = 2\n")
+    record = _restore_protocol_record(b"value = 1\n", b"value = 2\n")
+    commands = [
+        {"type": "files.restore.preview", "schema_version": 1, "command_id": "restore-preview", "payload": {"project_root": str(tmp_path), "change": record}},
+        {"type": "files.restore.apply", "schema_version": 1, "command_id": "restore-apply", "payload": {"project_root": str(tmp_path), "preview_id": "restore-preview-token", "approved": True}},
+    ]
+    monkeypatch.setattr(studio_protocol.uuid, "uuid4", lambda: "restore-preview-token")
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO("".join(json.dumps(item) + "\n" for item in commands)))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    class FakeAgent:
+        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0)
+
+    assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    response = next(item for item in messages if item["type"] == "files.restore.apply.response")
+    assert response["payload"]["available"] is True
+    assert response["payload"]["restored"] is True
+    assert response["payload"]["undo_id"]
+    assert target.read_bytes() == b"value = 1\n"
+
+
+def test_studio_restore_rejects_external_modification(monkeypatch, tmp_path):
+    target = tmp_path / "sample.py"
+    target.write_bytes(b"user edit\n")
+    command = {
+        "type": "files.restore.preview",
+        "schema_version": 1,
+        "command_id": "restore-conflict",
+        "payload": {"project_root": str(tmp_path), "change": _restore_protocol_record(b"old\n", b"agent version\n")},
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    class FakeAgent:
+        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0)
+
+    assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    response = next(item for item in messages if item["type"] == "files.restore.preview.response")
+    assert response["payload"]["conflict"] is True
+    assert response["payload"]["can_restore"] is False
+    assert target.read_bytes() == b"user edit\n"
+
+
+def test_studio_restore_rejects_workspace_mismatch(monkeypatch, tmp_path):
+    command = {
+        "type": "files.restore.preview",
+        "schema_version": 1,
+        "command_id": "restore-outside",
+        "payload": {"project_root": str(tmp_path / "other"), "change": _restore_protocol_record(b"old", b"new")},
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    class FakeAgent:
+        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0)
+
+    assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    response = next(item for item in messages if item["type"] == "files.restore.preview.response")
+    assert response["payload"]["available"] is False
+    assert "active runtime workspace" in response["payload"]["message"]
