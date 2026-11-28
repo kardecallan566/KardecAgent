@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 from math import isfinite
 from typing import Any, Callable, Iterable, Mapping
 
@@ -177,7 +178,7 @@ class ContextBudgetManager:
             if message.get("role") != "user" or not isinstance(message.get("content"), str):
                 continue
             try:
-                payload = __import__("json").loads(message["content"])
+                payload = json.loads(message["content"])
             except (TypeError, ValueError):
                 continue
             if not isinstance(payload, dict) or not (context_keys & set(payload)):
@@ -193,7 +194,7 @@ class ContextBudgetManager:
 
                 value = payload[source]
                 before_tokens, count_kind = self.count_text(
-                    __import__("json").dumps(value, ensure_ascii=False, separators=(",", ":"))
+                    json.dumps(value, ensure_ascii=False, separators=(",", ":"))
                 )
                 removed_items = 0
                 trim_allowed = source in {"project_files", "conversation_history", "available_skills"}
@@ -201,7 +202,7 @@ class ContextBudgetManager:
                     retained = list(value)
                     while len(retained) > 1:
                         current_tokens, _ = self.count_text(
-                            __import__("json").dumps(retained, ensure_ascii=False, separators=(",", ":"))
+                            json.dumps(retained, ensure_ascii=False, separators=(",", ":"))
                         )
                         if current_tokens <= limit:
                             break
@@ -216,7 +217,7 @@ class ContextBudgetManager:
 
                 after_value = payload[source]
                 after_tokens, after_kind = self.count_text(
-                    __import__("json").dumps(after_value, ensure_ascii=False, separators=(",", ":"))
+                    json.dumps(after_value, ensure_ascii=False, separators=(",", ":"))
                 )
                 source_report[source] = {
                     "budget_tokens": limit,
@@ -236,7 +237,7 @@ class ContextBudgetManager:
             if source_report:
                 reports.append({"message_index": message_index, "sources": source_report})
             if changed:
-                message["content"] = __import__("json").dumps(payload, ensure_ascii=False)
+                message["content"] = json.dumps(payload, ensure_ascii=False)
 
         return result, reports
 
