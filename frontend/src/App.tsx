@@ -533,18 +533,20 @@ function App() {
         setRestoreUndo({ undo_id: result.undo_id, path: result.path });
         setRestoreNotice("Versão anterior restaurada com sucesso: " + result.path);
         setProjectTreeRevision(value => value + 1);
-        if (openedPath === result.path) {
+        if (result.exists_after === false) {
+          setOpenTabs(tabs => tabs.filter(tab => tab.path !== result.path));
+          if (openedPath === result.path) { setOpenedPath(null); setFileContent(""); setFileDirty(false); }
+        } else if (openTabs.some(tab => tab.path === result.path)) {
           void invoke<string>("read_project_file", { projectRoot, filePath: result.path }).then(content => {
-            setFileContent(content);
-            setFileDirty(false);
             setOpenTabs(tabs => tabs.map(tab => tab.path === result.path ? { ...tab, content, dirty: false } : tab));
+            if (openedPath === result.path) { setFileContent(content); setFileDirty(false); }
           }).catch(error => setRestoreNotice("Arquivo restaurado; falha ao atualizar o editor: " + String(error)));
         }
         return;
       }
       if (message.type === "files.restore.undo.response") {
         setRestoreBusyPath(null);
-        const result = message.payload as { available?: boolean; restored?: boolean; path?: string; message?: string } | undefined;
+        const result = message.payload as { available?: boolean; restored?: boolean; path?: string; exists_after?: boolean; message?: string } | undefined;
         if (!result?.available || !result.restored || !result.path) {
           setRestoreNotice(result?.message || "Não foi possível desfazer a restauração.");
           return;
@@ -552,11 +554,13 @@ function App() {
         setRestoreUndo(null);
         setRestoreNotice("Restauração desfeita: " + result.path);
         setProjectTreeRevision(value => value + 1);
-        if (openedPath === result.path) {
+        if (result.exists_after === false) {
+          setOpenTabs(tabs => tabs.filter(tab => tab.path !== result.path));
+          if (openedPath === result.path) { setOpenedPath(null); setFileContent(""); setFileDirty(false); }
+        } else if (openTabs.some(tab => tab.path === result.path)) {
           void invoke<string>("read_project_file", { projectRoot, filePath: result.path }).then(content => {
-            setFileContent(content);
-            setFileDirty(false);
             setOpenTabs(tabs => tabs.map(tab => tab.path === result.path ? { ...tab, content, dirty: false } : tab));
+            if (openedPath === result.path) { setFileContent(content); setFileDirty(false); }
           }).catch(error => setRestoreNotice("Alteração desfeita; falha ao atualizar o editor: " + String(error)));
         }
         return;
@@ -1081,6 +1085,10 @@ function App() {
 
   function requestFileRestore(change: RuntimeFileChange) {
     if (!projectRoot || runtimeStatus !== "online" || restoreBusyPath) return;
+    if (openTabs.some(tab => tab.path === change.path && tab.dirty) || (openedPath === change.path && fileDirty)) {
+      setRestoreNotice("Salve ou descarte as alterações locais deste arquivo antes de solicitar a restauração.");
+      return;
+    }
     const record = runtimeRestoreRecord(runtimeEvents, change.path, change.sha256_after);
     if (!record || typeof record.before_data_b64 !== "string" && record.exists_before === true) {
       setRestoreNotice("O snapshot original desta alteração não está disponível para restauração.");
@@ -1119,6 +1127,10 @@ function App() {
 
   function confirmFileRestore() {
     if (!restorePreview || !projectRoot || restorePreview.conflict || !restorePreview.can_restore) return;
+    if (openTabs.some(tab => tab.path === restorePreview.path && tab.dirty) || (openedPath === restorePreview.path && fileDirty)) {
+      setRestoreNotice("O arquivo recebeu alterações locais enquanto a prévia estava aberta. Salve ou descarte essas alterações e gere uma nova prévia.");
+      return;
+    }
     const commandId = "restore-apply-" + crypto.randomUUID();
     setRestoreBusyPath(restorePreview.path);
     void invoke("send_runtime_command", {
