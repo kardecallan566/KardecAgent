@@ -58,6 +58,39 @@ class OllamaClient:
             raise RuntimeError("Ollama returned non-text content.")
         return OllamaResponse(content=content, raw=data)
 
+
+    def chat_with_tools(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], *, temperature: float = 0.2) -> OllamaResponse:
+        """Use Ollama's native function-calling interface and normalize its first call."""
+        payload = {"model": self.model, "messages": messages, "tools": tools, "stream": False,
+                   "options": {"temperature": temperature, "num_predict": 2048}}
+        response = httpx.post(f"{self.base_url}/api/chat", json=payload, timeout=self.timeout)
+        response.raise_for_status()
+        data = response.json()
+        message = data.get("message") or {}
+        calls = message.get("tool_calls") or []
+        if calls:
+            function = (calls[0].get("function") or {})
+            name = function.get("name")
+            arguments = function.get("arguments", {})
+            if isinstance(arguments, str):
+                try:
+                    arguments = __import__("json").loads(arguments)
+                except ValueError:
+                    arguments = {}
+            if not isinstance(arguments, dict):
+                arguments = {}
+            args = dict(arguments)
+            plan_step = args.pop("plan_step", None)
+            normalized = {"tool": name, "arguments": args}
+            if plan_step is not None:
+                normalized["plan_step"] = plan_step
+            content = __import__("json").dumps(normalized, ensure_ascii=False)
+            return OllamaResponse(content=content, raw=data)
+        content = message.get("content", "")
+        if not isinstance(content, str):
+            raise RuntimeError("Ollama returned non-text content.")
+        return OllamaResponse(content=content, raw=data)
+
     def list_models(self) -> list[dict[str, Any]]:
         response = httpx.get(f"{self.base_url}/api/tags", timeout=self.timeout)
         response.raise_for_status()
