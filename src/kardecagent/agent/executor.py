@@ -25,6 +25,7 @@ from ..tools import (
 )
 from .qa import ProjectQAEngine
 from .plan import ExecutionPlan, PlanError, PlanTracker, parse_plan
+from .step_semantics import classify_steps
 from .security import assess_security, security_requirements_for
 from .security_review import (
     SecurityReviewError, parse_security_review, security_review_instructions,
@@ -654,6 +655,12 @@ class AgentExecutor:
         elif state.status is not TaskStatus.RUNNING:
             raise ValueError(f"cannot execute plan from task status {state.status.value}")
         profile = detect_project(root)
+        semantic_steps = classify_steps(plan.steps)
+        active_semantics = (
+            semantic_steps[tracker.current_step - 1]
+            if not tracker.completed and 1 <= tracker.current_step <= len(semantic_steps)
+            else None
+        )
         execution_context = {
             "task": task,
             "parent_context": context or {},
@@ -666,15 +673,20 @@ class AgentExecutor:
             "security_requirements": plan.security_requirements,
             "scope": list(allowed_scope or ()),
             "plan_progress": tracker.as_dict(),
+            "step_semantics": semantic_steps,
             "active_step": {
                 "number": active_step_number(),
                 "description": active_step_description(),
+                "semantics": active_semantics,
             },
             "resume_step": resume_step,
             "instruction": "Resume from the specified active plan step. Do not redo completed steps unless verification requires it. " +
                            "The active_step is the ONLY step you may execute now. Every mutating action's plan_step MUST exactly equal active_step.number. " +
                            "Never jump to a future step. After gathering concrete evidence for the active step, call complete_step for that exact step number; wait for the executor to advance before acting on the next step. " +
-                           "Do not use meaningless actions such as creating the project root directory. Complete each step with evidence. Never expand scope.",
+                           "Do not use meaningless actions such as creating the project root directory. Complete each step with evidence. Never expand scope. " +
+                           "Follow active_step.semantics.intent and expected_evidence: inspection requires observed facts from read/list/search; analysis requires a reasoned conclusion grounded in evidence; implementation requires changed artifacts and read-back; validation requires actual check results. " +
+                           "Do not treat a successful read as implementation, a proposed command as validation, or a claim as evidence. " +
+                           "Inspection and analysis steps may complete without workspace mutations when their evidence is sufficient.",
         }
         messages = [
             {"role": "system", "content": compose_system_prompt(
