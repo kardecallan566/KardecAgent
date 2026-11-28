@@ -1251,7 +1251,8 @@ class AgentExecutor:
                 result = self._execute_tool(root, action, allowed_scope, state, (context or {}).get("subtask", {}).get("id"))
                 if action.tool in investigation_tools:
                     state.record("investigation_action", "Read-only investigation action recorded.",
-                                 tool=action.tool, key=investigation_key)
+                                 tool=action.tool, key=investigation_key,
+                                 plan_step=action.plan_step)
                 parsed_result = None
                 try:
                     parsed_result = json.loads(result)
@@ -1261,7 +1262,7 @@ class AgentExecutor:
                     parsed_result.get("changed") is False or parsed_result.get("created") is False
                 )
                 state.record("tool_result", f"{action.tool} executed.", tool=action.tool, result=result,
-                             path=action.arguments.get("path"),
+                             path=action.arguments.get("path"), plan_step=action.plan_step,
                              action_signature=self._action_signature(action), no_op=no_op,
                              duration_seconds=round(time.monotonic() - tool_started_at, 3),
                              output_bytes=len(result.encode("utf-8")) if isinstance(result, str) else None,
