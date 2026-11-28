@@ -868,7 +868,8 @@ def test_read_only_inspection_step_can_complete_and_advance(tmp_path: Path):
         ["The file contents were explained"],
     )
     result = loop.execute_approved_plan(
-        tmp_path, "Tell me what is inside loucura.py", plan, make_state(tmp_path)
+        tmp_path, "Tell me what is inside loucura.py", plan, make_state(tmp_path),
+        context={"subtask": {"id": "read-only-inspection-step"}},
     )
     assert result.status is TaskStatus.COMPLETED, [
         (event.event_type, event.message, event.data) for event in result.events[-12:]
