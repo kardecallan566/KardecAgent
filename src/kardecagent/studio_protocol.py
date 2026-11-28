@@ -190,7 +190,7 @@ def _read_message() -> dict:
         raise StudioProtocolError("Command must be a valid JSON object.") from exc
     if not isinstance(message, dict):
         raise StudioProtocolError("Command must be a JSON object.")
-    limit = MAX_SEMANTIC_MESSAGE_BYTES if message.get("type") in {"editor.semantic", "editor.rename.preview", "editor.code_actions"} else (256 * 1024 if message.get("type") == "skills.save" else MAX_MESSAGE_BYTES)
+    limit = MAX_SEMANTIC_MESSAGE_BYTES if message.get("type") in {"editor.semantic", "editor.rename.preview", "editor.code_actions", "files.restore.preview"} else (256 * 1024 if message.get("type") == "skills.save" else MAX_MESSAGE_BYTES)
     if encoded_size > limit:
         raise StudioProtocolError("Command exceeds the 64 KiB protocol limit.")
     return message
@@ -778,10 +778,11 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                               "exists_after": undo_record["exists_after"], "sha256_after": undo_record["sha256_after"]}
                 elif command_type == "files.restore.undo":
                     undo_identifier = payload.get("undo_id")
-                    undo_record = restore_undo_records.pop(undo_identifier, None) if isinstance(undo_identifier, str) else None
+                    undo_record = restore_undo_records.get(undo_identifier) if isinstance(undo_identifier, str) else None
                     if not undo_record:
                         raise ValueError("Undo expired or already used.")
                     restored = restore_file_change(root, undo_record, approved=payload.get("approved") is True)
+                    restore_undo_records.pop(undo_identifier, None)
                     result = {"restored": True, "path": restored["path"]}
                 else:
                     preview_identifier = payload.get("preview_id")
