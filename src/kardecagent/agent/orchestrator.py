@@ -32,6 +32,7 @@ Rules:
 - Never expand the approved scope.
 - Every subtask must map to one or more approved plan steps.
 - Every implementation subtask must declare a non-empty project-relative scope.
+- The project_files list is a bounded sample; project_map describes the full workspace inventory. Never assume omitted paths do not exist; use native list/search tools during execution.
 - Dependencies must be explicit.
 - Independent subtasks may run in parallel only when dependencies and file scopes do not overlap.
 - Return ONLY JSON:
@@ -99,7 +100,10 @@ class Orchestrator:
         inventory: dict | None = None,
     ) -> TaskBoard:
         manager = SubtaskManager(project_root)
-        inventory = inventory or project_inventory(project_root, limit=120)
+        inventory = (
+            inventory if inventory is not None
+            else project_inventory(project_root, limit=120)
+        )
         context = {
             "approved_plan": plan.as_dict(),
             "project_files": inventory["files"],
