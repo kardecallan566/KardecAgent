@@ -136,7 +136,7 @@ def tool_definitions() -> list[dict[str, Any]]:
         for key, expected in {**schema["types"], **schema["optional"]}.items():
             item: dict[str, Any] = {"type": json_types[expected]}
             if expected is list:
-                item["items"] = {"type": "string"}
+                item["items"] = ({"oneOf": [{"type": "string"}, {"type": "object"}]} if name == "finish" and key == "criteria_evidence" else {"type": "string"})
             properties[key] = item
         required = list(schema["required"])
         if name in STEP_REQUIRED_TOOLS:
