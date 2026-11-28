@@ -491,8 +491,12 @@ def test_executor_advances_only_after_explicit_step_completion(tmp_path: Path):
     result = loop.execute_approved_plan(tmp_path, "create counter", plan, make_state(tmp_path))
 
     assert result.status is TaskStatus.COMPLETED, [
-        (event.event_type, event.message, event.data)
-        for event in result.events[-20:]
+        (event.event_type, event.data)
+        for event in result.events
+        if event.event_type in {
+            "semantic_step_evidence", "semantic_step_completion_rejected",
+            "plan_scope_violation", "tool_result", "tool_error",
+        }
     ]
     assert (tmp_path / "teste.py").read_text(encoding="utf-8") == "# counter placeholder\nfor i in range(11):\n    print(i)\n"
     assert [event.data["step"] for event in result.events if event.event_type == "plan_step_completed"] == [1, 2, 3]
