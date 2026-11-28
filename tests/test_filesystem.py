@@ -93,3 +93,30 @@ def test_write_file_rejects_stale_expected_fingerprint(tmp_path: Path):
         fs.write_file("shared.txt", "agent replacement", expected_sha256=expected)
 
     assert fs.read_file("shared.txt") == "external edit"
+
+
+def test_safe_path_rejects_symlinks_even_when_target_is_inside_workspace(tmp_path: Path):
+    fs = ProjectFilesystem(tmp_path)
+    (tmp_path / "real").mkdir()
+    (tmp_path / "real" / "file.txt").write_text("safe", encoding="utf-8")
+    (tmp_path / "alias").symlink_to(tmp_path / "real", target_is_directory=True)
+    with pytest.raises(ValueError, match="Symbolic links"):
+        fs.read_file("alias/file.txt")
+
+
+def test_safe_path_rejects_windows_style_parent_traversal(tmp_path: Path):
+    fs = ProjectFilesystem(tmp_path)
+    with pytest.raises(ValueError, match="escapes"):
+        fs.safe_path(r"..\\outside.txt")
+
+
+def test_delete_file_requires_current_fingerprint(tmp_path: Path):
+    import hashlib
+
+    fs = ProjectFilesystem(tmp_path)
+    fs.write_file("shared.txt", "initial")
+    expected = hashlib.sha256(b"initial").hexdigest()
+    (tmp_path / "shared.txt").write_text("newer user edit", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="changed concurrently"):
+        fs.delete_file("shared.txt", expected_sha256=expected)
+    assert fs.read_file("shared.txt") == "newer user edit"
