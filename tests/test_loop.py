@@ -35,10 +35,11 @@ def test_finish_requires_verification(tmp_path: Path):
     )
     llm = FakeLLM([
         _plan(),
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"tests are present"},"plan_step":1}',
+        '{"tool":"run_checks","arguments":{"kind":"test"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"The project test command completed successfully."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"implemented","criteria_evidence":["pytest passed"]}}',
     ])
-    state = AgentLoop(llm, Settings(max_iterations=3)).run(
+    state = AgentLoop(llm, Settings(max_iterations=4)).run
         tmp_path, "verify task", approval_callback=lambda plan: True
     )
     assert state.status.value == "completed"
@@ -63,8 +64,8 @@ def test_failed_verification_returns_to_model(tmp_path: Path):
                 raise RuntimeError("test model fixture exhausted") from exc
 
     llm = ExhaustingLLM([
-        _plan(),
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"attempted"},"plan_step":1}',
+        _plan(("Analyze the failing test fixture and determine why its assertion fails",)),
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Reviewed the failing fixture and identified the expected behavior and observed assertion mismatch."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":["verified"]}}',
         '{"tool":"finish","arguments":{"reason":"done again","criteria_evidence":["verified"]}}',
     ])
@@ -85,10 +86,11 @@ def test_static_html_finish_is_verified(tmp_path: Path):
     )
     llm = FakeLLM([
         _plan(),
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"HTML created"},"plan_step":1}',
+        '{"tool":"run_checks","arguments":{"kind":"validate"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Static HTML validation passed."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"site implemented","criteria_evidence":["HTML validator passed"]}}',
     ])
-    state = AgentLoop(llm, Settings(max_iterations=3)).run(
+    state = AgentLoop(llm, Settings(max_iterations=4)).run
         tmp_path, "create site", approval_callback=lambda plan: True
     )
     assert state.status.value == "completed"
@@ -202,11 +204,12 @@ def test_finish_requires_evidence_for_every_completion_criterion(tmp_path: Path)
     )
     llm = FakeLLM([
         '{"summary":"Do task","steps":["Finish validation"],"validation":["Run checks"],"risks":[],"completion_criteria":["result is verified","tests pass"]}',
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"implemented"},"plan_step":1}',
+        '{"tool":"run_checks","arguments":{"kind":"validate"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Static HTML validation passed."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":["only one"]}}',
         '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":["validator passed","tests passed"]}}',
     ])
-    state = AgentLoop(llm, Settings(max_iterations=4)).run(
+    state = AgentLoop(llm, Settings(max_iterations=5)).run(
         tmp_path, "create site", approval_callback=lambda plan: True
     )
     assert state.status.value == "completed"
