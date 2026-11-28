@@ -228,7 +228,10 @@ def project_index(root: Path, *, force: bool = False) -> dict:
             node["sample_files"] = sorted(node["sample_files"] + [relative])[:2]
 
     removed_files = max(0, len(previous) - len(files))
-    cache_hit = cache_valid and not force and hashed_files == 0 and removed_files == 0 and unreadable_files == 0
+    cache_hit = (
+        cache_valid and not force and hashed_files == 0
+        and removed_files == 0 and unreadable_files == 0 and symlink_files == 0
+    )
     persisted = cache_hit or _persist_index_cache(cache_path, root, files)
     directory_map = []
     for node in sorted(
