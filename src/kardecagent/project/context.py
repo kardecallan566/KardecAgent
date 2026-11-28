@@ -1,9 +1,13 @@
+from collections import Counter
+import heapq
+import re
 from pathlib import Path
 
 IGNORED_DIRS = {
     ".git", ".hg", ".svn", ".venv", "venv", "node_modules",
     "dist", "build", ".next", ".expo", "__pycache__",
-    ".pytest_cache", ".mypy_cache", ".kardecagent",
+    ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".cache",
+    "coverage", "htmlcov", ".kardecagent",
 }
 
 
@@ -40,12 +44,13 @@ _TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs"}
 _DOC_DIRS = {"docs", "doc", "documentation"}
 
 
-def _path_terms(path: str) -> set[str]:
-    import re
+_PATH_TOKEN = re.compile(r"[a-zA-Z0-9_+-]{2,}")
 
+
+def _path_terms(path: str) -> set[str]:
     return {
         token.casefold()
-        for token in re.findall(r"[a-zA-Z0-9_+-]{2,}", path.replace(".", " "))
+        for token in _PATH_TOKEN.findall(path.replace(".", " "))
     }
 
 
@@ -82,9 +87,6 @@ def project_inventory(
     is relevance-ranked and bounded; omitted paths remain discoverable through
     native list/search tools and are never treated as nonexistent.
     """
-    import re
-    from collections import Counter
-
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
         raise ValueError("limit must be a non-negative integer")
 
@@ -106,7 +108,6 @@ def project_inventory(
 
     # nsmallest keeps memory proportional to the requested context budget,
     # rather than retaining every path in very large repositories.
-    import heapq
     selected = heapq.nsmallest(
         limit,
         (
