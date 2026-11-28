@@ -25,7 +25,7 @@ class ExecutionPlan:
 
     def format_for_review(self) -> str:
         lines = ["PLANO DE EXECUÇÃO", "", self.summary, "", "Etapas:"]
-        lines.extend(f"{i}. [{semantic['intent'].upper()}] {step}\\n   Evidência esperada: {semantic['expected_evidence']}" for i, (step, semantic) in enumerate(zip(self.steps, classify_steps(self.steps)), 1))
+        lines.extend(f"{i}. [{semantic['intent'].upper()}] {step}\n   Evidência esperada: {semantic['expected_evidence']}" for i, (step, semantic) in enumerate(zip(self.steps, classify_steps(self.steps)), 1))
         lines.append("")
         lines.append("Validação:")
         lines.extend(f"- {item}" for item in self.validation)
