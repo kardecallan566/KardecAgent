@@ -5,6 +5,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from .step_semantics import classify_steps
+
 class PlanError(ValueError):
     pass
 
@@ -19,11 +21,11 @@ class ExecutionPlan:
     security_requirements: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
-        return {"summary": self.summary, "steps": self.steps, "validation": self.validation, "risks": self.risks, "completion_criteria": self.completion_criteria, "security_level": self.security_level, "security_requirements": self.security_requirements}
+        return {"summary": self.summary, "steps": self.steps, "step_semantics": classify_steps(self.steps), "validation": self.validation, "risks": self.risks, "completion_criteria": self.completion_criteria, "security_level": self.security_level, "security_requirements": self.security_requirements}
 
     def format_for_review(self) -> str:
         lines = ["PLANO DE EXECUÇÃO", "", self.summary, "", "Etapas:"]
-        lines.extend(f"{i}. {step}" for i, step in enumerate(self.steps, 1))
+        lines.extend(f"{i}. [{semantic['intent'].upper()}] {step}\\n   Evidência esperada: {semantic['expected_evidence']}" for i, (step, semantic) in enumerate(zip(self.steps, classify_steps(self.steps)), 1))
         lines.append("")
         lines.append("Validação:")
         lines.extend(f"- {item}" for item in self.validation)
