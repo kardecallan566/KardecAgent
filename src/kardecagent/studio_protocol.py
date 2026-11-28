@@ -732,6 +732,64 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                     answer = "Hoje é " + _local_date_context()["date_pt_br"] + "."
                     _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": answer}})
                     continue
+
+                identity_question = re.search(
+                    r"\b(?:que|qual)\s+modelo\s+(?:voce|você)\s+(?:e|é|usa|est[aá]\s+usando)\b",
+                    text,
+                    re.IGNORECASE,
+                )
+                available_models_question = re.search(
+                    r"\bmodelos?\b.*\b(?:locais?|dispon[ií]veis?|instalados?)\b|\b(?:locais?|dispon[ií]veis?|instalados?)\b.*\bmodelos?\b",
+                    text,
+                    re.IGNORECASE,
+                )
+                configured_model = (
+                    getattr(agent.llm, "model", None)
+                    or getattr(agent.settings, "llm_model", None)
+                    or "modelo local configurado"
+                )
+                if identity_question:
+                    answer = (
+                        f"Sou o KardecAgent. Minha inteligência está sendo executada pelo modelo local "
+                        f"{configured_model} por meio do Ollama. O KardecAgent é o agente da IDE; "
+                        "não sou um assistente da Anthropic."
+                    )
+                    _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": answer}})
+                    continue
+                if available_models_question:
+                    try:
+                        model_lister = getattr(agent.llm, "list_models", None)
+                        if not callable(model_lister):
+                            from .llm.ollama import OllamaClient
+                            model_lister = OllamaClient(
+                                base_url=getattr(agent.settings, "ollama_base_url", "http://127.0.0.1:11434"),
+                                model=str(configured_model),
+                                timeout=float(getattr(agent.settings, "llm_timeout_seconds", 30.0)),
+                            ).list_models
+                        available_models = model_lister()
+                        model_names = []
+                        for item in available_models:
+                            if not isinstance(item, dict):
+                                continue
+                            name = item.get("name") or item.get("model")
+                            if not isinstance(name, str) or not name.strip():
+                                continue
+                            details = item.get("details") if isinstance(item.get("details"), dict) else {}
+                            parameter_size = details.get("parameter_size")
+                            quantization = details.get("quantization_level")
+                            suffix = " · ".join(
+                                value for value in (parameter_size, quantization)
+                                if isinstance(value, str) and value.strip()
+                            )
+                            model_names.append(f"- {name}" + (f" ({suffix})" if suffix else ""))
+                        answer = (
+                            "Modelos locais encontrados no Ollama:\n" + "\n".join(model_names[:30])
+                            if model_names else "O Ollama respondeu, mas não há modelos locais instalados no momento."
+                        )
+                    except Exception as exc:
+                        answer = f"Não consegui consultar a lista local do Ollama: {str(exc)[:400]}"
+                    _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": answer}})
+                    continue
                 requested_paths = re.findall(r"(?<![\w])(?:[\w.-]+[\\/])*[\w.-]+\.[A-Za-z0-9_-]{1,10}", text.strip())
                 inspect_paths = list(dict.fromkeys(requested_paths))
                 analysis_request = re.search(
@@ -762,6 +820,12 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 clock_context = _local_date_context()
                 workspace_context = {
                     "current_local_datetime": clock_context,
+                    "runtime_identity": {
+                        "assistant": "KardecAgent",
+                        "inference": "local",
+                        "provider": "Ollama",
+                        "active_model": str(configured_model),
+                    },
                     "workspace_root": str(root),
                     "project_files": project_files,
                     "inspected_files": inspected,
@@ -787,7 +851,7 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                     continue
 
                 response = agent.llm.chat([
-                    {"role": "system", "content": "Você é o KardecAgent, assistente técnico da IDE e está conectado ao workspace local. Você recebe abaixo uma listagem real de arquivos e, quando solicitado, conteúdo real dos arquivos. Use esse contexto para responder perguntas sobre o projeto. Se pedirem para ver um arquivo específico, baseie a resposta em inspected_files. Se perguntarem sobre o arquivo aberto no editor, use active_editor, que pode conter alterações ainda não salvas e tem precedência sobre a cópia em disco. Se pedirem análise do projeto, analise a árvore e os arquivos de configuração/README fornecidos; não invente conteúdo não inspecionado. Para perguntas sobre a data atual, use obrigatoriamente current_local_datetime.date_pt_br presente no contexto; nunca use datas de treinamento ou invente uma data. Responda em português quando o usuário usar português. Seja objetivo: no máximo 8 itens em listas, sem etapas repetidas. Esta é uma conversa, não execute alterações nem comandos e não invente ações. Para modificar arquivos, o usuário deve pedir a tarefa de implementação."},
+                    {"role": "system", "content": "Você é o KardecAgent, assistente técnico da IDE, conectado ao workspace local e executado por um modelo local configurado no Ollama. O produto é o KardecAgent; o modelo subjacente é identificado em runtime_identity. Nunca diga que foi desenvolvido pela Anthropic, OpenAI ou outro fornecedor sem evidência explícita; não confunda a identidade do agente com o fornecedor do modelo. Nunca negue acesso aos modelos locais: para listá-los, use os dados de runtime_identity.local_models fornecidos no contexto ou responda com precisão se a consulta ao Ollama falhou. Você recebe abaixo uma listagem real de arquivos e, quando solicitado, conteúdo real dos arquivos. Use esse contexto para responder perguntas sobre o projeto. Se pedirem para ver um arquivo específico, baseie a resposta em inspected_files. Se perguntarem sobre o arquivo aberto no editor, use active_editor, que pode conter alterações ainda não salvas e tem precedência sobre a cópia em disco. Se pedirem análise do projeto, analise a árvore e os arquivos de configuração/README fornecidos; não invente conteúdo não inspecionado. Para perguntas sobre a data atual, use obrigatoriamente current_local_datetime.date_pt_br presente no contexto; nunca use datas de treinamento ou invente uma data. Responda em português quando o usuário usar português. Seja objetivo: no máximo 8 itens em listas, sem etapas repetidas. Esta é uma conversa, não execute alterações nem comandos e não invente ações. Para modificar arquivos, o usuário deve pedir a tarefa de implementação."},
                     {"role": "system", "content": "CONTEXTO REAL DO WORKSPACE (JSON): " + json.dumps(workspace_context, ensure_ascii=False)[:50000]},
                     *safe_history,
                     {"role": "user", "content": text.strip()},
