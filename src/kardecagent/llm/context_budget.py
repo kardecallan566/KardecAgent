@@ -59,15 +59,15 @@ class ContextBudgetManager:
 
     def _working_limit(self, context_window: int | None, parameter_billions: float | None) -> int:
         configured = (
-            self.small_model_working_limit
-            if parameter_billions is not None and parameter_billions <= 7.0
-            else self.default_working_limit
+            self.default_working_limit
+            if parameter_billions is not None and parameter_billions > 7.0
+            else self.small_model_working_limit
         )
         if context_window is None:
             return configured
         if isinstance(context_window, bool) or not isinstance(context_window, int) or context_window <= 0:
             raise ValueError("context_window must be a positive integer or None")
-        ratio = 0.50 if parameter_billions is not None and parameter_billions <= 7.0 else 0.65
+        ratio = 0.65 if parameter_billions is not None and parameter_billions > 7.0 else 0.50
         return max(1, min(configured, int(context_window * ratio)))
 
     def budget(
