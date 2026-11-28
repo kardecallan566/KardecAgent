@@ -529,7 +529,7 @@ def test_executor_escalates_after_repeated_invalid_tool_protocol_with_approval(t
 
     result = loop.execute_approved_plan(tmp_path, "small task", plan, make_state(tmp_path))
 
-    assert result.status is TaskStatus.COMPLETED
+    assert result.status is TaskStatus.COMPLETED, [(e.event_type, e.message, e.data) for e in result.events]
     assert len(approvals) == 1
     assert approvals[0].current_model == "small-coder"
     assert approvals[0].target_model == "strong-coder"
@@ -746,7 +746,7 @@ def test_agent_executes_full_existing_file_replacement_and_reads_back(tmp_path: 
 
     result = loop.execute_approved_plan(tmp_path, "Replace the code in loucura.py with the calculator", plan, make_state(tmp_path))
 
-    assert result.status is TaskStatus.COMPLETED
+    assert result.status is TaskStatus.COMPLETED, [(e.event_type, e.message, e.data) for e in result.events]
     assert target.read_text(encoding="utf-8") == calculator
     assert any(event.event_type == "tool_result" and event.data.get("tool") == "write_file" for event in result.events)
     assert any(event.event_type == "tool_result" and event.data.get("tool") == "read_file" for event in result.events)
@@ -773,7 +773,7 @@ def test_invalid_tool_protocol_cannot_cycle_through_multiple_models(tmp_path: Pa
 
     result = loop.execute_approved_plan(tmp_path, "replace the file content", plan, make_state(tmp_path))
 
-    assert result.status is TaskStatus.FAILED
+    assert result.status is TaskStatus.FAILED, [(e.event_type, e.message, e.data) for e in result.events]
     assert len(approvals) == 1
     assert any(event.event_type == "model_escalation_suppressed" for event in result.events)
     assert any(event.event_type == "model_protocol_stalled" for event in result.events)
