@@ -18,9 +18,15 @@ class LocalLLMClient:
         """Use OpenAI-compatible native function calling and normalize the first call."""
         payload = {"model": self.model, "messages": messages, "temperature": temperature,
                    "tools": tools, "tool_choice": "auto"}
-        response = httpx.post(f"{self.base_url}/chat/completions", json=payload,
-            headers={"Authorization": f"Bearer {self.api_key}"}, timeout=self.timeout)
-        response.raise_for_status()
+        try:
+            response = httpx.post(f"{self.base_url}/chat/completions", json=payload,
+                headers={"Authorization": f"Bearer {self.api_key}"}, timeout=self.timeout)
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            detail = str(getattr(exc.response, "text", "")).casefold()
+            if exc.response.status_code in {400, 422} and "tool" in detail:
+                return self.chat(messages, temperature=temperature)
+            raise
         data = response.json()
         choices = data.get("choices") or []
         if not choices:
