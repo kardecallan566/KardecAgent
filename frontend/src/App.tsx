@@ -137,7 +137,7 @@ function runtimeEventDetails(data?: Record<string, unknown>): string[] {
   return details.slice(0, 12);
 }
 const DEFAULT_SETTINGS: StudioSettings = {
-  ollamaUrl: "http://127.0.0.1:11434", model: "qwen2.5-coder:3b", fastModel: "", modelRoutingEnabled: false, timeout: 180, pythonPath: "", autoStartCore: true,
+  ollamaUrl: "http://127.0.0.1:11434", model: "qwen3.5:4b", fastModel: "", modelRoutingEnabled: false, timeout: 180, pythonPath: "", autoStartCore: true,
   editorFontSize: 13, editorFontFamily: "Shantell Sans", lineHeight: 1.6, tabSize: 2, wordWrap: false, showLineNumbers: true,
   shell: "powershell", terminalFontSize: 12,
   uiTheme: "dark", uiFontFamily: "Shantell Sans", uiFontSize: 13, accentColor: "violet"
@@ -2457,7 +2457,7 @@ function App() {
                 <div className="settings-section">
                   <div className="settings-section-title"><Wifi size={16}/><strong>Conexão com Ollama</strong></div>
                   <label>Endereço do servidor<input value={settings.ollamaUrl} onChange={event => setSettings(current => ({ ...current, ollamaUrl: event.target.value }))} placeholder="http://127.0.0.1:11434"/></label>
-                  <label>Modelo local<input value={settings.model} onChange={event => setSettings(current => ({ ...current, model: event.target.value }))} placeholder="qwen2.5-coder:3b"/></label>
+                  <label>Modelo local<input value={settings.model} onChange={event => setSettings(current => ({ ...current, model: event.target.value }))} placeholder="qwen3.5:4b"/></label>
                   <label>Modelo rápido (opcional)<input value={settings.fastModel} onChange={event => setSettings(current => ({ ...current, fastModel: event.target.value }))} placeholder="qwen3.5:0.8b"/></label>
                   <label className="settings-toggle"><input type="checkbox" checked={settings.modelRoutingEnabled} onChange={event => setSettings(current => ({ ...current, modelRoutingEnabled: event.target.checked }))}/> Ativar roteamento adaptativo para perguntas simples</label>
                   <p className="settings-help">Quando ativado, perguntas curtas podem usar o modelo rápido. Planejamento, código e execução continuam no modelo principal. O modelo rápido precisa estar instalado; se falhar, o Core escala para o principal.</p>
