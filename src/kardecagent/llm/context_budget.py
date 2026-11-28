@@ -277,6 +277,7 @@ class ContextBudgetManager:
             if message.get("kardecagent_ephemeral") is True
             and message.get("role") not in {"system", "tool", "function"}
             and not message.get("tool_calls")
+            and not message.get("kardecagent_canonical")
             and i != current_user
         ]
         removed: set[int] = set()
