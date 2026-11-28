@@ -249,3 +249,11 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [ ] P1 integration: Ollama model metadata, request assembly and task telemetry.
 - [ ] P1 integration: source-specific budgets and bounded history compaction.
 - [ ] P1 verification: regression and synthetic large-context benchmarks.
+
+
+- [x] P1 integration: Ollama `/api/show` context and parameter metadata with unknown-state fallback.
+- [x] P1 integration: per-request context measurement and bounded `num_ctx`/`num_predict` when metadata is authoritative.
+- [x] P1 telemetry: planning and execution context-budget events.
+- [x] P1 safety: only explicitly ephemeral, non-tool messages may be trimmed.
+- [ ] P1 integration: source-specific budgets and bounded history compaction.
+- [ ] P1 verification: regression and synthetic large-context benchmarks.
