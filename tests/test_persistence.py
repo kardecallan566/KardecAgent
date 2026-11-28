@@ -313,3 +313,38 @@ def test_journal_replay_keeps_parallel_subtask_cursors_separate(tmp_path: Path):
     assert loaded.active_subtask_id == "second"
     assert loaded.active_subtask_step == 2
     assert loaded.active_plan_step == 4
+
+
+def test_delete_by_id_finds_tasks_beyond_recent_history_limit(tmp_path: Path):
+    from kardecagent.agent.persistence import task_id
+
+    store = TaskStore(tmp_path)
+    for index in range(105):
+        state = TaskState(f"historical task {index}", str(tmp_path))
+        store.save(state, plan=make_plan(), approved=True)
+
+    target_task = "historical task 0"
+    identifier = task_id(target_task, tmp_path)
+    snapshot = store.path_for(target_task)
+    journal = store.journal_path_for(target_task)
+    assert snapshot.is_file()
+    assert journal.is_file()
+
+    assert store.delete_by_id(identifier) is True
+    assert not snapshot.exists()
+    assert not snapshot.with_suffix(".json.bak").exists()
+    assert not journal.exists()
+
+
+def test_delete_by_id_removes_snapshot_even_when_journal_is_corrupt(tmp_path: Path):
+    from kardecagent.agent.persistence import task_id
+
+    store = TaskStore(tmp_path)
+    task = "damaged history record"
+    state = TaskState(task, str(tmp_path))
+    store.save(state, plan=make_plan(), approved=True)
+    store.journal_path_for(task).write_text("{broken\n", encoding="utf-8")
+
+    assert store.delete_by_id(task_id(task, tmp_path)) is True
+    assert not store.path_for(task).exists()
+    assert not store.journal_path_for(task).exists()
