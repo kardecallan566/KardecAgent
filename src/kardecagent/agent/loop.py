@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..config import Settings
 from ..llm.router import ChatClient
-from ..project import detect_project, project_snapshot
+from ..project import detect_project, project_inventory, project_snapshot
 from ..tools import create_checkpoint, git_current_branch, git_has_uncommitted_changes, git_is_repo
 from .executor import AgentExecutor
 from .plan import ExecutionPlan, PlanError, parse_plan, plan_instructions
@@ -52,7 +52,8 @@ class AgentLoop:
 
     def _build_context(self, root: Path, task: str, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None) -> dict:
         profile = detect_project(root)
-        files = project_snapshot(root, limit=500)
+        inventory = project_inventory(root, task=task, limit=120)
+        files = inventory["files"]
         brief = build_project_brief(task, profile, files)
         project_memory = ProjectMemoryStore(root).load()
         return {
@@ -65,6 +66,9 @@ class AgentLoop:
                 "commands": profile.commands,
             },
             "project_files": files,
+            "project_map": {
+                key: value for key, value in inventory.items() if key != "files"
+            },
             "workspace_access": {"root": str(root), "tools": ["list_files", "read_file", "search_files", "write_file", "append_file", "replace_in_file", "create_directory", "apply_patch", "run_command", "git_status", "git_diff", "git_log", "git_branches", "git_remotes", "git_fetch", "git_pull", "git_push", "git_create_branch", "git_checkout", "git_commit", "git_merge", "git_create_pr", "git_pr_status", "git_merge_pr"], "path_rule": "All tool paths are relative to this workspace root; list_files accepts an optional relative directory path."},
             "conversation_history": conversation_history or [],
             "active_editor": active_editor_context or None,
@@ -153,7 +157,8 @@ class AgentLoop:
         state.record("project_detected", f"Detected project kind: {profile.kind}.",
                      kind=profile.kind, language=profile.language, framework=profile.framework,
                      package_manager=profile.package_manager, commands=profile.commands)
-        brief = build_project_brief(task, profile, project_snapshot(root, limit=500))
+        inventory = project_inventory(root, task=task, limit=120)
+        brief = build_project_brief(task, profile, inventory["files"])
         state.record(
             "project_brief_created",
             "Project delivery scope classified for planning and quality assurance.",
@@ -274,7 +279,7 @@ class AgentLoop:
         adaptive_assessment = AdaptiveIntelligenceEngine().assess(
             task,
             plan_steps=plan.steps,
-            project_file_count=len(project_snapshot(root, limit=500)),
+            project_file_count=inventory["total_files"],
             requested_parallelism=max(1, min(4, self.settings.max_parallel_subtasks)),
         )
         state.record(
