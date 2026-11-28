@@ -311,7 +311,12 @@ def test_execution_context_compaction_preserves_contract_progress_and_recent_tur
     assert bounded[1] == messages[1]
     assert "important source evidence" in bounded[2]["content"]
     assert "approved_plan_progress" in bounded[2]["content"]
-    assert bounded[3:] == messages[-18:]
+    assert bounded[2]["kardecagent_canonical"] is True
+    assert all(
+        message.get("kardecagent_ephemeral") is True
+        for message in bounded[3:-1]
+    )
+    assert bounded[-1] == messages[-1]
 
 
 def test_execution_context_is_unchanged_below_compaction_threshold(tmp_path: Path):
@@ -323,7 +328,13 @@ def test_execution_context_is_unchanged_below_compaction_threshold(tmp_path: Pat
         {"role": "assistant", "content": "recent turn"},
     ]
 
-    assert loop.executor._bound_messages(messages, TaskState("task", str(tmp_path)), PlanTracker(plan)) is messages
+    bounded = loop.executor._bound_messages(
+        messages, TaskState("task", str(tmp_path)), PlanTracker(plan)
+    )
+    assert bounded[:2] == messages[:2]
+    assert bounded[2]["content"] == "recent turn"
+    assert bounded[2]["kardecagent_ephemeral"] is True
+    assert messages[2] == {"role": "assistant", "content": "recent turn"}
 
 
 def test_identical_append_is_blocked_until_workspace_mutation(tmp_path: Path):
