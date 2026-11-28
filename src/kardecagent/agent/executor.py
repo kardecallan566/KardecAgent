@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import difflib
 import hashlib
 import json
 import re
@@ -236,6 +237,63 @@ class AgentExecutor:
         if records:
             state.record("integrity_change", "Workspace changes recorded with before/after SHA-256 fingerprints.",
                          changes=records, subtask_id=subtask_id)
+
+            # Keep a reviewable, bounded diff alongside the integrity journal.
+            # The full before-image remains in the integrity record for guarded rollback;
+            # the UI receives only a capped textual diff and fingerprints.
+            file_changes = []
+            remaining_diff_chars = 30000
+            for record in records:
+                path = record["path"]
+                before_item = before.files.get(path)
+                after_item = after.files.get(path)
+                before_bytes = before_item.data if before_item and before_item.data is not None else b""
+                after_bytes = after_item.data if after_item and after_item.data is not None else b""
+                diff_text = None
+                diff_truncated = False
+                if (before_item is None or before_item.data is not None) and (after_item is None or after_item.data is not None):
+                    before_text = before_bytes.decode("utf-8", errors="replace").splitlines(keepends=True)
+                    after_text = after_bytes.decode("utf-8", errors="replace").splitlines(keepends=True)
+                    rendered = "".join(difflib.unified_diff(
+                        before_text, after_text,
+                        fromfile=f"a/{path}" if record["exists_before"] else "/dev/null",
+                        tofile=f"b/{path}" if record["exists_after"] else "/dev/null",
+                    ))
+                    if len(rendered) > remaining_diff_chars:
+                        diff_text = rendered[:remaining_diff_chars]
+                        diff_truncated = True
+                    else:
+                        diff_text = rendered
+                    remaining_diff_chars = max(0, remaining_diff_chars - len(diff_text or ""))
+                added = sum(1 for line in (diff_text or "").splitlines() if line.startswith("+") and not line.startswith("+++"))
+                removed = sum(1 for line in (diff_text or "").splitlines() if line.startswith("-") and not line.startswith("---"))
+                file_changes.append({
+                    "path": path,
+                    "operation": tool,
+                    "status": "verified",
+                    "change_kind": (
+                        "created" if not record["exists_before"] and record["exists_after"]
+                        else "deleted" if record["exists_before"] and not record["exists_after"]
+                        else "modified"
+                    ),
+                    "sha256_before": record["sha256_before"],
+                    "sha256_after": record["sha256_after"],
+                    "added_lines": added,
+                    "removed_lines": removed,
+                    "diff": diff_text,
+                    "diff_truncated": diff_truncated,
+                    "diff_available": diff_text is not None,
+                    "plan_step": plan_step,
+                    "subtask_id": subtask_id,
+                })
+            state.record(
+                "file_change",
+                "File changes captured with bounded unified diffs and verification fingerprints.",
+                files=file_changes,
+                file_count=len(file_changes),
+                diff_truncated=any(item["diff_truncated"] for item in file_changes),
+                subtask_id=subtask_id,
+            )
 
     @staticmethod
     def _latest_artifact_changes(state: TaskState, plan_step: int | None = None) -> list[dict]:
