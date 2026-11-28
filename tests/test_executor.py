@@ -898,3 +898,56 @@ def test_read_only_inspection_step_can_complete_and_advance(tmp_path: Path):
         and event.data.get("plan_step") == 1
         for event in result.events
     )
+
+
+def test_bound_messages_marks_only_plain_history_as_optional(tmp_path: Path):
+    from kardecagent.agent.executor import AgentExecutor
+    from kardecagent.agent.plan import PlanTracker
+
+    plan = ExecutionPlan("Inspect project", ["Inspect project files"], [], [], ["Files inspected"])
+    state = make_state(tmp_path)
+    messages = [
+        {"role": "system", "content": "System policy."},
+        {"role": "user", "content": "Original task contract."},
+        {"role": "assistant", "content": "An older explanatory turn."},
+        {"role": "user", "content": '{"tool":"read_file","result":"canonical file evidence"}'},
+        {"role": "assistant", "content": '{"tool":"read_file","arguments":{"path":"main.py"}}'},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call-1"}]},
+        {"role": "tool", "content": "Tool output must remain canonical."},
+        {"role": "user", "content": "Latest user instruction."},
+    ]
+
+    bounded = AgentExecutor._bound_messages(messages, state, PlanTracker(plan))
+
+    assert bounded[0] == messages[0]
+    assert bounded[1] == messages[1]
+    assert bounded[2]["kardecagent_ephemeral"] is True
+    assert bounded[2]["kardecagent_context_source"] == "execution_history"
+    assert "kardecagent_ephemeral" not in bounded[3]
+    assert "kardecagent_ephemeral" not in bounded[4]
+    assert "kardecagent_ephemeral" not in bounded[5]
+    assert "kardecagent_ephemeral" not in bounded[6]
+    assert "kardecagent_ephemeral" not in bounded[7]
+
+
+def test_bound_messages_preserves_compacted_evidence_summary_as_canonical(tmp_path: Path):
+    from kardecagent.agent.executor import AgentExecutor
+    from kardecagent.agent.plan import PlanTracker
+
+    plan = ExecutionPlan("Inspect project", ["Inspect project files"], [], [], ["Files inspected"])
+    state = make_state(tmp_path)
+    state.record("tool_result", "Read the main module.", tool="read_file", result="def main(): pass", plan_step=1)
+    messages = [{"role": "system", "content": "System policy."}, {"role": "user", "content": "Original task."}]
+    messages.extend(
+        {"role": "assistant" if index % 2 == 0 else "user", "content": f"Conversation turn {index}"}
+        for index in range(30)
+    )
+
+    bounded = AgentExecutor._bound_messages(messages, state, PlanTracker(plan))
+
+    assert len(bounded) == 21
+    summary = bounded[2]
+    assert summary["kardecagent_canonical"] is True
+    assert summary["kardecagent_context_source"] == "execution_evidence"
+    assert "recent_evidence" in summary["content"]
+    assert "kardecagent_ephemeral" not in summary
