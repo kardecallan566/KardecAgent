@@ -212,3 +212,20 @@ def test_project_file_walk_is_sorted_and_does_not_follow_symlink_directories(tmp
 
     paths = [path.relative_to(tmp_path).as_posix() for path in iter_project_files(tmp_path)]
     assert paths == ["src/a.py", "src/z.py"]
+
+
+def test_project_index_does_not_write_cache_through_internal_directory_symlink(tmp_path):
+    _write(tmp_path, "src/main.py")
+    external = tmp_path / "external-cache"
+    external.mkdir()
+    internal = tmp_path / ".kardecagent"
+    try:
+        internal.symlink_to(external, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("directory symlinks are unavailable in this environment")
+
+    index = project_index(tmp_path)
+
+    assert index["total_files"] == 1
+    assert index["cache"]["persisted"] is False
+    assert not (external / "project-index.json").exists()
