@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .agent.loop import AgentLoop
+from .agent.memory_catalog import AgentMemoryCatalog
 from .agent.plan import ExecutionPlan
 from .agent.skills import SkillCatalog, SkillError, SkillManifest
 from .agent.skill_marketplace import (
@@ -600,6 +601,81 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 _write({"type": "skills.response", "schema_version": 1, "command_id": command_identifier, "payload": {"ok": True, **result}})
             except Exception as exc:
                 _write({"type": "skills.response", "schema_version": 1, "command_id": command_identifier, "payload": {"ok": False, "message": str(exc)[:1000]}})
+            continue
+
+        if message.get("schema_version") == 1 and message.get("type") in {"memory.list", "memory.forget"}:
+            command_identifier = message.get("command_id")
+            payload = message.get("payload")
+            payload = payload if isinstance(payload, dict) else {}
+            command_type = message.get("type")
+            response_type = "memory.snapshot" if command_type == "memory.list" else "memory.updated"
+            if not isinstance(command_identifier, str) or not command_identifier.strip():
+                _write({
+                    "type": "memory.error", "schema_version": 1,
+                    "payload": {"message": "command_id is required."},
+                })
+                continue
+            if command_identifier in seen_command_ids:
+                _write({
+                    "type": "memory.error", "schema_version": 1,
+                    "command_id": command_identifier,
+                    "payload": {"message": "command_id has already been processed."},
+                })
+                continue
+            requested_root = payload.get("project_root")
+            try:
+                workspace_matches = isinstance(requested_root, str) and Path(requested_root).resolve() == root
+            except (OSError, RuntimeError):
+                workspace_matches = False
+            if not workspace_matches:
+                _write({
+                    "type": "memory.error", "schema_version": 1,
+                    "command_id": command_identifier,
+                    "payload": {"message": "project_root does not match the active runtime workspace."},
+                })
+                continue
+            if command_type == "memory.forget":
+                memory_identifier = payload.get("memory_id")
+                if not isinstance(memory_identifier, str) or not memory_identifier.strip():
+                    _write({
+                        "type": "memory.error", "schema_version": 1,
+                        "command_id": command_identifier,
+                        "payload": {"message": "memory_id is required."},
+                    })
+                    continue
+            seen_command_ids[command_identifier] = None
+            if len(seen_command_ids) > MAX_SEEN_COMMAND_IDS:
+                del seen_command_ids[next(iter(seen_command_ids))]
+            try:
+                catalog = AgentMemoryCatalog(root)
+                items = (
+                    catalog.list_items()
+                    if command_type == "memory.list"
+                    else catalog.forget(memory_identifier)
+                )
+                _write({
+                    "type": "command.accepted",
+                    "schema_version": 1,
+                    "command_id": command_identifier,
+                    "accepted": True,
+                })
+                _write({
+                    "type": response_type,
+                    "schema_version": 1,
+                    "command_id": command_identifier,
+                    "payload": {
+                        "items": items,
+                        "project_path": str(catalog.project.path),
+                        "user_path": str(catalog.user_path),
+                    },
+                })
+            except Exception as exc:
+                _write({
+                    "type": "memory.error",
+                    "schema_version": 1,
+                    "command_id": command_identifier,
+                    "payload": {"message": str(exc)[:1000]},
+                })
             continue
 
         if message.get("schema_version") == 1 and message.get("type") == "chat.message":
