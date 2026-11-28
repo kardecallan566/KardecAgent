@@ -1275,6 +1275,20 @@ class AgentExecutor:
                             tool=action.tool, requested_step=action.plan_step)
                 else:
                     no_progress_count = 0
+                next_instruction = (
+                    "Continue ONLY with the active_step shown here. For every plan action, including "
+                    "list_files, read_file and search_files, plan_step must exactly equal active_step.number. "
+                    "Complete the active step with evidence before starting the next one."
+                )
+                if action.tool in {"read_file", "list_files", "search_files"}:
+                    next_instruction = (
+                        "The inspection succeeded and its actual result is included above. Do not repeat "
+                        "the same inspection. Analyze the returned evidence. If the active step is to read, "
+                        "inspect or understand this file/folder/code, call complete_step NOW for the active "
+                        "step with a concise factual summary of what you observed. If the step also includes "
+                        "an implementation, continue that implementation using the evidence already returned. "
+                        "Do not switch models or restart the inspection."
+                    )
                 messages += [{"role": "assistant", "content": response.content},
                              {"role": "user", "content": json.dumps({
                                  "tool": action.tool, "result": result,
@@ -1283,7 +1297,7 @@ class AgentExecutor:
                                      "number": tracker.current_step,
                                      "description": active_step_description(),
                                  },
-                                 "instruction": "Continue ONLY with the active_step shown here. For every mutating action, plan_step must exactly equal active_step.number. Complete the active step with evidence before starting the next one.",
+                                 "instruction": next_instruction,
                              }, ensure_ascii=False)}]
             except Exception as exc:
                 state.record("tool_error", f"{action.tool} failed: {exc}",
