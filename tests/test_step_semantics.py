@@ -67,7 +67,7 @@ def test_validation_requires_an_executed_check_for_the_active_step():
 
     checked = evaluate_step_evidence(
         2, "Run tests and validate the build",
-        [event("tool_result", tool="run_checks", plan_step=2, result='{"passed": true}')],
+        [event("tool_result", tool="run_checks", plan_step=2, result='{"available": true, "passed": true}')],
         "The test suite passed with no failures.",
     )
     assert checked["valid"] is True
@@ -93,3 +93,78 @@ def test_analysis_rejects_generic_completion_claims():
         "The failure is caused by a missing configuration value read during startup.",
     )
     assert valid["valid"] is True
+
+
+
+@pytest.mark.parametrize(
+    ("tool", "result", "reason"),
+    [
+        ("run_checks", {"available": True, "passed": False}, "did not pass"),
+        ("run_checks", {"available": False}, "unavailable"),
+        ("run_command", {"returncode": 1, "timed_out": False}, "exited with code"),
+        ("run_command", {"returncode": -1, "timed_out": True}, "timed out"),
+        ("run_browser_qa", {"passed": False}, "did not pass"),
+    ],
+)
+def test_validation_rejects_failed_or_unavailable_results(tool, result, reason):
+    import json
+
+    checked = evaluate_step_evidence(
+        1,
+        "Run tests and validate the build",
+        [event("tool_result", tool=tool, plan_step=1, result=json.dumps(result))],
+        "The validation command was executed.",
+    )
+
+    assert checked["valid"] is False
+    assert reason in checked["reason"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "result"),
+    [
+        ("run_checks", {"available": True, "passed": True}),
+        ("run_command", {"returncode": 0, "timed_out": False}),
+        ("run_browser_qa", {"passed": True}),
+    ],
+)
+def test_validation_accepts_only_successful_structured_results(tool, result):
+    import json
+
+    checked = evaluate_step_evidence(
+        1,
+        "Run tests and validate the build",
+        [event("tool_result", tool=tool, plan_step=1, result=json.dumps(result))],
+        "The validation completed successfully.",
+    )
+
+    assert checked["valid"] is True
+    assert checked["reason"] is None
+
+
+def test_validation_rejects_unstructured_or_unreadable_results():
+    checked = evaluate_step_evidence(
+        1,
+        "Run tests",
+        [event("tool_result", tool="run_checks", plan_step=1, result="not-json")],
+        "The tests passed.",
+    )
+
+    assert checked["valid"] is False
+    assert "unreadable" in checked["reason"]
+
+
+def test_validation_ignores_results_from_other_plan_steps():
+    checked = evaluate_step_evidence(
+        2,
+        "Run tests",
+        [event(
+            "tool_result",
+            tool="run_checks",
+            plan_step=1,
+            result='{"available": true, "passed": true}',
+        )],
+        "The tests passed.",
+    )
+
+    assert checked["valid"] is False
