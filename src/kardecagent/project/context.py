@@ -1,7 +1,7 @@
-from collections import Counter
 import hashlib
 import heapq
 import re
+from collections import Counter
 from pathlib import Path
 
 IGNORED_DIRS = {
@@ -157,6 +157,7 @@ def _persist_index_cache(path: Path, root: Path, files: dict[str, dict]) -> bool
             except OSError:
                 pass
     return True
+
 
 def project_index(root: Path, *, force: bool = False) -> dict:
     """Build/update a persistent metadata-only L0/L1 project index.
