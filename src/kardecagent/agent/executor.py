@@ -12,7 +12,7 @@ from typing import Callable
 from ..config import Settings
 from ..harness import load_registry
 from ..harness.registry import compose_system_prompt
-from ..project import detect_project, discover_command, project_snapshot, scan_project, validate_project
+from ..project import detect_project, discover_command, project_inventory, scan_project, validate_project
 from ..project.dependencies import discover_audit_command, summarize_audit
 from ..project.test_results import format_for_model, parse_test_result
 from ..tools import (
@@ -696,13 +696,21 @@ class AgentExecutor:
             if not tracker.completed and 1 <= tracker.current_step <= len(semantic_steps)
             else None
         )
+        parent_context = context or {}
+        project_files = parent_context.get("project_files")
+        project_map = parent_context.get("project_map")
+        if not isinstance(project_files, list) or not isinstance(project_map, dict):
+            inventory = project_inventory(root, task=task, limit=120)
+            project_files = inventory["files"]
+            project_map = {key: value for key, value in inventory.items() if key != "files"}
         execution_context = {
             "task": task,
-            "parent_context": context or {},
+            "parent_context": parent_context,
             "project": {"kind": profile.kind, "language": profile.language,
                         "framework": profile.framework, "package_manager": profile.package_manager,
                         "commands": profile.commands},
-            "project_files": project_snapshot(root),
+            "project_files": project_files,
+            "project_map": project_map,
             "approved_plan": plan.as_dict(),
             "security_level": plan.security_level,
             "security_requirements": plan.security_requirements,
