@@ -224,7 +224,18 @@ def _restore_change_payload(change: dict) -> tuple[str, bool, bytes | None, str 
         if before_b64 not in (None, "") or change.get("sha256_before") is not None:
             raise RuntimeError(f"inconsistent absent before-state for {raw}")
         before_data = None
-    return normalized, exists_before, before_data, change.get("sha256_after")
+    after_digest = change.get("sha256_after")
+    if after_digest is not None and (
+        not isinstance(after_digest, str)
+        or len(after_digest) != 64
+        or any(char not in "0123456789abcdef" for char in after_digest.lower())
+    ):
+        raise ValueError(f"invalid audited after-state fingerprint for {raw}")
+    if isinstance(change.get("exists_after"), bool) and (
+        change["exists_after"] != (after_digest is not None)
+    ):
+        raise RuntimeError(f"inconsistent audited after-state for {raw}")
+    return normalized, exists_before, before_data, after_digest
 
 
 def preview_file_change_restore(root: Path, change: dict) -> dict:
