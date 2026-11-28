@@ -78,31 +78,36 @@ class EscalatingLLMClient:
                 if callable(setter):
                     setter(callback)
 
+    def refresh_inventory(self) -> list[ChatClient]:
+        """Refresh provider-discovered alternatives without changing the active client."""
+        with self._lock:
+            if self.alternatives_provider is None:
+                return list(self.clients)
+            try:
+                discovered = self.alternatives_provider()
+                active_clients = self.clients[: self.active_index + 1]
+                active_names = {
+                    str(getattr(client, "model", "unknown"))
+                    for client in active_clients
+                }
+                reusable = {
+                    str(getattr(client, "model", "unknown")): client
+                    for client in self.clients[self.active_index + 1 :]
+                }
+                refreshed = []
+                for candidate in discovered:
+                    candidate_name = str(getattr(candidate, "model", "unknown"))
+                    if candidate_name in active_names:
+                        continue
+                    refreshed.append(reusable.get(candidate_name, candidate))
+                self.clients = [*active_clients, *refreshed]
+            except Exception:
+                logger.exception("Could not refresh Ollama model inventory")
+            return list(self.clients)
+
     def request_escalation(self, reason: str, *, trigger: str = "capability") -> tuple[bool, ModelSwitchRequest | None]:
         with self._lock:
-            if self.alternatives_provider is not None:
-                try:
-                    discovered = self.alternatives_provider()
-                    active_clients = self.clients[: self.active_index + 1]
-                    active_names = {
-                        str(getattr(client, "model", "unknown"))
-                        for client in active_clients
-                    }
-                    reusable = {
-                        str(getattr(client, "model", "unknown")): client
-                        for client in self.clients[self.active_index + 1 :]
-                    }
-                    refreshed = []
-                    for candidate in discovered:
-                        candidate_name = str(getattr(candidate, "model", "unknown"))
-                        if candidate_name in active_names:
-                            continue
-                        refreshed.append(reusable.get(candidate_name, candidate))
-                    # Prune models removed from Ollama and apply the latest
-                    # inventory ordering without changing the already active model.
-                    self.clients = [*active_clients, *refreshed]
-                except Exception:
-                    logger.exception("Could not refresh Ollama model inventory before escalation")
+            self.refresh_inventory()
             if self.active_index + 1 >= len(self.clients):
                 return False, None
             current = self.model
