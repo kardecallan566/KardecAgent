@@ -403,3 +403,47 @@ def test_ollama_prepare_context_applies_source_budgets_and_reports_trimming(monk
     assert reports["conversation_history"]["policy"] == "oldest_first"
     assert reports["project_files"]["input_limit_share"] == 0.25
     assert reports["conversation_history"]["input_limit_share"] == 0.20
+
+
+def test_ollama_reports_execution_history_compaction_and_strips_internal_flags(monkeypatch):
+    from kardecagent.llm.context_budget import ContextBudgetManager
+
+    manager = ContextBudgetManager()
+    client = OllamaClient(context_budget_manager=manager)
+    monkeypatch.setattr(
+        client,
+        "show_model",
+        lambda model=None: {
+            "details": {"parameter_size": "3B"},
+            "model_info": {"qwen.context_length": 512},
+        },
+    )
+    messages = [
+        {"role": "system", "content": "Policy."},
+        {"role": "user", "content": "Original task."},
+        {
+            "role": "assistant",
+            "content": "Optional older explanation " * 200,
+            "kardecagent_ephemeral": True,
+            "kardecagent_context_source": "execution_history",
+        },
+        {
+            "role": "assistant",
+            "content": "Canonical evidence summary.",
+            "kardecagent_ephemeral": True,
+            "kardecagent_canonical": True,
+            "kardecagent_context_source": "execution_evidence",
+        },
+        {"role": "user", "content": "Latest user instruction."},
+    ]
+
+    prepared, info = client.prepare_context(messages)
+
+    assert info["removed_ephemeral_sources"] == [
+        {"message_index": 2, "source": "execution_history"}
+    ]
+    assert any(item["content"] == "Canonical evidence summary." for item in prepared)
+    assert all(
+        not {"kardecagent_ephemeral", "kardecagent_context_source", "kardecagent_canonical"}.intersection(item)
+        for item in prepared
+    )
