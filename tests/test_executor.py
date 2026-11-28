@@ -707,6 +707,7 @@ def test_write_file_does_not_overwrite_changes_since_agent_read(tmp_path: Path):
 def test_agent_executes_full_existing_file_replacement_and_reads_back(tmp_path: Path):
     """Regression for the user-visible failure: explain/edit guidance is not a file mutation."""
     (tmp_path / "pyproject.toml").write_text("[project]\nname = \"file-edit-fixture\"\nversion = \"0.1.0\"\n", encoding="utf-8")
+    (tmp_path / "test_example.py").write_text("def test_example():\n    assert True\n", encoding="utf-8")
     original = "a = 5 + 5\nprint(a)\n"
     calculator = (
         "def calculadora(num1, num2, operacao):\n"
