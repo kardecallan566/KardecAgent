@@ -1,5 +1,6 @@
 import hashlib
 import heapq
+import os
 import re
 from collections import Counter
 from pathlib import Path
@@ -13,13 +14,18 @@ IGNORED_DIRS = {
 
 
 def iter_project_files(root: Path):
-    """Yield project files without traversing generated or internal state folders."""
+    """Yield deterministic project files while pruning generated/internal folders."""
     root = root.resolve()
-    for path in root.rglob("*"):
-        if any(part in IGNORED_DIRS for part in path.relative_to(root).parts):
-            continue
-        if path.is_file():
-            yield path
+    for current, directories, filenames in os.walk(root, topdown=True, followlinks=False):
+        current_path = Path(current)
+        directories[:] = sorted(
+            name for name in directories
+            if name not in IGNORED_DIRS and not (current_path / name).is_symlink()
+        )
+        for filename in sorted(filenames):
+            path = current_path / filename
+            if path.is_file():
+                yield path
 
 
 def project_snapshot(root: Path, limit: int = 500) -> list[str]:
