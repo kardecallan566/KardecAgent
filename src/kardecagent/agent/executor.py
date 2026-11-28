@@ -251,7 +251,9 @@ class AgentExecutor:
                 after_bytes = after_item.data if after_item and after_item.data is not None else b""
                 diff_text = None
                 diff_truncated = False
-                if (before_item is None or before_item.data is not None) and (after_item is None or after_item.data is not None):
+                before_available = before_item is None or not before_item.exists or before_item.data is not None
+                after_available = after_item is None or not after_item.exists or after_item.data is not None
+                if before_available and after_available:
                     before_text = before_bytes.decode("utf-8", errors="replace").splitlines(keepends=True)
                     after_text = after_bytes.decode("utf-8", errors="replace").splitlines(keepends=True)
                     rendered = "".join(difflib.unified_diff(
