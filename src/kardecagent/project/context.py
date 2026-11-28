@@ -89,33 +89,37 @@ def project_inventory(
         raise ValueError("limit must be a non-negative integer")
 
     root = root.resolve()
-    paths = sorted(
-        path.relative_to(root).as_posix()
-        for path in iter_project_files(root)
-    )
     task_terms = {
         token.casefold()
         for token in re.findall(r"[a-zA-Z0-9_+-]{2,}", task)
     }
-    ranked = sorted(
-        paths,
+    total_files = 0
+    extensions = Counter()
+    top_level = set()
+    for file_path in iter_project_files(root):
+        relative = file_path.relative_to(root).as_posix()
+        total_files += 1
+        extensions[Path(relative).suffix.casefold() or "[no extension]"] += 1
+        parts = Path(relative).parts
+        if len(parts) > 1:
+            top_level.add(parts[0])
+
+    # nsmallest keeps memory proportional to the requested context budget,
+    # rather than retaining every path in very large repositories.
+    import heapq
+    selected = heapq.nsmallest(
+        limit,
+        (
+            file_path.relative_to(root).as_posix()
+            for file_path in iter_project_files(root)
+        ),
         key=lambda path: (-_project_file_score(path, task_terms), path),
-    )
-    selected = ranked[:limit]
-    extensions = Counter(
-        Path(path).suffix.casefold() or "[no extension]"
-        for path in paths
-    )
-    top_level = sorted({
-        Path(path).parts[0]
-        for path in paths
-        if len(Path(path).parts) > 1
-    })
+    ) if limit else []
     return {
-        "total_files": len(paths),
+        "total_files": total_files,
         "included_files": len(selected),
-        "truncated": len(paths) > len(selected),
-        "top_level_directories": top_level[:40],
+        "truncated": total_files > len(selected),
+        "top_level_directories": sorted(top_level)[:40],
         "extension_counts": dict(
             sorted(extensions.items(), key=lambda item: (-item[1], item[0]))[:12]
         ),
