@@ -34,7 +34,7 @@ def test_ollama_native_tool_call_is_normalized(monkeypatch):
     calls = []
     def fake_post(url, *, json, timeout=None):
         calls.append(json)
-        return FakeResponse({"message": {"tool_calls": [{"function": {"name": "write_file", "arguments": {"path": "loucura.py", "content": "print(10)", "plan_step": 1}}}]}})
+        return FakeResponse({"choices": [{"message": {"tool_calls": [{"function": {"name": "read_file", "arguments": __import__("json").dumps({"path": "loucura.py"})}}]}}]})
     monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
     response = OllamaClient().chat_with_tools([], tool_definitions())
     assert calls[0]["tools"] == tool_definitions()
