@@ -375,7 +375,8 @@ class AgentExecutor:
                                 "fingerprint": fs.file_fingerprint(args["path"])}, ensure_ascii=False)
         if action.tool == "append_file":
             self._check_scope(root, [args["path"]], scope)
-            fs.append_file(args["path"], args["content"])
+            expected_sha256 = self._expected_write_fingerprint(root, state, args["path"])
+            fs.append_file(args["path"], args["content"], expected_sha256=expected_sha256)
             integrity_after = self._workspace_snapshot(root, True)
             if state is not None and integrity_before is not None and integrity_after is not None:
                 self._record_integrity(state, integrity_before, integrity_after,
@@ -385,7 +386,11 @@ class AgentExecutor:
                                 "fingerprint": fs.file_fingerprint(args["path"])}, ensure_ascii=False)
         if action.tool == "replace_in_file":
             self._check_scope(root, [args["path"]], scope)
-            count = fs.replace_in_file(args["path"], args["find"], args["replace"], args.get("replace_all", False))
+            expected_sha256 = self._expected_write_fingerprint(root, state, args["path"])
+            count = fs.replace_in_file(
+                args["path"], args["find"], args["replace"],
+                args.get("replace_all", False), expected_sha256=expected_sha256,
+            )
             if count == 0:
                 raise ValueError(f"text to replace was not found in {args['path']}")
             integrity_after = self._workspace_snapshot(root, True)
