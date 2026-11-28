@@ -124,11 +124,12 @@ def _persist_index_cache(path: Path, root: Path, files: dict[str, dict]) -> bool
         "root": str(root),
         "files": files,
     }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(
-        prefix=_INDEX_FILENAME + ".", suffix=".tmp", dir=path.parent
-    )
+    temp_name = None
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp_name = tempfile.mkstemp(
+            prefix=_INDEX_FILENAME + ".", suffix=".tmp", dir=path.parent
+        )
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             json.dump(payload, handle, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
             handle.write("\n")
@@ -138,10 +139,9 @@ def _persist_index_cache(path: Path, root: Path, files: dict[str, dict]) -> bool
     except OSError:
         return False
     finally:
-        if os.path.exists(temp_name):
+        if temp_name and os.path.exists(temp_name):
             os.unlink(temp_name)
     return True
-
 
 def project_index(root: Path, *, force: bool = False) -> dict:
     """Build/update a persistent metadata-only L0/L1 project index.
