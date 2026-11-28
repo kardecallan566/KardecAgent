@@ -90,6 +90,9 @@ def project_inventory(
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
         raise ValueError("limit must be a non-negative integer")
 
+    if not isinstance(task, str):
+        raise ValueError("task must be a string")
+
     root = root.resolve()
     task_terms = {
         token.casefold()
