@@ -15,12 +15,12 @@ def test_build_llm_uses_ollama(monkeypatch):
 
     monkeypatch.setattr(
         "kardecagent.llm.ollama.OllamaClient.list_models",
-        lambda self: [{"name": "qwen2.5-coder:3b", "size": 2_000_000_000}],
+        lambda self: [{"name": "qwen3.5:4b", "size": 2_000_000_000}],
     )
     client = _build_llm(Settings())
     assert isinstance(client, EscalatingLLMClient)
     assert client.clients[0].base_url == "http://127.0.0.1:11434"
-    assert client.model == "qwen2.5-coder:3b"
+    assert client.model == "qwen3.5:4b"
 
 
 def test_ollama_client_chat_uses_native_api(monkeypatch):
@@ -53,7 +53,7 @@ def test_ollama_client_chat_uses_native_api(monkeypatch):
 
     assert response.content == "KARDECAGENT_OK"
     assert calls["url"] == "http://127.0.0.1:11434/api/chat"
-    assert calls["kwargs"]["json"]["model"] == "qwen2.5-coder:3b"
+    assert calls["kwargs"]["json"]["model"] == "qwen3.5:4b"
     assert calls["kwargs"]["json"]["stream"] is False
     assert calls["kwargs"]["json"]["options"]["temperature"] == 0.0
 
@@ -183,7 +183,7 @@ def test_build_llm_keeps_configured_model_when_ollama_has_no_installed_models(mo
     client = _build_llm(Settings())
 
     assert isinstance(client, EscalatingLLMClient)
-    assert client.model == "qwen2.5-coder:3b"
+    assert client.model == "qwen3.5:4b"
     assert len(client.clients) == 1
 
 
@@ -198,7 +198,7 @@ def test_build_llm_starts_when_ollama_inventory_is_unreachable(monkeypatch, capl
     client = _build_llm(Settings())
 
     assert isinstance(client, EscalatingLLMClient)
-    assert client.model == "qwen2.5-coder:3b"
+    assert client.model == "qwen3.5:4b"
     assert "starting with configured model" in caplog.text
 
 
