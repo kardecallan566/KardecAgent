@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from kardecagent.project.context import project_inventory
+from kardecagent.project.context import project_index, project_inventory
 
 
 def _write(root: Path, relative: str, content: str = "x") -> None:
@@ -97,3 +97,66 @@ def test_agent_context_exposes_compact_map_and_reuses_inventory(tmp_path, monkey
     assert context["project_map"]["total_files"] == 2
     assert context["project_map"]["included_files"] == 2
     assert "files" not in context["project_map"]
+
+
+def test_project_index_builds_hierarchy_and_reuses_unchanged_fingerprints(tmp_path):
+    _write(tmp_path, "src/core.py", "CORE = 1")
+    _write(tmp_path, "src/agent/loop.py", "LOOP = 1")
+    _write(tmp_path, "tests/test_core.py", "def test_core(): pass")
+
+    first = project_index(tmp_path)
+    assert first["total_files"] == 3
+    assert first["cache"]["hashed_files"] == 3
+    assert first["cache"]["persisted"] is True
+    assert first["files"]["src/core.py"]["sha256"]
+    src_node = next(item for item in first["directory_map"] if item["path"] == "src")
+    assert src_node["file_count"] == 2
+    assert src_node["direct_file_count"] == 1
+    assert src_node["parent"] is None
+    agent_node = next(item for item in first["directory_map"] if item["path"] == "src/agent")
+    assert agent_node["parent"] == "src"
+    assert agent_node["file_count"] == 1
+
+    second = project_index(tmp_path)
+    assert second["cache"]["cache_hit"] is True
+    assert second["cache"]["reused_files"] == 3
+    assert second["cache"]["hashed_files"] == 0
+
+    _write(tmp_path, "src/core.py", "CORE = 2 with changed size")
+    third = project_index(tmp_path)
+    assert third["cache"]["hashed_files"] == 1
+    assert third["cache"]["reused_files"] == 2
+    assert third["files"]["src/core.py"]["sha256"] != first["files"]["src/core.py"]["sha256"]
+
+
+def test_project_index_removes_deleted_files_and_recovers_corrupt_cache(tmp_path):
+    _write(tmp_path, "src/keep.py", "KEEP = 1")
+    _write(tmp_path, "src/remove.py", "REMOVE = 1")
+    first = project_index(tmp_path)
+    (tmp_path / "src" / "remove.py").unlink()
+
+    second = project_index(tmp_path)
+    assert second["total_files"] == 1
+    assert second["cache"]["removed_files"] == 1
+    assert "src/remove.py" not in second["files"]
+
+    cache_path = tmp_path / ".kardecagent" / "project-index.json"
+    cache_path.write_text("{broken", encoding="utf-8")
+    rebuilt = project_index(tmp_path)
+    assert rebuilt["cache"]["hashed_files"] == 1
+    assert rebuilt["cache"]["persisted"] is True
+
+
+def test_project_inventory_exposes_bounded_hierarchical_map(tmp_path):
+    _write(tmp_path, "src/agent/loop.py")
+    _write(tmp_path, "src/agent/context.py")
+    _write(tmp_path, "src/project/index.py")
+    _write(tmp_path, "tests/test_index.py")
+
+    inventory = project_inventory(tmp_path, task="agent context", limit=2)
+
+    assert inventory["included_files"] == 2
+    assert inventory["total_files"] == 4
+    assert len(inventory["directory_map"]) <= 12
+    assert inventory["index_cache"]["hashed_files"] == 4
+    assert any(item["path"] == "src/agent" and item["parent"] == "src" for item in inventory["directory_map"])
