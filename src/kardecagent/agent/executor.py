@@ -637,6 +637,7 @@ class AgentExecutor:
         no_progress_limit = 3
         verification_failure_count = 0
         verification_repair_mode = False
+        protocol_escalation_attempted = False
 
         def stop_stalled_execution(reason: str, *, tool: str | None = None,
                                    requested_step: int | None = None) -> TaskState:
@@ -654,6 +655,17 @@ class AgentExecutor:
             return state
 
         def request_model_escalation(reason: str, trigger: str) -> bool:
+            nonlocal protocol_escalation_attempted
+            if trigger == "invalid_tool_protocol":
+                if protocol_escalation_attempted:
+                    state.record(
+                        "model_escalation_suppressed",
+                        "A second model switch for the same tool-protocol failure was suppressed.",
+                        trigger=trigger,
+                        current_model=getattr(self.llm, "model", None),
+                    )
+                    return False
+                protocol_escalation_attempted = True
             method = getattr(self.llm, "request_escalation", None)
             if not callable(method):
                 return False
