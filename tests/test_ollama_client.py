@@ -329,3 +329,27 @@ def test_chat_attaches_context_budget_telemetry_without_sending_internal_flags(m
     assert "kardecagent_ephemeral" not in calls["payload"]["messages"][0]
     assert response.raw["_kardecagent_context_budget"]["count_kind"] == "estimated"
     assert calls["payload"]["options"]["num_predict"] == 1024
+    assert calls["payload"]["options"]["num_ctx"] == 4096
+
+
+def test_chat_does_not_override_runtime_context_without_authoritative_metadata(monkeypatch):
+    calls = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"message": {"role": "assistant", "content": "ok"}}
+
+    client = OllamaClient()
+    monkeypatch.setattr(client, "show_model", lambda model=None: {"details": {}, "model_info": {}})
+
+    def fake_post(url, **kwargs):
+        calls["payload"] = kwargs["json"]
+        return FakeResponse()
+
+    monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
+    client.chat([{"role": "user", "content": "hello"}])
+
+    assert "num_ctx" not in calls["payload"]["options"]
