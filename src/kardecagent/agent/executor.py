@@ -1174,14 +1174,32 @@ class AgentExecutor:
                     event for event in state.events
                     if event.event_type == "investigation_action"
                 ]
-                if any(event.data.get("key") == investigation_key for event in prior):
+                previous_match = next(
+                    (index for index, event in enumerate(state.events)
+                     if event.event_type == "investigation_action"
+                     and event.data.get("key") == investigation_key),
+                    None,
+                )
+                mutation_tools = {
+                    "write_file", "create_directory", "append_file",
+                    "replace_in_file", "apply_patch", "run_command",
+                }
+                mutation_since_previous = (
+                    previous_match is not None
+                    and any(
+                        event.event_type == "tool_result"
+                        and event.data.get("tool") in mutation_tools
+                        for event in state.events[previous_match + 1:]
+                    )
+                )
+                if previous_match is not None and not mutation_since_previous:
                     state.record("investigation_blocked", "Repeated investigation action was blocked.",
                                  tool=action.tool, key=investigation_key)
                     if register_no_progress("identical read-only investigation was repeated", tool=action.tool):
                         return stop_stalled_execution("The model repeatedly requested the same investigation without advancing the plan.",
                             tool=action.tool, requested_step=action.plan_step)
                     messages += [{"role": "assistant", "content": response.content},
-                                 {"role": "user", "content": "This exact investigation was already performed. Use its recorded result or choose a materially different, justified action."}]
+                                 {"role": "user", "content": "This exact investigation was already performed and no workspace mutation occurred since then. Use its recorded result or choose a materially different, justified action."}]
                     continue
                 if len(prior) >= self.settings.max_investigation_actions:
                     state.record("investigation_budget_exhausted", "Investigation action budget exhausted.",
