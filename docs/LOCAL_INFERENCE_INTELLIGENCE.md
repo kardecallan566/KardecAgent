@@ -91,9 +91,9 @@ Sources:
 
 Repository: https://github.com/turboderp-org/exllamav3
 
-The current repository describes EXL3 quantization based on QTIP, 2–8-bit cache quantization, tensor/expert parallelism, CPU offload for large MoE models, continuous/dynamic batching, speculative decoding, and an OpenAI-compatible serving integration through TabbyAPI. It requires a modern CUDA/PyTorch stack for its primary path.
+The current repository describes EXL3 quantization based on QTIP, 2–8-bit cache quantization, tensor/expert parallelism, CPU offload for large MoE models, continuous/dynamic batching, speculative decoding, and an OpenAI-compatible serving integration through TabbyAPI. Its primary path requires a modern CUDA/PyTorch stack (the README specifies CUDA 12.4 or later). The current implementation also documents experimental CPU expert offload, pinned host-memory arenas, CPU worker threads, and bandwidth-aware expert streaming; these controls are promising but must be validated against the target GPU, PCIe topology, RAM, and model format.
 
-Assessment: high priority when the machine has a compatible NVIDIA GPU and sufficient VRAM to benefit. It is not a universal CPU-only fallback. Keep ExLlamaV2 as historical/reference material; evaluate V3 for new experiments.
+Assessment: high priority when the machine has a compatible NVIDIA GPU and sufficient VRAM to benefit, especially for MoE offload research. It is not a universal CPU-only fallback. Keep ExLlamaV2 as historical/reference material; evaluate V3 for new experiments. Its EXL3 conversion path also needs temporary disk space for a full model copy, which must be included in operational planning.
 
 Sources:
 - https://github.com/turboderp-org/exllamav3
@@ -128,7 +128,7 @@ Sources:
 
 ### 3.7 mistral.rs and additional MoE research
 
-mistral.rs is worth retaining in the candidate set for its Rust implementation, CPU/CUDA/Metal support, quantization options, and server interface:
+mistral.rs is worth retaining in the candidate set for its Rust implementation, CPU/CUDA/Metal support, quantization options, paged attention/prefix caching, multiple model load/unload, and server interface:
 - https://github.com/EricLBuehler/mistral.rs
 - https://docs.mistralrs.dev/reference/hardware-support/
 - https://docs.mistralrs.dev/reference/quantization-types/
