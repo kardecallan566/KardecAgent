@@ -71,6 +71,36 @@ class OllamaClient:
             raise RuntimeError("Ollama returned invalid model metadata.")
         return data
 
+    def get_model_capabilities(self) -> dict[str, Any]:
+        """Translate explicit Ollama /api/show metadata into conservative routing facts."""
+        data = self.show_model()
+        raw_capabilities = data.get("capabilities")
+        capabilities = {
+            item.strip().casefold()
+            for item in raw_capabilities
+            if isinstance(item, str) and item.strip()
+        } if isinstance(raw_capabilities, list) else set()
+        model_info = data.get("model_info")
+        context_values = []
+        if isinstance(model_info, dict):
+            for key, value in model_info.items():
+                if (
+                    isinstance(key, str)
+                    and (key == "context_length" or key.endswith(".context_length"))
+                    and isinstance(value, int)
+                    and not isinstance(value, bool)
+                    and value > 0
+                ):
+                    context_values.append(value)
+        strengths = ["vision"] if "vision" in capabilities else []
+        return {
+            "strengths": strengths,
+            "context_window": min(context_values) if context_values else None,
+            "tool_calling": ("tools" in capabilities) if isinstance(raw_capabilities, list) else None,
+            "reasoning_level": "unknown",
+            "latency_tier": "unknown",
+        }
+
     def server_version(self) -> str:
         """Return the Ollama server version without loading a model."""
         response = httpx.get(f"{self.base_url}/api/version", timeout=self.timeout)
