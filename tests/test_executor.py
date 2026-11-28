@@ -529,7 +529,7 @@ def test_executor_escalates_after_repeated_invalid_tool_protocol_with_approval(t
 
     result = loop.execute_approved_plan(tmp_path, "small task", plan, make_state(tmp_path))
 
-    assert result.status is TaskStatus.COMPLETED, [(e.event_type, e.message, e.data.get("error"), e.data.get("tool")) for e in result.events[-20:]]
+    assert result.status is TaskStatus.COMPLETED, [(e.event_type, e.message, e.data.get("error"), e.data.get("tool"), e.data.get("verification")) for e in result.events[-20:]]
     assert len(approvals) == 1
     assert approvals[0].current_model == "small-coder"
     assert approvals[0].target_model == "strong-coder"
