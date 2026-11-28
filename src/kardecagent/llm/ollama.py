@@ -161,11 +161,21 @@ class OllamaClient:
             context_window=profile.get("context_window"),
             parameter_billions=profile.get("parameter_billions"),
         )
+        removed_sources = [
+            {
+                "message_index": index,
+                "source": structured_messages[index].get("kardecagent_context_source", "ephemeral"),
+            }
+            for index in removed
+            if 0 <= index < len(structured_messages)
+        ]
         # Internal retention metadata must never be sent to Ollama.
         api_messages = []
         for message in prepared:
             clean = dict(message)
             clean.pop("kardecagent_ephemeral", None)
+            clean.pop("kardecagent_context_source", None)
+            clean.pop("kardecagent_canonical", None)
             api_messages.append(clean)
         info = {
             "model": self.model,
@@ -185,6 +195,7 @@ class OllamaClient:
             "safety_margin": final_measurement.budget.safety_margin,
             "overflow_tokens": final_measurement.overflow_tokens,
             "removed_ephemeral_message_indexes": list(removed),
+            "removed_ephemeral_sources": removed_sources,
             "source_budget_reports": source_budget_reports,
         }
         return api_messages, info
