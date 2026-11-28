@@ -539,6 +539,17 @@ class Orchestrator:
                                     subtask_id=subtask.id,
                                     **event.data,
                                 )
+                            elif event.event_type in {
+                                "model_request_started", "model_response_received",
+                                "model_request_failed", "tool_started", "tool_result",
+                                "tool_error",
+                            }:
+                                parent_state.record(
+                                    event.event_type,
+                                    event.message,
+                                    subtask_id=subtask.id,
+                                    **event.data,
+                                )
                         propagated_model_events = len(current_state.events)
                         parent_state.record(
                             "subtask_progress",
