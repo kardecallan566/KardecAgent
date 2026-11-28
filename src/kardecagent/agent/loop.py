@@ -50,9 +50,9 @@ class AgentLoop:
         self.recovery = RecoveryManager()
         self.retry_policy = RetryPolicy()
 
-    def _build_context(self, root: Path, task: str, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None) -> dict:
+    def _build_context(self, root: Path, task: str, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None, project_inventory_data: dict | None = None) -> dict:
         profile = detect_project(root)
-        inventory = project_inventory(root, task=task, limit=120)
+        inventory = project_inventory_data or project_inventory(root, task=task, limit=120)
         files = inventory["files"]
         brief = build_project_brief(task, profile, files)
         project_memory = ProjectMemoryStore(root).load()
@@ -83,8 +83,11 @@ class AgentLoop:
             # An invalid optional package must not block ordinary project tasks.
             return []
 
-    def _create_plan(self, root: Path, task: str, state: TaskState, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None) -> ExecutionPlan | None:
-        context = self._build_context(root, task, conversation_history, active_editor_context)
+    def _create_plan(self, root: Path, task: str, state: TaskState, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None, project_inventory_data: dict | None = None) -> ExecutionPlan | None:
+        context = self._build_context(
+            root, task, conversation_history, active_editor_context,
+            project_inventory_data=project_inventory_data,
+        )
         base_messages = [
             {"role": "system", "content": compose_system_prompt(
                 SYSTEM_PROMPT, load_registry(root / ".kardecagent" / "harness.json"),
@@ -165,7 +168,10 @@ class AgentLoop:
             brief=brief.as_dict(),
         )
 
-        plan = self._create_plan(root, task, state, conversation_history, active_editor_context)
+        plan = self._create_plan(
+            root, task, state, conversation_history, active_editor_context,
+            project_inventory_data=inventory,
+        )
         if plan is None:
             state.transition(TaskStatus.FAILED, reason="Could not produce a valid execution plan.")
             state.record("plan_failed", "Could not produce a valid execution plan.")
@@ -271,7 +277,10 @@ class AgentLoop:
         else:
             state.record("checkpoint_skipped", "Project is not a Git repository.")
 
-        context = self._build_context(root, task, conversation_history, active_editor_context)
+        context = self._build_context(
+            root, task, conversation_history, active_editor_context,
+            project_inventory_data=inventory,
+        )
         if skill_preparation is not None and skill_preparation.prompt_sections:
             context["skill_prompt_sections"] = list(skill_preparation.prompt_sections)
         from .orchestrator import Orchestrator, OrchestrationError
@@ -287,11 +296,14 @@ class AgentLoop:
             "Adaptive Intelligence evaluated task complexity after plan approval.",
             assessment=adaptive_assessment.as_dict(),
         )
-        if orchestrator.should_decompose(plan, root, assessment=adaptive_assessment):
+        if orchestrator.should_decompose(
+            plan, root, assessment=adaptive_assessment,
+            project_file_count=inventory["total_files"],
+        ):
             state.record("subtask_decomposition_started",
                          "Approved plan is large enough for logical subtask decomposition.")
             try:
-                board = orchestrator.decompose(plan, root)
+                board = orchestrator.decompose(plan, root, inventory=inventory)
                 store.save(state, plan=plan, board=board, approved=True)
                 state.record("subtask_decomposed", "Approved plan decomposed into logical subtasks.",
                              board=board.as_dict())
