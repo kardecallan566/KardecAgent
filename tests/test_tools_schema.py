@@ -5,15 +5,15 @@ def test_valid(): assert parse_tool_call('{"tool":"read_file","arguments":{"path
 def test_unknown_tool():
     with pytest.raises(ToolCallError, match='unknown tool'): parse_tool_call('{"tool":"bad","arguments":{}}')
 def test_missing_arg():
-    with pytest.raises(ToolCallError, match='missing required'): parse_tool_call('{"tool":"read_file","arguments":{}}')
+    with pytest.raises(ToolCallError, match='missing required'): parse_tool_call('{"tool":"read_file","arguments":{},"plan_step":1}')
 def test_wrong_type():
-    with pytest.raises(ToolCallError, match='must be str'): parse_tool_call('{"tool":"read_file","arguments":{"path":1}}')
+    with pytest.raises(ToolCallError, match='must be str'): parse_tool_call('{"tool":"read_file","arguments":{"path":1},"plan_step":1}')
 def test_unknown_arg():
     with pytest.raises(ToolCallError, match='unknown argument'): parse_tool_call('{"tool":"finish","arguments":{"reason":"ok","criteria_evidence":["done"],"x":1}}')
 def test_invalid_json():
     with pytest.raises(ToolCallError, match='invalid JSON'): parse_tool_call('not json')
 def test_fence_accepted():
-    action = parse_tool_call('```json\n{"tool":"read_file","arguments":{"path":"a.py"}}\n```')
+    action = parse_tool_call('```json\n{"tool":"read_file","arguments":{"path":"a.py"},"plan_step":1}\n```')
     assert action.tool == 'read_file'
 
 def test_validate_kind():
@@ -107,7 +107,7 @@ def test_arguments_nested_object_is_unwrapped():
 
 def test_non_object_arguments_reports_actual_type():
     with pytest.raises(ToolCallError, match="received list"):
-        parse_tool_call('{"tool":"read_file","arguments":[]}')
+        parse_tool_call('{"tool":"read_file","arguments":[], "plan_step":1}')
 
 
 def test_new_filesystem_tools_require_plan_step_and_validate_types():
@@ -118,7 +118,7 @@ def test_new_filesystem_tools_require_plan_step_and_validate_types():
 
 
 def test_list_files_accepts_optional_path_argument():
-    action = parse_tool_call('{"tool":"list_files","arguments":{"path":"src","limit":20}}')
+    action = parse_tool_call('{"tool":"list_files","arguments":{"path":"src","limit":20},"plan_step":1}')
     assert action.arguments == {"path": "src", "limit": 20}
 
 
