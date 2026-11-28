@@ -175,6 +175,7 @@ def test_structured_context_uses_source_budgets_and_preserves_canonical_memory()
     assert source_report["project_files"]["removed_items"] == 2
     assert source_report["conversation_history"]["policy"] == "oldest_first"
     assert source_report["available_skills"]["removed_items"] == 2
+    assert source_report["available_skills"]["policy"] == "catalog_order_prefix"
     assert source_report["project_memory"]["overflow_tokens"] > 0
     assert source_report["project_brief"]["overflow_tokens"] > 0
 
