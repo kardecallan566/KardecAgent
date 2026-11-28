@@ -112,6 +112,16 @@ def _load_index_cache(path: Path, root: Path) -> dict | None:
         or not isinstance(payload.get("files"), dict)
     ):
         return None
+    supplied = payload.get("checksum")
+    unsigned = {
+        "version": payload["version"],
+        "root": payload["root"],
+        "files": payload["files"],
+    }
+    canonical = json.dumps(unsigned, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    expected = __import__("hashlib").sha256(canonical.encode("utf-8")).hexdigest()
+    if not isinstance(supplied, str) or supplied != expected:
+        return None
     return payload["files"]
 
 
@@ -125,6 +135,8 @@ def _persist_index_cache(path: Path, root: Path, files: dict[str, dict]) -> bool
         "root": str(root),
         "files": files,
     }
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    payload["checksum"] = __import__("hashlib").sha256(canonical.encode("utf-8")).hexdigest()
     temp_name = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -190,7 +202,10 @@ def project_index(root: Path, *, force: bool = False) -> dict:
                 or (
                     not is_symlink
                     and (
-                        isinstance(old.get("sha256"), str)
+                        (
+                            isinstance(old.get("sha256"), str)
+                            and re.fullmatch(r"[0-9a-f]{64}", old["sha256"]) is not None
+                        )
                         or old.get("fingerprint_status") == "stat_only"
                     )
                 )
