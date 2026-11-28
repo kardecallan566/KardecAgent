@@ -1,4 +1,5 @@
 from collections import Counter
+import hashlib
 import heapq
 import re
 from pathlib import Path
@@ -75,7 +76,7 @@ def _project_file_score(path: str, task_terms: set[str]) -> int:
     return score
 
 
-_INDEX_VERSION = 1
+_INDEX_VERSION = 2
 _INDEX_FILENAME = "project-index.json"
 MAX_INDEX_HASH_BYTES = 2 * 1024 * 1024
 
@@ -89,8 +90,6 @@ def _file_signature(stat_result) -> tuple[int, int, int]:
 
 
 def _sha256_file(path: Path) -> str:
-    import hashlib
-
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
@@ -119,7 +118,7 @@ def _load_index_cache(path: Path, root: Path) -> dict | None:
         "files": payload["files"],
     }
     canonical = json.dumps(unsigned, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    expected = __import__("hashlib").sha256(canonical.encode("utf-8")).hexdigest()
+    expected = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     if not isinstance(supplied, str) or supplied != expected:
         return None
     return payload["files"]
