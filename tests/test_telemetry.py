@@ -68,7 +68,7 @@ def test_executor_records_model_usage_and_tool_duration(tmp_path: Path):
 
         def __init__(self):
             self.responses = iter([
-                '{"tool":"read_file","arguments":{"path":"sample.txt"}}',
+                '{"tool":"read_file","arguments":{"path":"sample.txt"},"plan_step":1}',
                 '{"tool":"complete_step","arguments":{"step":1,"evidence":"sample.txt was read"},"plan_step":1}',
                 '{"tool":"finish","arguments":{"reason":"Done","criteria_evidence":["done"]}}',
             ])
