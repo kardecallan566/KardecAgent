@@ -625,7 +625,12 @@ class AgentExecutor:
             if len(summary_text) > 10000:
                 summary_text = summary_text[:10000] + "…"
             bounded = [dict(message) for message in messages[:2]] + [
-                {"role": "user", "content": summary_text}
+                {
+                    "role": "user",
+                    "content": summary_text,
+                    "kardecagent_canonical": True,
+                    "kardecagent_context_source": "execution_evidence",
+                }
             ] + [dict(message) for message in messages[-recent_messages:]]
         else:
             bounded = [dict(message) for message in messages]
