@@ -110,10 +110,10 @@ class ModelCapabilityCatalog:
         text = f"{role} {objective}".casefold()
         requested: set[str] = set()
         rules = {
-            "coding": ("implement", "code", "refactor", "program", "bug", "implementação", "código", "corrigir"),
-            "reasoning": ("architecture", "architect", "design", "analyze", "analysis", "architecture", "arquitet", "planejar", "analisar"),
-            "testing": ("test", "qa", "quality", "verify", "validation", "teste", "validar", "verificar"),
-            "review": ("review", "audit", "security", "revis", "auditoria", "segurança"),
+            "coding": ("implement", "code", "refactor", "program", "bug", "developer", "engineer", "programmer", "implementer", "backend", "frontend", "desenvolvedor", "programador", "implementação", "código", "corrigir"),
+            "reasoning": ("architecture", "architect", "planner", "analyst", "design", "analyze", "analysis", "arquitet", "planejar", "analisar"),
+            "testing": ("test", "tester", "qa", "quality", "verify", "validation", "teste", "testador", "validar", "verificar"),
+            "review": ("review", "reviewer", "audit", "security", "revis", "auditoria", "segurança"),
             "documentation": ("document", "readme", "docs", "documentação"),
             "vision": ("image", "screenshot", "visual", "imagem", "captura"),
         }
