@@ -197,3 +197,33 @@ def test_structured_context_rejects_invalid_source_budget():
         manager.trim_structured_context([
             {"role": "user", "content": '{"project_files":["src/main.py"]}'}
         ])
+
+
+def test_optional_source_budgets_scale_with_the_active_input_limit():
+    import json
+
+    manager = ContextBudgetManager(source_budgets={
+        "project_files": 1200,
+        "conversation_history": 900,
+        "available_skills": 400,
+    })
+    payload = {
+        "project_files": ["src/" + ("a" * 80) + ".py", "src/second.py"],
+        "conversation_history": [{"role": "user", "content": "history " * 20}],
+        "available_skills": [{"id": "python", "description": "skill " * 20}],
+    }
+    _messages, reports = manager.trim_structured_context(
+        [{"role": "user", "content": json.dumps(payload)}],
+        input_limit=100,
+    )
+    sources = reports[0]["sources"]
+    assert sources["project_files"]["budget_tokens"] == 25
+    assert sources["project_files"]["input_limit_share"] == 0.25
+    assert sources["conversation_history"]["budget_tokens"] == 20
+    assert sources["available_skills"]["budget_tokens"] == 10
+
+
+def test_structured_context_rejects_invalid_global_input_limit():
+    manager = ContextBudgetManager()
+    with pytest.raises(ValueError, match="input_limit"):
+        manager.trim_structured_context([], input_limit=True)
