@@ -13,6 +13,38 @@ logger = logging.getLogger(__name__)
 class ChatClient(Protocol):
     model: str
 
+    def chat_with_tools(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], *, temperature: float = 0.2):
+        """Delegate native function calling to the active provider when available."""
+        while True:
+            with self._lock:
+                selected_index = self.active_index
+                client = self.clients[selected_index]
+            try:
+                native = getattr(client, "chat_with_tools", None)
+                response = native(messages, tools, temperature=temperature) if callable(native) else client.chat(messages, temperature=temperature)
+                raw = dict(getattr(response, "raw", {}) or {})
+                with self._lock:
+                    if self.last_switch:
+                        raw["_kardecagent_escalation"] = dict(self.last_switch)
+                        self.last_switch = None
+                try:
+                    return replace(response, raw=raw)
+                except TypeError:
+                    response.raw = raw
+                    return response
+            except Exception as exc:
+                if isinstance(exc, RuntimeError) and "not approved" in str(exc).lower():
+                    raise
+                with self._lock:
+                    if self.active_index != selected_index:
+                        continue
+                    approved, _request = self.request_escalation(
+                        f"Falha do modelo {self.model}: {type(exc).__name__}: {exc}",
+                        trigger="provider_error",
+                    )
+                if not approved:
+                    raise
+
     def chat(self, messages: list[dict[str, Any]], *, temperature: float = 0.2): ...
 
 
