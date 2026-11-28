@@ -173,7 +173,7 @@ The client attaches `_kardecagent_context_budget` telemetry to its response. Pla
 
 Ollama request preparation now recognizes the structured project context produced by the AgentLoop and applies independent budgets before measuring the final prompt:
 
-| Source | Default budget | Policy |
+| Source | Configured cap | Policy |
 |---|---:|---|
 | project_files | 1,200 estimated/exact tokens | Keep the relevance-ranked prefix |
 | conversation_history | 900 estimated/exact tokens | Remove oldest entries first; preserve the newest entry |
@@ -185,6 +185,8 @@ Ollama request preparation now recognizes the structured project context produce
 
 The first three sources are bounded because they are optional/retrievable context: omitted paths remain discoverable with native tools, conversation history keeps its newest entry, and skill metadata is only a discovery aid. The remaining sources are protected because they contain approved project facts, delivery constraints, workspace-wide counts or active user context. Their source-budget overages are surfaced rather than silently truncated.
 
-Each request reports per-source budget, before/after count, removed item count, trim policy, count quality and remaining overflow in source_budget_reports. Counts use a compatible tokenizer when configured; otherwise they are explicitly marked estimated. Source trimming occurs before the overall context budget is measured, and the existing ephemeral-message rule remains a separate final safety layer.
+The three optional-source caps are further scaled to the model-specific input limit: project_files receives at most 25%, conversation_history at most 20%, and available_skills at most 10%. The effective limit is the smaller of the configured cap and its input-limit share, so the optional sources cannot consume the entire prompt budget on a short-context model.
+
+Each request reports per-source configured/effective budget, input-limit share, before/after count, removed item count, trim policy, count quality and remaining overflow in source_budget_reports. Counts use a compatible tokenizer when configured; otherwise they are explicitly marked estimated. Source trimming occurs before the overall context budget is measured, and the existing ephemeral-message rule remains a separate final safety layer.
 
 This increment is not yet full execution-history compaction. The executor's older-turn evidence compaction still needs a token-aware policy and regression tests proving that canonical tool results, active plan state, system policy and the latest user instruction remain available.
