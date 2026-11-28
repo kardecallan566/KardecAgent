@@ -897,3 +897,18 @@ body { min-width:900px; }
   .restore-modal { padding: 14px; }
   .restore-notice { right: 10px; bottom: 42px; left: 10px; max-width: none; }
 }
+
+/* Measured task execution telemetry */
+.task-telemetry-panel{margin:0 0 18px;border:1px solid #2c303a;background:#17191f;border-radius:9px;padding:14px}
+.task-telemetry-intro{margin:7px 0 12px;color:#858d9c;font-size:10px;line-height:1.6}
+.task-telemetry-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}
+.task-telemetry-grid article{min-width:0;border:1px solid #2b2f39;background:#1c1f27;border-radius:7px;padding:10px 11px}
+.task-telemetry-grid article span{display:block;color:#858c9a;font-size:9px;letter-spacing:.75px;font-weight:700}
+.task-telemetry-grid article strong{display:block;margin-top:7px;color:#e6e8ef;font-size:19px;letter-spacing:-.45px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.task-telemetry-grid article small{display:block;margin-top:5px;color:#858d9b;font-size:10px;line-height:1.45}
+.task-telemetry-breakdown{display:grid;gap:7px;margin-top:13px}
+.task-telemetry-breakdown>strong{font-size:10px;color:#cdd2de;letter-spacing:.4px}
+.task-telemetry-breakdown>div{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 10px;border:1px solid #292d36;background:#1b1e25;border-radius:6px}
+.task-telemetry-breakdown>div span{font-size:11px;color:#d4d8e2;overflow-wrap:anywhere}
+.task-telemetry-breakdown>div small{font-size:10px;color:#9299a7;text-align:right;white-space:nowrap}
+@media(max-width:1050px){.task-telemetry-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.task-telemetry-breakdown>div{align-items:flex-start;flex-direction:column}.task-telemetry-breakdown>div small{text-align:left;white-space:normal}}
