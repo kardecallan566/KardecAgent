@@ -398,6 +398,7 @@ class AgentLoop:
                 parent_state=state,
                 resume_subtask_id=state.active_subtask_id,
                 resume_step=state.active_subtask_step,
+                model_switch_approval_callback=model_switch_approval_callback,
             )
             state.record("subtask_execution_resumed", "Persisted logical subtask board resumed.",
                          board=board.as_dict())
