@@ -59,6 +59,51 @@ def test_inspection_cannot_complete_without_successful_scoped_read():
         "config.py defines DEBUG as true.",
     )
     assert observed["valid"] is True
+    assert observed["inspection_results"] == [
+        {"passed": True, "summary": "file contents were read"}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("tool", "result", "reason"),
+    [
+        ("list_files", "not-json", "unreadable"),
+        ("search_files", '{"error": "permission denied"}', "explicit inspection error"),
+        ("list_files", '{"ok": false, "error": "outside workspace"}', "explicit inspection error"),
+    ],
+)
+def test_inspection_rejects_missing_or_error_results(tool, result, reason):
+    checked = evaluate_step_evidence(
+        1,
+        "Inspect the project files",
+        [event("tool_result", tool=tool, plan_step=1, result=result)],
+        "The project files were inspected successfully.",
+    )
+
+    assert checked["valid"] is False
+    assert reason in checked["reason"]
+
+
+def test_inspection_accepts_empty_file_as_a_successful_read():
+    checked = evaluate_step_evidence(
+        1,
+        "Read empty.txt",
+        [event("tool_result", tool="read_file", plan_step=1, result="")],
+        "empty.txt exists and contains no text.",
+    )
+
+    assert checked["valid"] is True
+
+
+def test_inspection_ignores_results_from_other_plan_steps():
+    checked = evaluate_step_evidence(
+        2,
+        "Inspect the project files",
+        [event("tool_result", tool="list_files", plan_step=1, result='["main.py"]')],
+        "The project contains main.py.",
+    )
+
+    assert checked["valid"] is False
 
 
 def test_validation_requires_an_executed_check_for_the_active_step():
