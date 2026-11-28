@@ -136,7 +136,7 @@ class ProjectFilesystem:
             raise IOError(f"directory verification failed for {relative_path}")
         return created
 
-    def append_file(self, relative_path: str, content: str) -> None:
+    def append_file(self, relative_path: str, content: str, *, expected_sha256=_UNSET) -> None:
         if not isinstance(content, str):
             raise TypeError("content must be a string")
         path = self.safe_path(relative_path)
@@ -146,6 +146,8 @@ class ProjectFilesystem:
         before = before_bytes.decode("utf-8") if before_bytes is not None else ""
         expected = before + content
         expected_digest = self._digest(before_bytes) if before_bytes is not None else None
+        if expected_sha256 is not _UNSET and expected_digest != expected_sha256:
+            raise RuntimeError(f"file changed concurrently before append: {path.name}")
         self._atomic_write(path, expected, expected_sha256=expected_digest)
         actual = self.read_file(relative_path)
         if actual != expected:
@@ -157,6 +159,8 @@ class ProjectFilesystem:
         find: str,
         replacement: str,
         replace_all: bool = False,
+        *,
+        expected_sha256=_UNSET,
     ) -> int:
         if not find:
             raise ValueError("find must not be empty")
@@ -166,6 +170,8 @@ class ProjectFilesystem:
         original_bytes = path.read_bytes()
         original = original_bytes.decode("utf-8")
         original_digest = self._digest(original_bytes)
+        if expected_sha256 is not _UNSET and original_digest != expected_sha256:
+            raise RuntimeError(f"file changed concurrently before replacement: {path.name}")
         count = original.count(find)
         if count == 0:
             return 0
