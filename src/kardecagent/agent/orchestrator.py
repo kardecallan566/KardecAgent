@@ -51,7 +51,7 @@ class SubtaskExecutionResult:
     diagnostic: dict | None = None
 
 class Orchestrator:
-    """Decomposes an approved plan and executes logical subtasks with one loaded LLM."""
+    """Decomposes approved plans and runs scoped subtasks on consented model clients."""
 
     def __init__(self, llm: ChatClient, settings: Settings) -> None:
         self.llm = llm
@@ -376,7 +376,7 @@ class Orchestrator:
         if parent_state is not None:
             parent_state.record(
                 "multi_model_recommendations",
-                "Model capabilities were evaluated for each subtask; no model was switched or invoked.",
+                "Model capabilities were evaluated for each subtask; specialist execution is gated by explicit approval.",
                 recommendations=model_recommendations,
                 model_inventory=self.model_catalog().inventory(),
                 execution_model=str(getattr(self.llm, "model", "unknown")),
