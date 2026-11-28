@@ -71,3 +71,29 @@ def test_inventory_zero_limit_still_reports_workspace_size(tmp_path):
 def test_inventory_rejects_invalid_limits(tmp_path, limit):
     with pytest.raises(ValueError):
         project_inventory(tmp_path, limit=limit)
+
+
+
+def test_agent_context_exposes_compact_map_and_reuses_inventory(tmp_path, monkeypatch):
+    from kardecagent.agent.loop import AgentLoop
+    from kardecagent.config import Settings
+    import kardecagent.agent.loop as loop_module
+
+    _write(tmp_path, "pyproject.toml")
+    _write(tmp_path, "src/main.py")
+    inventory = project_inventory(tmp_path, task="inspect main", limit=10)
+
+    def unexpected_rescan(*args, **kwargs):
+        raise AssertionError("provided inventory should be reused")
+
+    monkeypatch.setattr(loop_module, "project_inventory", unexpected_rescan)
+    context = AgentLoop(object(), Settings())._build_context(
+        tmp_path,
+        "inspect main",
+        project_inventory_data=inventory,
+    )
+
+    assert context["project_files"] == inventory["files"]
+    assert context["project_map"]["total_files"] == 2
+    assert context["project_map"]["included_files"] == 2
+    assert "files" not in context["project_map"]
