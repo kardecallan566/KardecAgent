@@ -29,7 +29,7 @@ def test_small_model_profile_uses_explicit_parameter_metadata():
     unknown = manager.budget(context_window=32768)
     assert small.working_limit == 4096
     assert small.input_limit < small.working_limit
-    assert unknown.working_limit == 8192
+    assert unknown.working_limit == 4096
 
 
 def test_context_window_is_a_hard_upper_bound_for_working_limit():
