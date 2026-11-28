@@ -304,6 +304,7 @@ function App() {
   const [coreDiagnosticsError, setCoreDiagnosticsError] = useState<string | null>(null);
   const [memoryItems, setMemoryItems] = useState<Array<{ id: string; scope: "user" | "project"; category: string; content: string; updated_at: string }>>([]);
   const [memoryLoading, setMemoryLoading] = useState(false);
+  const [memoryLoaded, setMemoryLoaded] = useState(false);
   const [memoryError, setMemoryError] = useState<string | null>(null);
   const [ollamaTest, setOllamaTest] = useState<{ ok: boolean; message: string; version?: string; models?: string[]; fastModel?: string | null; routingEnabled?: boolean } | null>(null);
   const [ollamaTesting, setOllamaTesting] = useState(false);
@@ -368,6 +369,9 @@ function App() {
   const chatHistoryRef = useRef<HTMLDivElement | null>(null);
   const [collapsedChatDates, setCollapsedChatDates] = useState<Record<string, boolean>>({});
   const pendingInstructionCommandId = useRef<string | null>(null);
+  const memoryCommandId = useRef<string | null>(null);
+  const memoryRequestTimer = useRef<ReturnType<typeof window.setTimeout> | null>(null);
+  const pendingTaskDeleteCommands = useRef(new Map<string, string>());
   const [skillItems, setSkillItems] = useState<Array<{ id: string; name: string; description: string; version: string; tags: string[]; dependencies: string[]; requires_approval: boolean }>>([]);
   const [skillLearningReport, setSkillLearningReport] = useState<SkillLearningReport | null>(null);
   const [skillImportUrl, setSkillImportUrl] = useState("");
@@ -435,6 +439,7 @@ function App() {
   const liveEditorDiagnostics = openedPath ? getLiveEditorDiagnostics(fileContent, openedPath.split(".").pop() || "", openedPath) : [];
   const editorDiagnostics = [...liveEditorDiagnostics, ...toolEditorDiagnostics];
   const [runtimeTasks, setRuntimeTasks] = useState<Array<{ id: string; executionId: string; title: string; status: string; recoverable?: boolean }>>([]);
+  const [deletingTaskIds, setDeletingTaskIds] = useState<string[]>([]);
   const [runtimeSubtasks, setRuntimeSubtasks] = useState<RuntimeSubtask[]>([]);
   const [runtimePlanSteps, setRuntimePlanSteps] = useState<RuntimePlanStep[]>([]);
   const runtimeCompletedSteps = runtimePlanSteps.filter(step => step.status === "completed").length;
