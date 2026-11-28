@@ -201,6 +201,7 @@ def apply_unified_patch(root: Path, patch: str) -> PatchResult:
         sections = _parse_patch(patch)
         fs = ProjectFilesystem(root)
         prepared: dict[str, str | None] = {}
+        originals: dict[str, bytes | None] = {}
 
         for old_path, new_path, hunks in sections:
             path = new_path or old_path
@@ -210,10 +211,16 @@ def apply_unified_patch(root: Path, patch: str) -> PatchResult:
                 if fs.safe_path(path).exists():
                     raise ValueError(f"Cannot create existing file: {path}.")
                 original = ""
+                originals[path] = None
                 if hunks[0].old_start != 0 or hunks[0].old_count != 0:
                     raise ValueError(f"New file {path} must start at -0,0.")
             else:
-                original = fs.read_file(old_path)
+                source_path = fs.safe_path(old_path)
+                if not source_path.is_file():
+                    raise FileNotFoundError(old_path)
+                source_bytes = source_path.read_bytes()
+                original = source_bytes.decode("utf-8")
+                originals[path] = source_bytes
 
             if new_path is None and not fs.safe_path(path).is_file():
                 raise FileNotFoundError(path)
@@ -228,15 +235,16 @@ def apply_unified_patch(root: Path, patch: str) -> PatchResult:
 
         # Capture exact pre-transaction bytes and compare-and-swap fingerprints.
         # This makes rollback possible if a later file in a multi-file patch fails.
-        originals: dict[str, bytes | None] = {}
         original_digests: dict[str, str | None] = {}
         for path in prepared:
             target = fs.safe_path(path)
             if target.is_symlink() or (target.exists() and not target.is_file()):
                 raise ValueError(f"Cannot patch non-regular file: {path}")
-            data = target.read_bytes() if target.is_file() else None
-            originals[path] = data
-            original_digests[path] = hashlib.sha256(data).hexdigest() if data is not None else None
+            current = target.read_bytes() if target.is_file() else None
+            baseline = originals[path]
+            if current != baseline:
+                raise RuntimeError(f"file changed concurrently while preparing patch: {path}")
+            original_digests[path] = hashlib.sha256(baseline).hexdigest() if baseline is not None else None
 
         committed: list[str] = []
         try:
