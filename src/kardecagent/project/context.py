@@ -106,6 +106,8 @@ def _sha256_file(path: Path) -> str:
 def _load_index_cache(path: Path, root: Path) -> dict | None:
     import json
 
+    if path.parent.is_symlink() or path.is_symlink():
+        return None
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -144,7 +146,14 @@ def _persist_index_cache(path: Path, root: Path, files: dict[str, dict]) -> bool
     payload["checksum"] = __import__("hashlib").sha256(canonical.encode("utf-8")).hexdigest()
     temp_name = None
     try:
+        if path.parent.is_symlink() or path.is_symlink():
+            return False
         path.parent.mkdir(parents=True, exist_ok=True)
+        resolved_parent = path.parent.resolve()
+        try:
+            resolved_parent.relative_to(root)
+        except ValueError:
+            return False
         fd, temp_name = tempfile.mkstemp(
             prefix=_INDEX_FILENAME + ".", suffix=".tmp", dir=path.parent
         )
