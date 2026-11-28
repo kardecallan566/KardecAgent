@@ -706,6 +706,7 @@ def test_write_file_does_not_overwrite_changes_since_agent_read(tmp_path: Path):
 
 def test_agent_executes_full_existing_file_replacement_and_reads_back(tmp_path: Path):
     """Regression for the user-visible failure: explain/edit guidance is not a file mutation."""
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = \"file-edit-fixture\"\nversion = \"0.1.0\"\n", encoding="utf-8")
     original = "a = 5 + 5\nprint(a)\n"
     calculator = (
         "def calculadora(num1, num2, operacao):\n"
@@ -782,6 +783,8 @@ def test_invalid_tool_protocol_cannot_cycle_through_multiple_models(tmp_path: Pa
 def test_executor_uses_native_tool_calling_for_file_replacement(tmp_path: Path):
     import json
     from kardecagent.llm.client import LLMResponse
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = \"native-file-edit-fixture\"\nversion = \"0.1.0\"\n", encoding="utf-8")
+    (tmp_path / "test_smoke.py").write_text("def test_project_smoke():\n    assert True\n", encoding="utf-8")
     target = tmp_path / "loucura.py"
     target.write_text("a = 5 + 5\nprint(a)\n", encoding="utf-8")
     calculator = "def calculadora(a, b):\n    return a + b\n"
