@@ -12,6 +12,16 @@ from typing import Any
 
 INTENTS = ("inspection", "analysis", "implementation", "validation")
 
+# File names are context, not actions. In Portuguese, a file such as
+# "teste.py" must not make "Create teste.py" look like a validation step.
+# Remove only the filename token (not its parent folder), so "Run tests/test_x.py"
+# still retains the validation signal from the "tests/" directory.
+_FILENAME_TOKEN = re.compile(
+    r"(?<![\\w.-])[\\w.-]+\\.(?:pyi?|js|jsx|ts|tsx|rs|go|java|cs|cpp|c|h|hpp|"
+    r"json|toml|ya?ml|md|html?|css|scss|sql|sh|bat|ps1|vue|svelte)\\b",
+    re.I,
+)
+
 _PATTERNS = {
     "validation": re.compile(
         r"\b(test|tests|testing|validate|validation|verify|verification|lint|type.?check|build|"
@@ -50,7 +60,8 @@ _EXPECTED = {
 def classify_step(description: str) -> dict[str, Any]:
     """Classify a step by its primary intent and define what proves completion."""
     text = re.sub(r"\s+", " ", str(description or "")).strip()
-    matches = [intent for intent in INTENTS if _PATTERNS[intent].search(text)]
+    intent_text = _FILENAME_TOKEN.sub(" ", text)
+    matches = [intent for intent in INTENTS if _PATTERNS[intent].search(intent_text)]
     # Validation is intentionally prioritized over generic implementation words
     # (e.g. "implement tests") and inspection over generic "analyze file" phrases.
     if "validation" in matches:
