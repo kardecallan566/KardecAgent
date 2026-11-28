@@ -238,3 +238,28 @@ def test_patch_rollback_does_not_overwrite_concurrent_external_edit(tmp_path: Pa
     assert not result.applied
     assert first.read_text(encoding="utf-8") == "A\\n"
     assert second.read_text(encoding="utf-8") == "user edit\\n"
+
+
+def test_patch_detects_edit_between_read_and_commit(tmp_path: Path, monkeypatch):
+    import kardecagent.tools.patch as patch_module
+
+    target = tmp_path / "shared.txt"
+    target.write_text("old\\n", encoding="utf-8")
+    original_apply = patch_module._apply_hunks
+
+    def mutate_after_prepare(original, hunks, path):
+        result = original_apply(original, hunks, path)
+        target.write_text("newer user edit\\n", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(patch_module, "_apply_hunks", mutate_after_prepare)
+    patch = """--- a/shared.txt
++++ b/shared.txt
+@@ -1 +1 @@
+-old
++agent version
+"""
+    result = apply_unified_patch(tmp_path, patch)
+    assert not result.applied
+    assert "changed concurrently" in (result.error or "")
+    assert target.read_text(encoding="utf-8") == "newer user edit\\n"
