@@ -678,7 +678,7 @@ class AgentExecutor:
         }
         messages = [
             {"role": "system", "content": compose_system_prompt(
-                "You are KardecAgent, a local software engineering agent.",
+                "You are KardecAgent, a local software engineering agent in the implementation phase.",
                 load_registry(root / ".kardecagent" / "harness.json"),
                 phase=tool_instructions() + "\n\n" + "\n\n".join(
                     (context or {}).get("skill_prompt_sections", [])
@@ -753,7 +753,8 @@ class AgentExecutor:
             return approved
 
         def register_no_progress(reason: str, *, tool: str | None = None,
-                                 requested_step: int | None = None) -> bool:
+                                 requested_step: int | None = None,
+                                 allow_escalation: bool = True) -> bool:
             nonlocal no_progress_count
             no_progress_count += 1
             state.record("execution_no_progress",
@@ -761,7 +762,7 @@ class AgentExecutor:
                 reason=reason, tool=tool, active_step=active_step_number(),
                 requested_step=requested_step,
                 consecutive_no_progress=no_progress_count, limit=no_progress_limit)
-            if no_progress_count >= no_progress_limit and request_model_escalation(
+            if allow_escalation and no_progress_count >= no_progress_limit and request_model_escalation(
                 reason, "repeated_no_progress"
             ):
                 no_progress_count = 0
@@ -912,7 +913,7 @@ class AgentExecutor:
                     persistence_callback(state, plan)
                 continue
 
-            if action.tool in {"write_file", "create_directory", "append_file", "replace_in_file", "apply_patch", "run_command", "run_checks", "open_file", "complete_step"} | GIT_MUTATING_TOOLS:
+            if action.tool in {"list_files", "read_file", "search_files", "write_file", "create_directory", "append_file", "replace_in_file", "apply_patch", "run_command", "run_checks", "open_file", "complete_step"} | GIT_MUTATING_TOOLS:
                 if (tracker.completed and not verification_repair_mode) or action.plan_step != tracker.current_step:
                     state.record("plan_scope_violation", "Action rejected: outside active approved plan step.",
                                  tool=action.tool, requested_step=action.plan_step,
@@ -1204,7 +1205,8 @@ class AgentExecutor:
                 if previous_match is not None and not mutation_since_previous:
                     state.record("investigation_blocked", "Repeated investigation action was blocked.",
                                  tool=action.tool, key=investigation_key)
-                    if register_no_progress("identical read-only investigation was repeated", tool=action.tool):
+                    if register_no_progress("identical read-only investigation was repeated", tool=action.tool,
+                                            requested_step=action.plan_step, allow_escalation=False):
                         return stop_stalled_execution("The model repeatedly requested the same investigation without advancing the plan.",
                             tool=action.tool, requested_step=action.plan_step)
                     messages += [{"role": "assistant", "content": response.content},
