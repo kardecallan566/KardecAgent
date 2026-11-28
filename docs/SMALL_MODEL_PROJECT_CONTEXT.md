@@ -190,3 +190,14 @@ The three optional-source caps are further scaled to the model-specific input li
 Each request reports per-source configured/effective budget, input-limit share, before/after count, removed item count, trim policy, count quality and remaining overflow in source_budget_reports. Counts use a compatible tokenizer when configured; otherwise they are explicitly marked estimated. Source trimming occurs before the overall context budget is measured, and the existing ephemeral-message rule remains a separate final safety layer.
 
 This increment is not yet full execution-history compaction. The executor's older-turn evidence compaction still needs a token-aware policy and regression tests proving that canonical tool results, active plan state, system policy and the latest user instruction remain available.
+
+
+## 12. P1 token-aware execution-history compaction
+
+The executor now marks only plain, older assistant/user conversation turns as optional execution history. It does not mark system policy, the initial task contract, the latest user instruction, tool/function messages, tool-call turns, structured tool results, or explicitly canonical messages.
+
+When the conversation exceeds the existing message-count compaction threshold, the executor still creates a bounded evidence summary from the task journal. That summary is explicitly canonical. It carries approved plan progress and recent tool/verification evidence and is protected from optional-history trimming.
+
+The Ollama context manager removes marked optional turns only when the measured prompt exceeds the model-specific input budget. It reports each removed message index and source. Internal retention markers are stripped before the request reaches Ollama. If canonical evidence alone exceeds the budget, the request reports overflow instead of deleting the evidence.
+
+This makes execution history compaction token-aware at the final provider boundary while keeping the task journal as the source of truth. It does not summarize or rewrite tool results into model-authored facts.
