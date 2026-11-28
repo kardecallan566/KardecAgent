@@ -167,3 +167,24 @@ Every `/api/chat` request is measured by the ContextBudgetManager. The client ap
 Only messages explicitly marked `kardecagent_ephemeral` may be removed. The marker is stripped before sending the request. System policy, tool messages, tool-call turns, the latest user request and unmarked conversation/evidence remain intact. If preserved content still exceeds the budget, the client reports overflow; it does not silently truncate canonical content.
 
 The client attaches `_kardecagent_context_budget` telemetry to its response. Planning and execution record this as `context_budget_measured` task events, including count quality, context limit, input/output reserve, safety margin, overflow and removed optional-message indexes. Token counts remain estimates until a compatible tokenizer is supplied.
+
+
+## 11. P1 source-specific context budgets
+
+Ollama request preparation now recognizes the structured project context produced by the AgentLoop and applies independent budgets before measuring the final prompt:
+
+| Source | Default budget | Policy |
+|---|---:|---|
+| project_files | 1,200 estimated/exact tokens | Keep the relevance-ranked prefix |
+| conversation_history | 900 estimated/exact tokens | Remove oldest entries first; preserve the newest entry |
+| available_skills | 400 estimated/exact tokens | Keep the ranked metadata prefix; never load skill instructions |
+| project_memory | 1,000 estimated/exact tokens | Preserve approved memory; report overflow |
+| project_brief | 1,000 estimated/exact tokens | Preserve delivery requirements and quality gates; report overflow |
+| project_map | 500 estimated/exact tokens | Preserve full-workspace inventory metadata; report overflow |
+| active_editor | 1,200 estimated/exact tokens | Preserve the user's active editor context; report overflow |
+
+The first three sources are bounded because they are optional/retrievable context: omitted paths remain discoverable with native tools, conversation history keeps its newest entry, and skill metadata is only a discovery aid. The remaining sources are protected because they contain approved project facts, delivery constraints, workspace-wide counts or active user context. Their source-budget overages are surfaced rather than silently truncated.
+
+Each request reports per-source budget, before/after count, removed item count, trim policy, count quality and remaining overflow in source_budget_reports. Counts use a compatible tokenizer when configured; otherwise they are explicitly marked estimated. Source trimming occurs before the overall context budget is measured, and the existing ephemeral-message rule remains a separate final safety layer.
+
+This increment is not yet full execution-history compaction. The executor's older-turn evidence compaction still needs a token-aware policy and regression tests proving that canonical tool results, active plan state, system policy and the latest user instruction remain available.
