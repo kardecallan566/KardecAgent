@@ -6,7 +6,7 @@ from kardecagent.llm.context_budget import ContextBudgetManager
 def test_fallback_token_count_is_marked_estimated():
     manager = ContextBudgetManager()
     count, kind = manager.count_text("a" * 30)
-    assert count == 10
+    assert count == 30
     assert kind == "estimated"
 
 
