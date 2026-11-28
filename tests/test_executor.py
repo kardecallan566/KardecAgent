@@ -815,3 +815,33 @@ def test_executor_uses_native_tool_calling_for_file_replacement(tmp_path: Path):
     assert result.status is TaskStatus.COMPLETED
     assert target.read_text(encoding="utf-8") == calculator
     assert llm.calls == 5
+
+
+def test_file_mutation_records_bounded_unified_diff_and_verification_metadata(tmp_path: Path):
+    import json
+    from kardecagent.agent.tools_schema import parse_tool_call
+
+    target = tmp_path / "sample.py"
+    target.write_text("value = 1\\n", encoding="utf-8")
+    loop = AgentLoop(FakeLLM([]), Settings())
+    state = make_state(tmp_path)
+    action = parse_tool_call(json.dumps({
+        "tool": "write_file",
+        "arguments": {"path": "sample.py", "content": "value = 2\\n"},
+        "plan_step": 1,
+    }))
+
+    loop.executor._execute_tool(tmp_path, action, None, state)
+
+    event = next(event for event in state.events if event.event_type == "file_change")
+    change = event.data["files"][0]
+    assert change["path"] == "sample.py"
+    assert change["operation"] == "write_file"
+    assert change["status"] == "verified"
+    assert change["change_kind"] == "modified"
+    assert change["sha256_before"] != change["sha256_after"]
+    assert "-value = 1" in change["diff"]
+    assert "+value = 2" in change["diff"]
+    assert change["added_lines"] == 1
+    assert change["removed_lines"] == 1
+    assert change["diff_truncated"] is False
