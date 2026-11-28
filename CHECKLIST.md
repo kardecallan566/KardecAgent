@@ -248,7 +248,7 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] P1 foundation: safe trimming primitive restricted to explicitly ephemeral messages.
 - [x] P1 integration: Ollama model metadata, request assembly and task telemetry.
 - [x] P1 integration: model-scaled source budgets for ranked project paths, conversation history and skill metadata.
-- [ ] P1 integration: token-aware execution-history compaction with canonical evidence preservation.
+- [x] P1 integration: token-aware execution-history compaction with canonical evidence preservation.
 - [ ] P1 verification: regression and synthetic large-context benchmarks.
 
 - [x] P1 integration: Ollama `/api/show` context and parameter metadata with unknown-state fallback.
