@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..config import Settings
 from ..llm.router import ChatClient
-from ..project import detect_project, project_inventory, project_snapshot
+from ..project import detect_project, project_inventory
 from ..tools import create_checkpoint, git_current_branch, git_has_uncommitted_changes, git_is_repo
 from .executor import AgentExecutor
 from .plan import ExecutionPlan, PlanError, parse_plan, plan_instructions
