@@ -127,6 +127,45 @@ def parse_tool_call(content: str) -> ToolCall:
     if tool in STEP_REQUIRED_TOOLS and plan_step is None: raise ToolCallError("plan_step is required for this tool")
     return ToolCall(tool, _validate_arguments(tool, payload.get("arguments", {})), plan_step)
 
+def tool_definitions() -> list[dict[str, Any]]:
+    """Build provider-neutral OpenAI/Ollama native function declarations."""
+    json_types = {str: "string", int: "integer", bool: "boolean", dict: "object", list: "array"}
+    definitions = []
+    for name, schema in TOOL_SCHEMAS.items():
+        properties: dict[str, Any] = {}
+        for key, expected in {**schema["types"], **schema["optional"]}.items():
+            item: dict[str, Any] = {"type": json_types[expected]}
+            if expected is list:
+                item["items"] = {"type": "string"}
+            properties[key] = item
+        required = list(schema["required"])
+        if name in STEP_REQUIRED_TOOLS:
+            properties["plan_step"] = {"type": "integer", "minimum": 1}
+            required.append("plan_step")
+        definitions.append({"type": "function", "function": {
+            "name": name, "description": f"KardecAgent action: {name}",
+            "parameters": {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
+        }})
+    return definitions
+
+def normalize_native_tool_call(name: str, arguments: Any) -> str:
+    """Convert a provider-native function call to the internal action envelope."""
+    if not isinstance(name, str) or not name:
+        raise ToolCallError("native tool call has no function name")
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except json.JSONDecodeError as exc:
+            raise ToolCallError("native tool arguments are not valid JSON") from exc
+    if not isinstance(arguments, dict):
+        raise ToolCallError("native tool arguments must be an object")
+    args = dict(arguments)
+    plan_step = args.pop("plan_step", None)
+    payload = {"tool": name, "arguments": args}
+    if plan_step is not None:
+        payload["plan_step"] = plan_step
+    return json.dumps(payload, ensure_ascii=False)
+
 def tool_instructions() -> str:
     return (
         "KARDECAGENT_TOOL_JSON: Return one valid JSON object for every execution action; do not answer in prose or Markdown. " +
