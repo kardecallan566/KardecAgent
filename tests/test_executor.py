@@ -783,8 +783,8 @@ def test_executor_uses_native_tool_calling_for_file_replacement(tmp_path: Path):
     import json
     from kardecagent.llm.client import LLMResponse
     target = tmp_path / "loucura.py"
-    target.write_text("a = 5 + 5\\nprint(a)\\n", encoding="utf-8")
-    calculator = "def calculadora(a, b):\\n    return a + b\\n"
+    target.write_text("a = 5 + 5\nprint(a)\n", encoding="utf-8")
+    calculator = "def calculadora(a, b):\n    return a + b\n"
     actions = [
         ("read_file", {"path": "loucura.py"}),
         ("write_file", {"path": "loucura.py", "content": calculator, "plan_step": 1}),
