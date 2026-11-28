@@ -657,7 +657,7 @@ class Orchestrator:
                         )
                         if progress_callback is not None:
                             progress_callback(board)
-                    result_state = self.agent_loop.execute_approved_plan(
+                    result_state = subtask_loop.execute_approved_plan(
                         project_root,
                         f"{parent_task} :: {subtask.objective}",
                         subplan,
