@@ -342,7 +342,7 @@ def test_chat_message_includes_real_workspace_tree_and_requested_file(monkeypatc
             return SimpleNamespace(content="O arquivo define a função soma.")
 
     class FakeAgent:
-        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0)
+        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0, llm_model="qwen3.5:4b")
         llm = FakeLLM()
 
     assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
