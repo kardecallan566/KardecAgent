@@ -71,13 +71,20 @@ def process_memory_snapshot() -> tuple[int | None, str | None]:
             counters.cb = ctypes.sizeof(counters)
             kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
             psapi = ctypes.WinDLL("psapi", use_last_error=True)
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            psapi.GetProcessMemoryInfo.argtypes = [
+                wintypes.HANDLE,
+                ctypes.POINTER(PROCESS_MEMORY_COUNTERS),
+                wintypes.DWORD,
+            ]
+            psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
             handle = kernel32.GetCurrentProcess()
             ok = psapi.GetProcessMemoryInfo(
                 handle, ctypes.byref(counters), counters.cb
             )
             if ok:
                 return int(counters.WorkingSetSize), "working_set"
-        except (AttributeError, OSError, TypeError, ValueError):
+        except Exception:
             pass
         return None, None
 
@@ -89,7 +96,7 @@ def process_memory_snapshot() -> tuple[int | None, str | None]:
             # Linux and most BSDs report KiB; macOS reports bytes.
             multiplier = 1 if sys.platform == "darwin" else 1024
             return int(peak * multiplier), "peak_rss"
-    except (ImportError, AttributeError, OSError, ValueError):
+    except Exception:
         pass
     return None, None
 
