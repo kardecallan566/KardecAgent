@@ -61,6 +61,7 @@ class EscalatingLLMClient:
         self.approval_callback: Callable[[ModelSwitchRequest], bool] | None = None
         self._lock = RLock()
         self.last_switch: dict[str, str] | None = None
+        self._switch_used = False
 
     @property
     def model(self) -> str:
@@ -73,6 +74,7 @@ class EscalatingLLMClient:
             # authorize switches for the current task, not future tasks.
             self.active_index = 0
             self.last_switch = None
+            self._switch_used = False
             for client in self.clients:
                 setter = getattr(client, "set_approval_callback", None)
                 if callable(setter):
@@ -107,6 +109,8 @@ class EscalatingLLMClient:
 
     def request_escalation(self, reason: str, *, trigger: str = "capability") -> tuple[bool, ModelSwitchRequest | None]:
         with self._lock:
+            if self._switch_used:
+                return False, None
             self.refresh_inventory()
             if self.active_index + 1 >= len(self.clients):
                 return False, None
@@ -117,6 +121,7 @@ class EscalatingLLMClient:
             if callback is None or not bool(callback(request)):
                 return False, request
             self.active_index += 1
+            self._switch_used = True
             self.last_switch = {
                 "from_model": current,
                 "to_model": target,
@@ -249,7 +254,7 @@ class ModelRouter:
         if "planning phase" in system_text or "implementation phase" in system_text:
             return RoutingDecision("primary", self.primary_model, "agent execution phase requires the primary model")
 
-        protocol_markers = ("complete_step", "write_file", "apply_patch", "run_command", "criteria_evidence")
+        protocol_markers = ("list_files", "read_file", "search_files", "complete_step", "write_file", "apply_patch", "run_command", "criteria_evidence")
         transcript = "\n".join(str(message.get("content", "")) for message in messages[-6:])
         if any(marker in transcript for marker in protocol_markers):
             return RoutingDecision("primary", self.primary_model, "agent tool protocol detected")
