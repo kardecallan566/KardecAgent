@@ -706,3 +706,61 @@ def test_studio_restore_rejects_workspace_mismatch(monkeypatch, tmp_path):
     response = next(item for item in messages if item["type"] == "files.restore.preview.response")
     assert response["payload"]["available"] is False
     assert "active runtime workspace" in response["payload"]["message"]
+
+
+
+def test_studio_restore_undo_is_guarded_and_one_use(monkeypatch, tmp_path):
+    target = tmp_path / "sample.py"
+    target.write_bytes(b"value = 2\n")
+    commands = [
+        {"type": "files.restore.preview", "schema_version": 1, "command_id": "preview-cmd", "payload": {"project_root": str(tmp_path), "change": _restore_protocol_record(b"value = 1\n", b"value = 2\n")}},
+        {"type": "files.restore.apply", "schema_version": 1, "command_id": "apply-cmd", "payload": {"project_root": str(tmp_path), "preview_id": "preview-token", "approved": True}},
+        {"type": "files.restore.undo", "schema_version": 1, "command_id": "undo-cmd", "payload": {"project_root": str(tmp_path), "undo_id": "undo-token", "approved": True}},
+    ]
+    tokens = iter(["preview-token", "undo-token"])
+    monkeypatch.setattr(studio_protocol.uuid, "uuid4", lambda: next(tokens))
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO("".join(json.dumps(item) + "\n" for item in commands)))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    class FakeAgent:
+        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0)
+
+    assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    response = next(item for item in messages if item["type"] == "files.restore.undo.response")
+    assert response["payload"]["available"] is True
+    assert response["payload"]["restored"] is True
+    assert target.read_bytes() == b"value = 2\n"
+
+
+def test_studio_restore_apply_revalidates_after_preview(monkeypatch, tmp_path):
+    target = tmp_path / "sample.py"
+    target.write_bytes(b"value = 2\n")
+    record = _restore_protocol_record(b"value = 1\n", b"value = 2\n")
+    commands = [
+        {"type": "files.restore.preview", "schema_version": 1, "command_id": "preview-race", "payload": {"project_root": str(tmp_path), "change": record}},
+        {"type": "files.restore.apply", "schema_version": 1, "command_id": "apply-race", "payload": {"project_root": str(tmp_path), "preview_id": "race-token", "approved": True}},
+    ]
+    original_preview = studio_protocol.preview_file_change_restore
+
+    def preview_then_external_edit(root, change):
+        result = original_preview(root, change)
+        target.write_bytes(b"external edit after preview\n")
+        return result
+
+    monkeypatch.setattr(studio_protocol, "preview_file_change_restore", preview_then_external_edit)
+    monkeypatch.setattr(studio_protocol.uuid, "uuid4", lambda: "race-token")
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO("".join(json.dumps(item) + "\n" for item in commands)))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    class FakeAgent:
+        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0)
+
+    assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    response = next(item for item in messages if item["type"] == "files.restore.apply.response")
+    assert response["payload"]["available"] is False
+    assert "conflict" in response["payload"]["message"].lower()
+    assert target.read_bytes() == b"external edit after preview\n"
