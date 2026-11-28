@@ -81,17 +81,25 @@ class Orchestrator:
         ]
 
     def should_decompose(
-        self, plan: ExecutionPlan, project_root: Path, *, assessment=None
+        self, plan: ExecutionPlan, project_root: Path, *, assessment=None,
+        project_file_count: int | None = None,
     ) -> bool:
         manager = SubtaskManager(project_root)
+        file_count = (
+            project_file_count if project_file_count is not None
+            else len(project_snapshot(project_root))
+        )
         return bool(
             (assessment is not None and assessment.recommend_decomposition)
-            or manager.should_decompose(plan.steps, len(project_snapshot(project_root)))
+            or manager.should_decompose(plan.steps, file_count)
         )
 
-    def decompose(self, plan: ExecutionPlan, project_root: Path) -> TaskBoard:
+    def decompose(
+        self, plan: ExecutionPlan, project_root: Path, *,
+        inventory: dict | None = None,
+    ) -> TaskBoard:
         manager = SubtaskManager(project_root)
-        inventory = project_inventory(project_root, limit=120)
+        inventory = inventory or project_inventory(project_root, limit=120)
         context = {
             "approved_plan": plan.as_dict(),
             "project_files": inventory["files"],
