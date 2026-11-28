@@ -13,9 +13,12 @@ Clients may expose a `model_capabilities` or `capabilities` dictionary with:
 - `reasoning_level`: basic, standard, advanced, expert
 - `latency_tier`: fast, balanced, slow
 
-Missing or invalid values remain unknown. The catalog does not infer capability
-from a model name or claim that a model supports tools/context sizes without
-provider evidence.
+Missing or invalid values remain unknown. Ollama clients expose context length,
+tool support, and vision support from their `/api/show` metadata. The catalog
+does not infer coding or reasoning capability from a model name or claim that
+a model supports tools/context sizes without provider evidence. Provider
+inventories are refreshed before recommendations when a discovery callback is
+configured.
 
 ## Routing and safety
 
