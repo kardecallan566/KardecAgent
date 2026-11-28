@@ -1203,14 +1203,37 @@ class AgentExecutor:
                     )
                 )
                 if previous_match is not None and not mutation_since_previous:
-                    state.record("investigation_blocked", "Repeated investigation action was blocked.",
-                                 tool=action.tool, key=investigation_key)
+                    previous_result = next(
+                        (
+                            event.data.get("result")
+                            for event in state.events[previous_match + 1:]
+                            if event.event_type == "tool_result"
+                            and event.data.get("tool") == action.tool
+                        ),
+                        None,
+                    )
+                    state.record("investigation_blocked", "Repeated investigation action was blocked; cached evidence was reused.",
+                                 tool=action.tool, key=investigation_key,
+                                 plan_step=action.plan_step, cached_result_available=previous_result is not None)
                     if register_no_progress("identical read-only investigation was repeated", tool=action.tool,
                                             requested_step=action.plan_step, allow_escalation=False):
                         return stop_stalled_execution("The model repeatedly requested the same investigation without advancing the plan.",
                             tool=action.tool, requested_step=action.plan_step)
-                    messages += [{"role": "assistant", "content": response.content},
-                                 {"role": "user", "content": "This exact investigation was already performed and no workspace mutation occurred since then. Use its recorded result or choose a materially different, justified action."}]
+                    messages += [
+                        {"role": "assistant", "content": response.content},
+                        {"role": "user", "content": json.dumps({
+                            "tool": action.tool,
+                            "cached_result": previous_result,
+                            "active_plan_step": active_step_number(),
+                            "active_plan_step_description": active_step_description(),
+                            "instruction": (
+                                "This exact inspection has already succeeded. Its previous result is supplied as cached_result. "
+                                "Do not call the same read/search again. Use this evidence now. If the active step is an inspection "
+                                "step, call complete_step for its exact number with a concise factual summary. If implementation "
+                                "is also required, continue it using the cached contents."
+                            ),
+                        }, ensure_ascii=False)},
+                    ]
                     continue
                 if len(prior) >= self.settings.max_investigation_actions:
                     state.record("investigation_budget_exhausted", "Investigation action budget exhausted.",
