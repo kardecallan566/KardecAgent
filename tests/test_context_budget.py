@@ -47,6 +47,7 @@ def test_context_window_is_a_hard_upper_bound_for_working_limit():
         {"context_window": True},
         {"parameter_billions": 0},
         {"parameter_billions": True},
+        {"parameter_billions": float("nan")},
         {"output_reserve": -1},
         {"output_reserve": True},
     ],
@@ -106,3 +107,8 @@ def test_output_reserve_is_capped_for_tiny_context_windows():
     )
     assert budget.output_reserve + budget.safety_margin < budget.working_limit
     assert budget.input_limit >= 1
+
+
+def test_working_limit_never_exceeds_very_small_declared_context():
+    budget = ContextBudgetManager().budget(context_window=256, parameter_billions=3)
+    assert budget.working_limit <= 256
