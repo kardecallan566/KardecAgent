@@ -27,10 +27,11 @@ def test_execute_approved_plan_does_not_request_approval(tmp_path: Path):
         encoding="utf-8",
     )
     llm = FakeLLM([
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"ready"},"plan_step":1}',
+        '{"tool":"run_checks","arguments":{"kind":"validate"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Static HTML validation passed."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":["verified"]}}',
     ])
-    loop = AgentLoop(llm, Settings(max_iterations=2))
+    loop = AgentLoop(llm, Settings(max_iterations=3))
     plan = ExecutionPlan("Approved", ["Validate"], ["validator"], [], ["verified"])
     state = make_state(tmp_path)
 
@@ -201,14 +202,15 @@ def test_finish_rejects_missing_criterion_evidence_before_accepting_complete_evi
         encoding="utf-8",
     )
     llm = FakeLLM([
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"implemented"},"plan_step":1}',
+        '{"tool":"run_checks","arguments":{"kind":"validate"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Static HTML validation passed."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":'
         '[{"criterion":"Page validates","evidence":"validator passed"}]}}',
         '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":'
         '[{"criterion":"Page validates","evidence":"validator passed"},'
         '{"criterion":"Mobile viewport exists","evidence":"viewport meta tag is present"}]}}',
     ])
-    loop = AgentLoop(llm, Settings(max_iterations=3))
+    loop = AgentLoop(llm, Settings(max_iterations=4))
     plan = ExecutionPlan(
         "Approved",
         ["Validate"],
@@ -469,7 +471,7 @@ def test_executor_advances_only_after_explicit_step_completion(tmp_path: Path):
         encoding="utf-8",
     )
     llm = FakeLLM([
-        '{"tool":"list_files","arguments":{"path":"."}}',
+        '{"tool":"list_files","arguments":{"path":"."},"plan_step":1}',
         '{"tool":"complete_step","arguments":{"step":1,"evidence":"Directory listing inspected; teste.py is absent."},"plan_step":1}',
         '{"tool":"write_file","arguments":{"path":"teste.py","content":""},"plan_step":2}',
         '{"tool":"complete_step","arguments":{"step":2,"evidence":"Created teste.py and verified it exists."},"plan_step":2}',
@@ -518,7 +520,8 @@ def test_executor_escalates_after_repeated_invalid_tool_protocol_with_approval(t
 
     weak = SequenceClient("small-coder", ["not-json", "not-json"])
     strong = SequenceClient("strong-coder", [
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"step completed"},"plan_step":1}',
+        '{"tool":"read_file","arguments":{"path":"pyproject.toml"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Inspected the project manifest and test fixture before proceeding."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":[{"criterion":"done","evidence":"verified"}]}}',
     ])
     approvals = []
@@ -540,10 +543,12 @@ def test_executor_escalates_after_repeated_invalid_tool_protocol_with_approval(t
 
 def test_subtask_defers_global_verification_until_parent_integration(tmp_path: Path):
     llm = FakeLLM([
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"component implemented"},"plan_step":1}',
-        '{"tool":"finish","arguments":{"reason":"component ready","criteria_evidence":[{"criterion":"component exists","evidence":"component implementation is present"}]}}',
+        '{"tool":"write_file","arguments":{"path":"component.py","content":"VALUE = 1\\n"},"plan_step":1}',
+        '{"tool":"read_file","arguments":{"path":"component.py"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Created component.py and read it back to confirm VALUE = 1."},"plan_step":1}',
+        '{"tool":"finish","arguments":{"reason":"component ready","criteria_evidence":[{"criterion":"component exists","evidence":"component.py exists and its contents were read back"}]}}',
     ])
-    loop = AgentLoop(llm, Settings(max_iterations=3))
+    loop = AgentLoop(llm, Settings(max_iterations=4))
     plan = ExecutionPlan(
         "Implement component",
         ["Implement component"],
@@ -814,7 +819,7 @@ def test_executor_uses_native_tool_calling_for_file_replacement(tmp_path: Path):
             raise AssertionError("executor should use native tool calling")
     llm = NativeFakeLLM()
     loop = AgentLoop(llm, Settings(max_iterations=5))
-    plan = ExecutionPlan("Replace file", ["Replace and verify loucura.py"], ["Read back saved file"], [], ["calculator saved"])
+    plan = ExecutionPlan("Replace file", ["Implement calculator by replacing loucura.py"], ["Read back saved file"], [], ["calculator saved"])
     result = loop.execute_approved_plan(tmp_path, "replace loucura.py with calculator", plan, make_state(tmp_path))
     assert result.status is TaskStatus.COMPLETED, [(e.event_type, e.message, e.data.get("error"), e.data.get("tool")) for e in result.events[-20:]]
     assert target.read_text(encoding="utf-8") == calculator
