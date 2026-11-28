@@ -39,7 +39,7 @@ def test_finish_requires_verification(tmp_path: Path):
         '{"tool":"complete_step","arguments":{"step":1,"evidence":"The project test command completed successfully."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"implemented","criteria_evidence":["pytest passed"]}}',
     ])
-    state = AgentLoop(llm, Settings(max_iterations=4)).run
+    state = AgentLoop(llm, Settings(max_iterations=4)).run(
         tmp_path, "verify task", approval_callback=lambda plan: True
     )
     assert state.status.value == "completed"
@@ -90,7 +90,7 @@ def test_static_html_finish_is_verified(tmp_path: Path):
         '{"tool":"complete_step","arguments":{"step":1,"evidence":"Static HTML validation passed."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"site implemented","criteria_evidence":["HTML validator passed"]}}',
     ])
-    state = AgentLoop(llm, Settings(max_iterations=4)).run
+    state = AgentLoop(llm, Settings(max_iterations=4)).run(
         tmp_path, "create site", approval_callback=lambda plan: True
     )
     assert state.status.value == "completed"
