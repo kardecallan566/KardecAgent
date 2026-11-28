@@ -21,12 +21,28 @@ class ProjectFilesystem:
         self.root = root.resolve()
 
     def safe_path(self, relative_path: str) -> Path:
-        candidate = (self.root / relative_path).resolve()
+        if not isinstance(relative_path, str) or not relative_path or "\\x00" in relative_path:
+            raise ValueError("Path must be a non-empty relative path.")
+        # Tool paths are workspace-relative POSIX paths on every platform.
+        normalized = relative_path.replace("\\\\", "/")
+        lexical = Path(normalized)
+        if lexical.is_absolute() or (lexical.parts and ":" in lexical.parts[0]) or ".." in lexical.parts:
+            raise ValueError("Path escapes the configured project root.")
+        candidate = self.root
+        for part in lexical.parts:
+            if part in {"", "."}:
+                continue
+            candidate = candidate / part
+            # Refuse symlinks even when they point back inside the workspace:
+            # this avoids aliasing and symlink-swap surprises during mutations.
+            if candidate.is_symlink():
+                raise ValueError("Symbolic links are not supported in workspace paths.")
+        resolved = candidate.resolve()
         try:
-            candidate.relative_to(self.root)
+            resolved.relative_to(self.root)
         except ValueError as exc:
             raise ValueError("Path escapes the configured project root.") from exc
-        return candidate
+        return resolved
 
     @staticmethod
     def _digest(data: bytes) -> str:
@@ -97,6 +113,18 @@ class ProjectFilesystem:
             raise TypeError("content must be a string")
         path = self.safe_path(relative_path)
         self._atomic_write(path, content, expected_sha256=expected_sha256)
+
+    def delete_file(self, relative_path: str, *, expected_sha256=_UNSET) -> None:
+        path = self.safe_path(relative_path)
+        if path.is_symlink() or not path.is_file():
+            raise FileNotFoundError(relative_path)
+        current = path.read_bytes()
+        digest = self._digest(current)
+        if expected_sha256 is not _UNSET and digest != expected_sha256:
+            raise RuntimeError(f"file changed concurrently before delete: {path.name}")
+        path.unlink()
+        if path.exists():
+            raise IOError(f"delete verification failed for {relative_path}")
 
     def create_directory(self, relative_path: str) -> bool:
         path = self.safe_path(relative_path)
