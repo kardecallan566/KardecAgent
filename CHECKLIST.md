@@ -240,3 +240,12 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Fingerprint pre-existing dirty files so in-place changes are detected.
 - [x] Reject command execution results that introduce changes outside the subtask scope.
 - [x] Automatic safe remediation/rollback for out-of-scope command side effects.
+
+
+## M6 / Small-model context efficiency
+
+- [~] P1 foundation: explicit context budget, output reserve, safety margin and exact/estimated token-count distinction.
+- [~] P1 foundation: safe trimming primitive restricted to explicitly ephemeral messages.
+- [ ] P1 integration: Ollama model metadata, request assembly and task telemetry.
+- [ ] P1 integration: source-specific budgets and bounded history compaction.
+- [ ] P1 verification: regression and synthetic large-context benchmarks.
