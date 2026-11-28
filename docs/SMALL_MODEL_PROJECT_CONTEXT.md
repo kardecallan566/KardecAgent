@@ -207,7 +207,7 @@ This makes execution history compaction token-aware at the final provider bounda
 
 The project inventory now uses a rebuildable metadata-only index stored under the workspace's internal .kardecagent directory. L0 reports total files, top-level directories and extension distribution. L1 reports a bounded directory hierarchy with parent relationships, recursive/direct file counts, dominant extensions and a small file sample.
 
-Each file record stores a size/stat signature and SHA-256 fingerprint. On later scans, unchanged files reuse the previous fingerprint; new or changed files are hashed, and deleted paths are removed. The index is written atomically and cache-write failures do not block agent execution. Generated, dependency and internal state directories remain excluded.
+Each file record stores a size/stat signature and a fingerprint status. Files up to 2 MiB receive a SHA-256 fingerprint; larger assets use a stat-only fingerprint to avoid spending excessive time hashing large binaries. On later scans, unchanged files reuse their prior fingerprint state; new or changed small files are hashed, and deleted paths are removed. The index is written atomically and cache-write failures do not block agent execution. Generated, dependency and internal state directories remain excluded.
 
 The task-aware inventory selects its bounded path sample from the indexed file records. The AgentLoop passes this inventory to the executor, which reuses it instead of building a separate 500-path snapshot. This reduces duplicate scans and keeps planning/execution context consistent.
 
