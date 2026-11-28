@@ -78,7 +78,8 @@ function runtimeRestoreRecord(events: RuntimeEventItem[], path: string, afterSha
       return candidate.path === path
         && (candidate.sha256_after ?? null) === (afterSha ?? null)
         && typeof candidate.exists_before === "boolean"
-        && typeof candidate.exists_after === "boolean";
+        && typeof candidate.exists_after === "boolean"
+        && (candidate.exists_before === false || typeof candidate.before_data_b64 === "string");
     });
     if (record) return record;
   }
@@ -2529,7 +2530,7 @@ function App() {
             : <div className="restore-ready"><ShieldCheck size={17}/><span>O arquivo ainda corresponde à versão registrada. A restauração pode ser aplicada após sua confirmação.</span></div>}
           <div className="restore-preview-meta"><span>Atual: {restorePreview.current_exists ? "existe" : "não existe"}</span><span>Após restaurar: {restorePreview.restore_exists ? "arquivo original" : "remover arquivo criado"}</span></div>
           {restorePreview.diff_available && restorePreview.diff !== null
-            ? <pre className="restore-preview-diff">{restorePreview.diff.split("\n").map((line, index) => <span className={line.startsWith("+++") || line.startsWith("---") ? "diff-header" : line.startsWith("+") ? "diff-line-added" : line.startsWith("-") ? "diff-line-removed" : line.startsWith("@@") ? "diff-hunk" : ""} key={index}>{line || " "}{ "\n" }</span>)}</pre>
+            ? <><pre className="restore-preview-diff">{restorePreview.diff.split("\n").map((line, index) => <span className={line.startsWith("+++") || line.startsWith("---") ? "diff-header" : line.startsWith("+") ? "diff-line-added" : line.startsWith("-") ? "diff-line-removed" : line.startsWith("@@") ? "diff-hunk" : ""} key={index}>{line || " "}{ "\n" }</span>)}</pre>{restorePreview.diff_truncated && <small className="restore-preview-binary">Prévia limitada a 30.000 caracteres; a restauração continua protegida pela verificação SHA-256.</small>}</>
             : <p className="restore-preview-binary">Diff textual indisponível (arquivo binário). Os bytes ainda serão validados por SHA-256.</p>}
           <footer><button className="restore-cancel" onClick={() => setRestorePreview(null)}>Cancelar</button><button className="restore-confirm" onClick={confirmFileRestore} disabled={!restorePreview.can_restore || restorePreview.conflict || restoreBusyPath !== null}>{restoreBusyPath ? "Aplicando..." : "Confirmar restauração"}</button></footer>
         </section>
