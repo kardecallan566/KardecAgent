@@ -130,7 +130,7 @@ def test_append_rejects_stale_read_without_losing_external_edit(tmp_path: Path):
     expected = hashlib.sha256(b"initial").hexdigest()
     (tmp_path / "shared.txt").write_text("user update", encoding="utf-8")
     with pytest.raises(RuntimeError, match="changed concurrently"):
-        fs.append_file("shared.txt", "\\nagent append", expected_sha256=expected)
+        fs.append_file("shared.txt", "\nagent append", expected_sha256=expected)
     assert fs.read_file("shared.txt") == "user update"
 
 
@@ -138,12 +138,12 @@ def test_replace_rejects_stale_read_without_losing_external_edit(tmp_path: Path)
     import hashlib
 
     fs = ProjectFilesystem(tmp_path)
-    fs.write_file("shared.txt", "value = 1\\n")
-    expected = hashlib.sha256(b"value = 1\\n").hexdigest()
-    (tmp_path / "shared.txt").write_text("value = 1\\n# user note\\n", encoding="utf-8")
+    fs.write_file("shared.txt", "value = 1\n")
+    expected = hashlib.sha256(b"value = 1\n").hexdigest()
+    (tmp_path / "shared.txt").write_text("value = 1\n# user note\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="changed concurrently"):
         fs.replace_in_file(
             "shared.txt", "value = 1", "value = 2",
             expected_sha256=expected,
         )
-    assert fs.read_file("shared.txt") == "value = 1\\n# user note\\n"
+    assert fs.read_file("shared.txt") == "value = 1\n# user note\n"
