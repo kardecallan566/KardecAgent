@@ -259,11 +259,15 @@ def preview_file_change_restore(root: Path, change: dict) -> dict:
     if diff_available:
         current_lines = (current_data or b"").decode("utf-8", errors="replace").splitlines(keepends=True)
         target_lines = (before_data or b"").decode("utf-8", errors="replace").splitlines(keepends=True)
-        diff_text = "".join(difflib.unified_diff(
+        rendered_diff = "".join(difflib.unified_diff(
             current_lines, target_lines,
             fromfile=f"current/{raw}" if current_data is not None else "/dev/null",
             tofile=f"restore/{raw}" if before_exists else "/dev/null",
         ))
+        diff_text = rendered_diff[:30000]
+        diff_truncated = len(rendered_diff) > 30000
+    else:
+        diff_truncated = False
     return {
         "path": raw,
         "can_restore": not conflict,
@@ -275,6 +279,7 @@ def preview_file_change_restore(root: Path, change: dict) -> dict:
         "current_exists": current_data is not None,
         "restore_exists": before_exists,
         "diff_available": diff_available,
+        "diff_truncated": diff_truncated,
         "diff": diff_text,
     }
 
