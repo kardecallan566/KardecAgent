@@ -31,14 +31,23 @@ class OllamaClient:
         *,
         temperature: float = 0.2,
     ) -> OllamaResponse:
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "stream": False,
+            "options": {"temperature": temperature, "num_predict": 2048},
+        }
+        if any(
+            isinstance(message, dict)
+            and message.get("role") == "system"
+            and "KARDECAGENT_TOOL_JSON" in str(message.get("content", ""))
+            for message in messages
+        ):
+            # Constrained JSON mode improves tool-call reliability for small local models.
+            payload["format"] = "json"
         response = httpx.post(
             f"{self.base_url}/api/chat",
-            json={
-                "model": self.model,
-                "messages": messages,
-                "stream": False,
-                "options": {"temperature": temperature, "num_predict": 2048},
-            },
+            json=payload,
             timeout=self.timeout,
         )
         response.raise_for_status()
