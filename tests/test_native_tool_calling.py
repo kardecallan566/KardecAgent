@@ -51,3 +51,21 @@ def test_openai_compatible_native_tool_call_is_normalized(monkeypatch):
     response = LocalLLMClient("http://localhost:1234", "test-model").chat_with_tools([], tool_definitions())
     assert calls[0]["tool_choice"] == "auto"
     assert parse_tool_call(response.content).tool == "read_file"
+
+def test_escalating_router_delegates_native_tool_calls_to_active_client():
+    from kardecagent.llm.client import LLMResponse
+    from kardecagent.llm.router import EscalatingLLMClient
+    class NativeClient:
+        model = "native-model"
+        def __init__(self):
+            self.received_tools = None
+        def chat_with_tools(self, messages, tools, *, temperature=0.2):
+            self.received_tools = tools
+            return LLMResponse('{"tool":"read_file","arguments":{"path":"loucura.py"}}', {})
+        def chat(self, messages, *, temperature=0.2):
+            raise AssertionError("native method should be selected")
+    client = NativeClient()
+    router = EscalatingLLMClient(client)
+    response = router.chat_with_tools([], tool_definitions())
+    assert client.received_tools == tool_definitions()
+    assert parse_tool_call(response.content).tool == "read_file"
