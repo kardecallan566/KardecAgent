@@ -353,3 +353,51 @@ def test_chat_does_not_override_runtime_context_without_authoritative_metadata(m
     client.chat([{"role": "user", "content": "hello"}])
 
     assert "num_ctx" not in calls["payload"]["options"]
+
+
+def test_ollama_prepare_context_applies_source_budgets_and_reports_trimming(monkeypatch):
+    import json
+
+    from kardecagent.llm.context_budget import ContextBudgetManager
+
+    files = ["src/core.py", "src/agent.py", "tests/test_agent.py"]
+    history = [
+        {"role": "user", "content": "older context " * 20},
+        {"role": "assistant", "content": "older answer " * 20},
+        {"role": "user", "content": "latest instruction"},
+    ]
+    manager = ContextBudgetManager(source_budgets={
+        "project_files": ContextBudgetManager.estimate_tokens(
+            json.dumps(files[:1], separators=(",", ":"))
+        ),
+        "conversation_history": ContextBudgetManager.estimate_tokens(
+            json.dumps(history[-1:], separators=(",", ":"))
+        ),
+    })
+    client = OllamaClient(context_budget_manager=manager)
+    monkeypatch.setattr(
+        client,
+        "show_model",
+        lambda model=None: {
+            "details": {"parameter_size": "3B"},
+            "model_info": {"qwen.context_length": 8192},
+        },
+    )
+    messages = [
+        {"role": "system", "content": "Preserve policy."},
+        {"role": "user", "content": json.dumps({
+            "task": "Improve the project",
+            "project_files": files,
+            "conversation_history": history,
+        })},
+    ]
+
+    prepared, info = client.prepare_context(messages)
+    payload = json.loads(prepared[1]["content"])
+    reports = info["source_budget_reports"][0]["sources"]
+
+    assert payload["project_files"] == files[:1]
+    assert payload["conversation_history"] == history[-1:]
+    assert reports["project_files"]["removed_items"] == 2
+    assert reports["conversation_history"]["removed_items"] == 2
+    assert reports["conversation_history"]["policy"] == "oldest_first"
