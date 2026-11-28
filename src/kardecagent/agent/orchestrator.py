@@ -386,10 +386,11 @@ class Orchestrator:
 
         model_clients = list(getattr(self.llm, "clients", [self.llm]))
         primary_model = str(getattr(self.llm, "model", "unknown"))
-        clients_by_name = {
-            str(getattr(client, "model", "unknown")): client
-            for client in model_clients
-        }
+        clients_by_name: dict[str, object] = {}
+        for client in model_clients:
+            clients_by_name.setdefault(
+                str(getattr(client, "model", "unknown")), client
+            )
         approved_subtask_clients: dict[str, object] = {}
         for recommendation in model_recommendations:
             subtask_id = recommendation["subtask_id"]
