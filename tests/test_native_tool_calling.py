@@ -1,0 +1,53 @@
+from kardecagent.agent.tools_schema import TOOL_SCHEMAS, STEP_REQUIRED_TOOLS, tool_definitions, parse_tool_call
+from kardecagent.llm.ollama import OllamaClient
+from kardecagent.llm.client import LocalLLMClient
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+    def raise_for_status(self):
+        return None
+    def json(self):
+        return self.payload
+
+
+def test_native_tool_definitions_cover_all_registered_actions_and_plan_steps():
+    definitions = tool_definitions()
+    names = {item["function"]["name"] for item in definitions}
+    assert names == set(TOOL_SCHEMAS)
+    by_name = {item["function"]["name"]: item["function"]["parameters"] for item in definitions}
+    for name in STEP_REQUIRED_TOOLS:
+        assert "plan_step" in by_name[name]["required"]
+    assert "plan_step" not in by_name["read_file"]["required"]
+
+
+def test_native_tool_call_normalization_passes_existing_schema_validation():
+    payload = '{"tool":"write_file","arguments":{"path":"loucura.py","content":"print(10)"},"plan_step":1}'
+    action = parse_tool_call(payload)
+    assert action.tool == "write_file"
+    assert action.arguments["path"] == "loucura.py"
+    assert action.plan_step == 1
+
+
+def test_ollama_native_tool_call_is_normalized(monkeypatch):
+    calls = []
+    def fake_post(url, *, json, timeout=None):
+        calls.append(json)
+        return FakeResponse({"message": {"tool_calls": [{"function": {"name": "write_file", "arguments": {"path": "loucura.py", "content": "print(10)", "plan_step": 1}}}]}})
+    monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
+    response = OllamaClient().chat_with_tools([], tool_definitions())
+    assert calls[0]["tools"] == tool_definitions()
+    assert parse_tool_call(response.content).tool == "write_file"
+    assert parse_tool_call(response.content).plan_step == 1
+
+
+def test_openai_compatible_native_tool_call_is_normalized(monkeypatch):
+    calls = []
+    def fake_post(url, *, json, headers=None, timeout=None):
+        calls.append(json)
+        return FakeResponse({"choices": [{"message": {"tool_calls": [{"function": {"name": "read_file", "arguments": "{\\"path\\":\\"loucura.py\\"}"}}]}}]})
+    monkeypatch.setattr("kardecagent.llm.client.httpx.post", fake_post)
+    response = LocalLLMClient("http://localhost:1234", "test-model").chat_with_tools([], tool_definitions())
+    assert calls[0]["tool_choice"] == "auto"
+    assert parse_tool_call(response.content).tool == "read_file"
