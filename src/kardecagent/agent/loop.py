@@ -37,7 +37,8 @@ SYSTEM_PROMPT = (
     "keep diagnostics in the execution journal and summarize only actionable evidence. "
     "Bound investigation: formulate a testable hypothesis, run the smallest discriminating check, and change strategy after a repeated failure. "
     "Never repeat an identical command/check without a reason; after two unsuccessful attempts at the same hypothesis, stop and report the blocker. "
-    "Do not recursively investigate unrelated warnings or speculative causes. If evidence is insufficient, ask for the missing information instead of guessing."
+    "Do not recursively investigate unrelated warnings or speculative causes. If evidence is insufficient, ask for the missing information instead of guessing. "
+    "The project_files list is a bounded, relevance-ranked sample, not the complete workspace; consult project_map for total size and use list_files/search_files before concluding a path or module is absent."
 )
 
 class AgentLoop:
@@ -52,7 +53,11 @@ class AgentLoop:
 
     def _build_context(self, root: Path, task: str, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None, project_inventory_data: dict | None = None) -> dict:
         profile = detect_project(root)
-        inventory = project_inventory_data or project_inventory(root, task=task, limit=120)
+        inventory = (
+            project_inventory_data
+            if project_inventory_data is not None
+            else project_inventory(root, task=task, limit=120)
+        )
         files = inventory["files"]
         brief = build_project_brief(task, profile, files)
         project_memory = ProjectMemoryStore(root).load()
