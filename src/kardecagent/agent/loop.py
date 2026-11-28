@@ -175,6 +175,14 @@ class AgentLoop:
                      kind=profile.kind, language=profile.language, framework=profile.framework,
                      package_manager=profile.package_manager, commands=profile.commands)
         inventory = project_inventory(root, task=task, limit=120)
+        state.record(
+            "project_index_updated",
+            "Incremental project metadata index is ready for planning and execution.",
+            total_files=inventory["total_files"],
+            included_files=inventory["included_files"],
+            directory_count=len(inventory.get("directory_map", [])),
+            **inventory.get("index_cache", {}),
+        )
         brief = build_project_brief(task, profile, inventory["files"])
         state.record(
             "project_brief_created",
