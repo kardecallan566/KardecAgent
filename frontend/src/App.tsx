@@ -1964,54 +1964,78 @@ function App() {
     }
   }
 
+  function startMemoryRequest(commandId: string) {
+    memoryCommandId.current = commandId;
+    if (memoryRequestTimer.current) window.clearTimeout(memoryRequestTimer.current);
+    memoryRequestTimer.current = window.setTimeout(() => {
+      if (memoryCommandId.current !== commandId) return;
+      memoryCommandId.current = null;
+      memoryRequestTimer.current = null;
+      setMemoryLoading(false);
+      setMemoryError("O Core não respondeu à solicitação de memória em 12 segundos. Verifique a conexão e tente atualizar.");
+    }, 12000);
+    setMemoryLoading(true);
+    setMemoryError(null);
+  }
+
+  function finishMemoryRequest(commandId?: string) {
+    if (commandId && memoryCommandId.current && commandId !== memoryCommandId.current) return false;
+    memoryCommandId.current = null;
+    if (memoryRequestTimer.current) window.clearTimeout(memoryRequestTimer.current);
+    memoryRequestTimer.current = null;
+    setMemoryLoading(false);
+    return true;
+  }
+
   async function loadMemory() {
     if (!projectRoot || runtimeStatus !== "online" || runtimeBusy) {
       setMemoryError("Conecte o Core e aguarde ocioso para consultar a memória.");
       return;
     }
-    setMemoryLoading(true);
-    setMemoryError(null);
+    const commandId = crypto.randomUUID();
+    startMemoryRequest(commandId);
     try {
       await invoke("send_runtime_command", { message: {
-        type: "memory.list", schema_version: 1, command_id: crypto.randomUUID(),
+        type: "memory.list", schema_version: 1, command_id: commandId,
         payload: { project_root: projectRoot }
       }});
     } catch (error) {
-      setMemoryLoading(false);
+      finishMemoryRequest(commandId);
       setMemoryError(String(error));
     }
   }
 
   async function forgetMemory(memoryId: string) {
     if (!projectRoot || runtimeStatus !== "online" || runtimeBusy) return;
-    setMemoryLoading(true);
-    setMemoryError(null);
+    const commandId = crypto.randomUUID();
+    startMemoryRequest(commandId);
     try {
       await invoke("send_runtime_command", { message: {
-        type: "memory.forget", schema_version: 1, command_id: crypto.randomUUID(),
+        type: "memory.forget", schema_version: 1, command_id: commandId,
         payload: { project_root: projectRoot, memory_id: memoryId }
       }});
     } catch (error) {
-      setMemoryLoading(false);
+      finishMemoryRequest(commandId);
       setMemoryError(String(error));
     }
   }
 
   async function removeTask(task: { id: string; executionId: string; title: string }) {
-    if (runtimeStatus !== "online" || ["Em execução", "Validando", "Retomando", "Recebida", "Aguardando aprovação", "Decisão enviada"].includes(
+    if (!projectRoot || runtimeStatus !== "online" || pendingTaskDeleteCommands.current.has(task.id) || ["Em execução", "Validando", "Retomando", "Recebida", "Aguardando aprovação", "Decisão enviada"].includes(
       runtimeTasks.find(item => item.executionId === task.executionId)?.status || ""
     )) return;
-    const removed = runtimeTasks.find(item => item.id === task.id);
-    // Remove immediately from the visible panel; Core deletion remains authoritative.
-    setRuntimeTasks(items => items.filter(item => item.id !== task.id));
+    const commandId = crypto.randomUUID();
+    pendingTaskDeleteCommands.current.set(task.id, commandId);
+    setDeletingTaskIds(items => items.includes(task.id) ? items : [...items, task.id]);
     try {
       await invoke("send_runtime_command", { message: {
-        type: "task.delete", schema_version: 1, command_id: crypto.randomUUID(),
+        type: "task.delete", schema_version: 1, command_id: commandId,
         payload: { task_id: task.id, project_root: projectRoot }
       }});
     } catch (error) {
-      if (removed) setRuntimeTasks(items => items.some(item => item.id === removed.id) ? items : [...items, removed].slice(-50));
-      setRuntimeError("Não foi possível excluir a tarefa: " + String(error));
+      pendingTaskDeleteCommands.current.delete(task.id);
+      setDeletingTaskIds(items => items.filter(id => id !== task.id));
+      setRuntimeError("Não foi possível solicitar a exclusão da tarefa: " + String(error));
     }
   }
 
