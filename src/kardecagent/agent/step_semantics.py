@@ -6,6 +6,7 @@ executor explicit evidence expectations for each kind of work.
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -84,7 +85,7 @@ def _validation_result(event: Any) -> tuple[bool, str]:
     tool = data.get("tool")
     raw_result = data.get("result")
     try:
-        result = raw_result if isinstance(raw_result, dict) else __import__("json").loads(raw_result)
+        result = raw_result if isinstance(raw_result, dict) else json.loads(raw_result)
     except (TypeError, ValueError):
         return False, f"{tool} returned an unreadable validation result"
 
