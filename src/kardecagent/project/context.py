@@ -161,6 +161,7 @@ def project_index(root: Path, *, force: bool = False) -> dict:
     reused_files = 0
     hashed_files = 0
     unreadable_files = 0
+    symlink_files = 0
 
     for file_path in iter_project_files(root):
         relative = file_path.relative_to(root).as_posix()
@@ -176,14 +177,18 @@ def project_index(root: Path, *, force: bool = False) -> dict:
         sha256 = None
         if (
             not force
-            and not is_symlink
             and isinstance(old, dict)
             and old.get("signature") == list(signature)
-            and isinstance(old.get("sha256"), str)
+            and (
+                (is_symlink and old.get("symlink") is True)
+                or (not is_symlink and isinstance(old.get("sha256"), str))
+            )
         ):
-            sha256 = old["sha256"]
+            sha256 = old.get("sha256")
             reused_files += 1
-        elif not is_symlink and signature[0] is not None:
+        elif is_symlink:
+            symlink_files += 1
+        elif signature[0] is not None:
             try:
                 sha256 = _sha256_file(file_path)
                 stat_after = file_path.lstat()
@@ -220,8 +225,7 @@ def project_index(root: Path, *, force: bool = False) -> dict:
             node["extensions"][extension] += 1
             if depth == len(parts) - 1:
                 node["direct_file_count"] += 1
-            if len(node["sample_files"]) < 2:
-                node["sample_files"].append(relative)
+            node["sample_files"] = sorted(node["sample_files"] + [relative])[:2]
 
     removed_files = max(0, len(previous) - len(files))
     cache_hit = cache_valid and not force and hashed_files == 0 and removed_files == 0 and unreadable_files == 0
@@ -258,6 +262,7 @@ def project_index(root: Path, *, force: bool = False) -> dict:
             "hashed_files": hashed_files,
             "removed_files": removed_files,
             "unreadable_files": unreadable_files,
+            "symlink_files": symlink_files,
             "persisted": persisted,
         },
     }
