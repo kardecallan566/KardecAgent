@@ -91,9 +91,13 @@ class ContextBudgetManager:
             raise ValueError("output_reserve must be a non-negative integer")
         working = self._working_limit(context_window, parameter_billions)
         margin = int(working * self.safety_ratio)
-        # Keep the input budget positive even when a tiny declared window
-        # cannot accommodate the configured default output reserve.
-        reserve = min(reserve, max(0, working - margin - 1))
+        # Output should not consume nearly all of a short context window.
+        # Keep a modest reserve for small windows and preserve a positive input budget.
+        reserve = min(
+            reserve,
+            max(64, int(working * 0.25)),
+            max(0, working - margin - 1),
+        )
         input_limit = max(1, working - reserve - margin)
         return ContextBudget(
             context_window=context_window,
