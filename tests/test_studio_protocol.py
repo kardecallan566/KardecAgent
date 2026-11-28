@@ -764,3 +764,100 @@ def test_studio_restore_apply_revalidates_after_preview(monkeypatch, tmp_path):
     assert response["payload"]["available"] is False
     assert "conflict" in response["payload"]["message"].lower()
     assert target.read_bytes() == b"external edit after preview\n"
+
+
+def test_chat_model_identity_uses_configured_local_model_without_llm_guessing(monkeypatch, tmp_path):
+    command = {
+        "type": "chat.message", "schema_version": 1, "command_id": "model-identity",
+        "payload": {"message": "que modelo voce é?"},
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    class FakeLLM:
+        model = "qwen3.5:4b"
+
+        def chat(self, *args, **kwargs):
+            raise AssertionError("A identidade deve ser respondida com os metadados do runtime.")
+
+    class FakeAgent:
+        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0)
+        llm = FakeLLM()
+
+    assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    answer = next(item for item in messages if item["type"] == "assistant.response")
+    assert "KardecAgent" in answer["payload"]["message"]
+    assert "qwen3.5:4b" in answer["payload"]["message"]
+    assert "Anthropic" in answer["payload"]["message"]
+
+
+def test_chat_lists_installed_ollama_models_from_local_runtime(monkeypatch, tmp_path):
+    command = {
+        "type": "chat.message", "schema_version": 1, "command_id": "local-model-list",
+        "payload": {"message": "quais modelos locais tem disponivel?"},
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    class FakeLLM:
+        model = "qwen3.5:4b"
+
+        def list_models(self):
+            return [
+                {"name": "qwen3.5:4b", "details": {"parameter_size": "4.0B", "quantization_level": "Q4_K_M"}},
+                {"name": "qwen3.5:2b", "details": {"parameter_size": "2.0B"}},
+            ]
+
+        def chat(self, *args, **kwargs):
+            raise AssertionError("A lista de modelos vem da API local do Ollama.")
+
+    class FakeAgent:
+        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0)
+        llm = FakeLLM()
+
+    assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    answer = next(item for item in messages if item["type"] == "assistant.response")
+    assert "qwen3.5:4b" in answer["payload"]["message"]
+    assert "qwen3.5:2b" in answer["payload"]["message"]
+    assert "4.0B" in answer["payload"]["message"]
+
+
+def test_run_stdio_lists_and_forgets_persistent_memory(monkeypatch, tmp_path):
+    from kardecagent.agent.memory_catalog import AgentMemoryCatalog
+
+    project_root = tmp_path / "workspace"
+    project_root.mkdir()
+    profile_root = tmp_path / "profile"
+    catalog = AgentMemoryCatalog(project_root, profile_root=profile_root)
+    catalog.project.record_approved_plan(
+        "Approved task",
+        {"delivery_requirements": ["Preserve existing API"]},
+        SimpleNamespace(steps=("Implement change",), completion_criteria=("Tests pass",)),
+    )
+    project_item = next(item for item in catalog.list_items() if item["scope"] == "project")
+    monkeypatch.setattr(studio_protocol, "AgentMemoryCatalog", lambda root: catalog)
+    commands = [
+        {"type": "memory.list", "schema_version": 1, "command_id": "memory-list",
+         "payload": {"project_root": str(project_root)}},
+        {"type": "memory.forget", "schema_version": 1, "command_id": "memory-forget",
+         "payload": {"project_root": str(project_root), "memory_id": project_item["id"]}},
+    ]
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO("".join(json.dumps(item) + "\n" for item in commands)))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    class FakeAgent:
+        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0)
+
+    assert studio_protocol.run_stdio(project_root, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    snapshot = next(item for item in messages if item["type"] == "memory.snapshot")
+    updated = next(item for item in messages if item["type"] == "memory.updated")
+    assert snapshot["command_id"] == "memory-list"
+    assert any(item["id"] == project_item["id"] for item in snapshot["payload"]["items"])
+    assert updated["command_id"] == "memory-forget"
+    assert all(item["id"] != project_item["id"] for item in updated["payload"]["items"])
