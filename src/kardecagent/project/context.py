@@ -75,57 +75,227 @@ def _project_file_score(path: str, task_terms: set[str]) -> int:
     return score
 
 
+_INDEX_VERSION = 1
+_INDEX_FILENAME = "project-index.json"
+
+
+def _file_signature(stat_result) -> tuple[int, int, int]:
+    return (
+        int(stat_result.st_size),
+        int(getattr(stat_result, "st_mtime_ns", stat_result.st_mtime * 1_000_000_000)),
+        int(getattr(stat_result, "st_ctime_ns", stat_result.st_ctime * 1_000_000_000)),
+    )
+
+
+def _sha256_file(path: Path) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _load_index_cache(path: Path, root: Path) -> dict:
+    import json
+
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    if (
+        not isinstance(payload, dict)
+        or payload.get("version") != _INDEX_VERSION
+        or payload.get("root") != str(root)
+        or not isinstance(payload.get("files"), dict)
+    ):
+        return {}
+    return payload["files"]
+
+
+def _persist_index_cache(path: Path, root: Path, files: dict[str, dict]) -> bool:
+    import json
+    import os
+    import tempfile
+
+    payload = {
+        "version": _INDEX_VERSION,
+        "root": str(root),
+        "files": files,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(
+        prefix=_INDEX_FILENAME + ".", suffix=".tmp", dir=path.parent
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(payload, handle, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_name, path)
+    except OSError:
+        return False
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
+    return True
+
+
+def project_index(root: Path, *, force: bool = False) -> dict:
+    """Build/update a persistent metadata-only L0/L1 project index.
+
+    Unchanged files reuse their previous content fingerprint based on size,
+    modification time and change time. Changed/new files are hashed. The index
+    is a rebuildable cache, never a replacement for reading source files.
+    """
+    root = root.resolve()
+    cache_path = root / ".kardecagent" / _INDEX_FILENAME
+    previous = {} if force else _load_index_cache(cache_path, root)
+    files: dict[str, dict] = {}
+    extensions = Counter()
+    directories: dict[str, dict] = {}
+    reused_files = 0
+    hashed_files = 0
+    unreadable_files = 0
+
+    for file_path in iter_project_files(root):
+        relative = file_path.relative_to(root).as_posix()
+        try:
+            stat_before = file_path.lstat()
+            signature = _file_signature(stat_before)
+            is_symlink = file_path.is_symlink()
+        except OSError:
+            signature = (None, None, None)
+            is_symlink = False
+
+        old = previous.get(relative)
+        sha256 = None
+        if (
+            not force
+            and not is_symlink
+            and isinstance(old, dict)
+            and old.get("signature") == list(signature)
+            and isinstance(old.get("sha256"), str)
+        ):
+            sha256 = old["sha256"]
+            reused_files += 1
+        elif not is_symlink and signature[0] is not None:
+            try:
+                sha256 = _sha256_file(file_path)
+                stat_after = file_path.lstat()
+                if _file_signature(stat_after) != signature:
+                    sha256 = None
+                hashed_files += 1
+            except OSError:
+                unreadable_files += 1
+        else:
+            unreadable_files += 1
+
+        files[relative] = {
+            "signature": list(signature),
+            "size": signature[0],
+            "sha256": sha256,
+            "symlink": is_symlink,
+        }
+        extension = Path(relative).suffix.casefold() or "[no extension]"
+        extensions[extension] += 1
+
+        parts = Path(relative).parts
+        for depth in range(1, len(parts)):
+            directory = "/".join(parts[:depth])
+            parent = "/".join(parts[:depth - 1]) or None
+            node = directories.setdefault(directory, {
+                "path": directory,
+                "parent": parent,
+                "file_count": 0,
+                "direct_file_count": 0,
+                "extensions": Counter(),
+                "sample_files": [],
+            })
+            node["file_count"] += 1
+            node["extensions"][extension] += 1
+            if depth == len(parts) - 1:
+                node["direct_file_count"] += 1
+            if len(node["sample_files"]) < 2:
+                node["sample_files"].append(relative)
+
+    removed_files = max(0, len(previous) - len(files))
+    persisted = _persist_index_cache(cache_path, root, files)
+    directory_map = []
+    for node in sorted(
+        directories.values(), key=lambda item: (-item["file_count"], item["path"])
+    )[:12]:
+        directory_map.append({
+            "path": node["path"],
+            "parent": node["parent"],
+            "file_count": node["file_count"],
+            "direct_file_count": node["direct_file_count"],
+            "extensions": dict(
+                sorted(node["extensions"].items(), key=lambda item: (-item[1], item[0]))[:3]
+            ),
+            "sample_files": sorted(node["sample_files"]),
+        })
+
+    top_level = sorted(
+        node["path"] for node in directories.values() if node["parent"] is None
+    )
+    return {
+        "total_files": len(files),
+        "files": files,
+        "top_level_directories": top_level[:40],
+        "extension_counts": dict(
+            sorted(extensions.items(), key=lambda item: (-item[1], item[0]))[:12]
+        ),
+        "directory_map": directory_map,
+        "cache": {
+            "reused_files": reused_files,
+            "hashed_files": hashed_files,
+            "removed_files": removed_files,
+            "unreadable_files": unreadable_files,
+            "persisted": persisted,
+        },
+    }
+
+
 def project_inventory(
     root: Path,
     *,
     task: str = "",
     limit: int = 120,
 ) -> dict:
-    """Build a compact, deterministic project map for bounded model context.
+    """Build a bounded, task-aware view over the persistent project index.
 
-    The full workspace is indexed as path metadata only. The returned file list
-    is relevance-ranked and bounded; omitted paths remain discoverable through
-    native list/search tools and are never treated as nonexistent.
+    L0 contains workspace size and language distribution. L1 contains a small
+    hierarchy of directory/module summaries. The file list is a relevance-ranked
+    sample; omitted paths remain discoverable through native tools.
     """
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
         raise ValueError("limit must be a non-negative integer")
-
     if not isinstance(task, str):
         raise ValueError("task must be a string")
 
     root = root.resolve()
+    index = project_index(root)
     task_terms = {
         token.casefold()
         for token in re.findall(r"[a-zA-Z0-9_+-]{2,}", task)
     }
-    total_files = 0
-    extensions = Counter()
-    top_level = set()
-    for file_path in iter_project_files(root):
-        relative = file_path.relative_to(root).as_posix()
-        total_files += 1
-        extensions[Path(relative).suffix.casefold() or "[no extension]"] += 1
-        parts = Path(relative).parts
-        if len(parts) > 1:
-            top_level.add(parts[0])
-
-    # nsmallest keeps memory proportional to the requested context budget,
-    # rather than retaining every path in very large repositories.
     selected = heapq.nsmallest(
         limit,
-        (
-            file_path.relative_to(root).as_posix()
-            for file_path in iter_project_files(root)
-        ),
+        index["files"].keys(),
         key=lambda path: (-_project_file_score(path, task_terms), path),
     ) if limit else []
+    total_files = index["total_files"]
     return {
         "total_files": total_files,
         "included_files": len(selected),
         "truncated": total_files > len(selected),
-        "top_level_directories": sorted(top_level)[:40],
-        "extension_counts": dict(
-            sorted(extensions.items(), key=lambda item: (-item[1], item[0]))[:12]
-        ),
+        "top_level_directories": index["top_level_directories"],
+        "extension_counts": index["extension_counts"],
+        "directory_map": index["directory_map"],
+        "index_cache": index["cache"],
         "files": selected,
     }
+
