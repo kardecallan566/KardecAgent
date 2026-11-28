@@ -26,6 +26,7 @@ from .agent.persistence import PersistenceError, TaskStore, task_id
 from .studio.language import python_semantic_request
 from .studio.code_actions import python_code_actions
 from .studio.refactor import RenamePreviewManager
+from .tools.workspace import preview_file_change_restore, restore_file_change
 
 
 MAX_MESSAGE_BYTES = 64 * 1024
@@ -189,7 +190,7 @@ def _read_message() -> dict:
         raise StudioProtocolError("Command must be a valid JSON object.") from exc
     if not isinstance(message, dict):
         raise StudioProtocolError("Command must be a JSON object.")
-    limit = MAX_SEMANTIC_MESSAGE_BYTES if message.get("type") in {"editor.semantic", "editor.rename.preview", "editor.code_actions"} else (256 * 1024 if message.get("type") == "skills.save" else MAX_MESSAGE_BYTES)
+    limit = MAX_SEMANTIC_MESSAGE_BYTES if message.get("type") in {"editor.semantic", "editor.rename.preview", "editor.code_actions", "files.restore.preview"} else (256 * 1024 if message.get("type") == "skills.save" else MAX_MESSAGE_BYTES)
     if encoded_size > limit:
         raise StudioProtocolError("Command exceeds the 64 KiB protocol limit.")
     return message
@@ -466,6 +467,8 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
     seen_command_ids: dict[str, None] = {}
     # Activation consent is held only in memory: project files/skills cannot self-authorize.
     approved_skill_fingerprints: dict[str, str] = {}
+    restore_previews: dict[str, dict] = {}
+    restore_undo_records: dict[str, dict] = {}
     parallel_limit = max(1, min(4, int(getattr(agent.settings, "max_parallel_subtasks", 1))))
     _write({
         "type": "runtime.ready",
@@ -720,6 +723,77 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
             except Exception as exc:
                 reason = "timeout" if "timeout" in type(exc).__name__.lower() else "model_error"
                 _write({"type": "chat.failed", "schema_version": 1, "command_id": command_identifier, "payload": {"reason": reason, "message": f"Falha na conversa ({reason}): {exc}", "retryable": reason == "timeout"}})
+            continue
+        if message.get("schema_version") == 1 and message.get("type") in {"files.restore.preview", "files.restore.apply", "files.restore.cancel", "files.restore.undo"}:
+            command_identifier = message.get("command_id")
+            payload = message.get("payload")
+            payload = payload if isinstance(payload, dict) else {}
+            command_type = message.get("type")
+            response_type = {
+                "files.restore.preview": "files.restore.preview.response",
+                "files.restore.apply": "files.restore.apply.response",
+                "files.restore.cancel": "files.restore.cancel.response",
+                "files.restore.undo": "files.restore.undo.response",
+            }[command_type]
+            if not isinstance(command_identifier, str) or not command_identifier.strip():
+                _write({"type": response_type, "schema_version": 1, "payload": {"available": False, "message": "command_id is required."}})
+                continue
+            if command_identifier in seen_command_ids:
+                _write({"type": "command.rejected", "schema_version": 1, "command_id": command_identifier, "reason": "command_id has already been processed."})
+                continue
+            seen_command_ids[command_identifier] = None
+            if len(seen_command_ids) > MAX_SEEN_COMMAND_IDS:
+                del seen_command_ids[next(iter(seen_command_ids))]
+            try:
+                requested_root = payload.get("project_root")
+                try:
+                    workspace_matches = isinstance(requested_root, str) and Path(requested_root).resolve() == root
+                except (OSError, RuntimeError):
+                    workspace_matches = False
+                if not workspace_matches:
+                    raise ValueError("project_root does not match the active runtime workspace.")
+                if command_type == "files.restore.preview":
+                    change = payload.get("change")
+                    if not isinstance(change, dict):
+                        raise ValueError("A recorded file change is required.")
+                    result = preview_file_change_restore(root, change)
+                    preview_identifier = str(uuid.uuid4())
+                    restore_previews[preview_identifier] = {"change": change, "preview": result}
+                    if len(restore_previews) > 100:
+                        del restore_previews[next(iter(restore_previews))]
+                    result = {"preview_id": preview_identifier, **result}
+                elif command_type == "files.restore.apply":
+                    preview_identifier = payload.get("preview_id")
+                    pending = restore_previews.pop(preview_identifier, None) if isinstance(preview_identifier, str) else None
+                    if not pending:
+                        raise ValueError("Restore preview expired or was already used. Generate a new preview.")
+                    if pending["preview"].get("conflict"):
+                        raise RuntimeError("Restore blocked because the file has an external modification.")
+                    undo_record = restore_file_change(root, pending["change"], approved=payload.get("approved") is True)
+                    undo_identifier = str(uuid.uuid4())
+                    restore_undo_records[undo_identifier] = undo_record
+                    if len(restore_undo_records) > 100:
+                        del restore_undo_records[next(iter(restore_undo_records))]
+                    result = {"restored": True, "path": undo_record["path"], "undo_id": undo_identifier,
+                              "exists_after": undo_record["exists_after"], "sha256_after": undo_record["sha256_after"]}
+                elif command_type == "files.restore.undo":
+                    undo_identifier = payload.get("undo_id")
+                    undo_record = restore_undo_records.get(undo_identifier) if isinstance(undo_identifier, str) else None
+                    if not undo_record:
+                        raise ValueError("Undo expired or already used.")
+                    restored = restore_file_change(root, undo_record, approved=payload.get("approved") is True)
+                    restore_undo_records.pop(undo_identifier, None)
+                    result = {"restored": True, "path": restored["path"],
+                              "exists_after": restored["exists_after"], "sha256_after": restored["sha256_after"]}
+                else:
+                    preview_identifier = payload.get("preview_id")
+                    removed = restore_previews.pop(preview_identifier, None) if isinstance(preview_identifier, str) else None
+                    result = {"cancelled": bool(removed)}
+                _write({"type": response_type, "schema_version": 1, "command_id": command_identifier,
+                        "payload": {"available": True, **result}})
+            except Exception as exc:
+                _write({"type": response_type, "schema_version": 1, "command_id": command_identifier,
+                        "payload": {"available": False, "message": str(exc)[:1000]}})
             continue
         if message.get("schema_version") == 1 and message.get("type") in {"editor.rename.preview", "editor.rename.apply", "editor.rename.cancel"}:
             command_identifier = message.get("command_id")

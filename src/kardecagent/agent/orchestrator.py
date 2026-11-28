@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..config import Settings
-from ..llm.router import ChatClient
+from ..llm.router import ChatClient, EscalatingLLMClient, ModelSwitchRequest
 from ..llm.cleaner import extract_json_payload
 from ..project import project_snapshot
 from .diagnostics import diagnose_failure
@@ -51,7 +51,7 @@ class SubtaskExecutionResult:
     diagnostic: dict | None = None
 
 class Orchestrator:
-    """Decomposes an approved plan and executes logical subtasks with one loaded LLM."""
+    """Decomposes approved plans and runs scoped subtasks on consented model clients."""
 
     def __init__(self, llm: ChatClient, settings: Settings) -> None:
         self.llm = llm
@@ -62,12 +62,17 @@ class Orchestrator:
         self._progress_lock = RLock()
 
     def model_catalog(self) -> ModelCapabilityCatalog:
+        refresh = getattr(self.llm, "refresh_inventory", None)
+        if callable(refresh):
+            refresh()
         clients = list(getattr(self.llm, "clients", [self.llm]))
         return ModelCapabilityCatalog.from_clients(clients)
 
-    def model_recommendations(self, subtasks: list[Subtask]) -> list[dict]:
-        """Return advisory model assignments; execution remains on the configured client."""
-        catalog = self.model_catalog()
+    def model_recommendations(
+        self, subtasks: list[Subtask], *, catalog: ModelCapabilityCatalog | None = None
+    ) -> list[dict]:
+        """Return deterministic model assignments from the current capability catalog."""
+        catalog = catalog or self.model_catalog()
         return [
             {"subtask_id": subtask.id, **catalog.recommend(
                 objective=subtask.objective, role=getattr(subtask, "role", "general")
@@ -200,6 +205,7 @@ class Orchestrator:
         resume_step: int = 1,
         skill_prompt_sections: list[str] | None = None,
         parallelism_limit: int | None = None,
+        model_switch_approval_callback: Callable[[ModelSwitchRequest], bool] | None = None,
     ) -> TaskBoard:
         effective_parallelism = max(1, min(4, int(parallelism_limit or self.settings.max_parallel_subtasks)))
         while not board.completed:
@@ -349,6 +355,7 @@ class Orchestrator:
         skill_prompt_sections: list[str] | None = None,
         skill_catalog: SkillCatalog | None = None,
         skill_approval_callback: Callable[[tuple[str, ...]], bool] | None = None,
+        model_switch_approval_callback: Callable[[ModelSwitchRequest], bool] | None = None,
         parallelism_limit: int | None = None,
     ) -> TaskBoard:
         """Execute approved subtasks with bounded adaptive scheduling and per-subtask Skill consent."""
@@ -371,17 +378,83 @@ class Orchestrator:
                 configured_parallelism=max(1, min(4, self.settings.max_parallel_subtasks)),
             )
 
-        model_recommendations = self.model_recommendations(list(board.subtasks.values()))
+        model_catalog = self.model_catalog()
+        model_recommendations = self.model_recommendations(
+            list(board.subtasks.values()), catalog=model_catalog
+        )
         if parent_state is not None:
             parent_state.record(
                 "multi_model_recommendations",
-                "Model capabilities were evaluated for each subtask; no model was switched or invoked.",
+                "Model capabilities were evaluated for each subtask; specialist execution is gated by explicit approval.",
                 recommendations=model_recommendations,
-                model_inventory=self.model_catalog().inventory(),
+                model_inventory=model_catalog.inventory(),
                 execution_model=str(getattr(self.llm, "model", "unknown")),
                 automatic_switch=False,
                 approval_required_for_switch=True,
             )
+
+        model_clients = list(getattr(self.llm, "clients", [self.llm]))
+        primary_model = str(getattr(self.llm, "model", "unknown"))
+        clients_by_name: dict[str, object] = {}
+        for client in model_clients:
+            clients_by_name.setdefault(
+                str(getattr(client, "model", "unknown")), client
+            )
+        approved_subtask_clients: dict[str, object] = {}
+        for recommendation in model_recommendations:
+            subtask_id = recommendation["subtask_id"]
+            target_model = str(recommendation.get("model", primary_model))
+            reason = str(recommendation.get("reason", "Model capability recommendation."))
+            if target_model == primary_model or target_model not in clients_by_name:
+                approved_subtask_clients[subtask_id] = self.llm
+                continue
+            request = ModelSwitchRequest(
+                current_model=primary_model,
+                target_model=target_model,
+                reason=reason,
+                trigger="subtask_assignment",
+            )
+            if model_switch_approval_callback is None:
+                approved_subtask_clients[subtask_id] = self.llm
+                if parent_state is not None:
+                    parent_state.record(
+                        "subtask_model_approval_required",
+                        "A specialist model was recommended but remains unused without explicit user approval.",
+                        subtask_id=subtask_id,
+                        request=request.format_for_review(),
+                        recommended_model=target_model,
+                        selected_model=primary_model,
+                        approved=False,
+                    )
+                continue
+            try:
+                approved = bool(model_switch_approval_callback(request))
+            except Exception as exc:
+                approved = False
+                approval_error = f"{type(exc).__name__}: {exc}"
+            else:
+                approval_error = None
+            if approved:
+                selected_client = clients_by_name[target_model]
+                alternatives = [client for client in model_clients if client is not selected_client]
+                selected_llm = EscalatingLLMClient(selected_client, alternatives)
+                selected_llm.set_approval_callback(model_switch_approval_callback)
+                approved_subtask_clients[subtask_id] = selected_llm
+            else:
+                approved_subtask_clients[subtask_id] = self.llm
+            if parent_state is not None:
+                parent_state.record(
+                    "subtask_model_selected" if approved else "subtask_model_switch_rejected",
+                    "Explicit approval selected a specialist model." if approved
+                    else "Specialist model was not approved; the configured primary model remains selected.",
+                    subtask_id=subtask_id,
+                    current_model=primary_model,
+                    recommended_model=target_model,
+                    selected_model=target_model if approved else primary_model,
+                    approved=approved,
+                    reason=reason,
+                    approval_error=approval_error,
+                )
 
         subtask_skill_sections: dict[str, list[str]] = {}
         if skill_catalog is not None:
@@ -466,6 +539,17 @@ class Orchestrator:
                                     subtask_id=subtask.id,
                                     **event.data,
                                 )
+                            elif event.event_type in {
+                                "model_request_started", "model_response_received",
+                                "model_request_failed", "tool_started", "tool_result",
+                                "tool_error",
+                            }:
+                                parent_state.record(
+                                    event.event_type,
+                                    event.message,
+                                    subtask_id=subtask.id,
+                                    **event.data,
+                                )
                         propagated_model_events = len(current_state.events)
                         parent_state.record(
                             "subtask_progress",
@@ -483,7 +567,12 @@ class Orchestrator:
                         if progress_callback is not None:
                             progress_callback(board)
 
-            result_state = self.agent_loop.execute_approved_plan(
+            selected_llm = approved_subtask_clients.get(subtask.id, self.llm)
+            subtask_loop = (
+                self.agent_loop if selected_llm is self.llm
+                else AgentLoop(selected_llm, self.settings)
+            )
+            result_state = subtask_loop.execute_approved_plan(
                 project_root,
                 f"{parent_task} :: {subtask.objective}",
                 subplan,
@@ -501,6 +590,7 @@ class Orchestrator:
                 persistence_callback=persist_subtask_progress,
                 resume_step=max(1, requested_resume_step),
             )
+            persist_subtask_progress(result_state, subplan)
             if result_state.status.value != "completed":
                 failure_status = result_state.status.value
                 failure = diagnose_failure(
@@ -589,7 +679,7 @@ class Orchestrator:
                         )
                         if progress_callback is not None:
                             progress_callback(board)
-                    result_state = self.agent_loop.execute_approved_plan(
+                    result_state = subtask_loop.execute_approved_plan(
                         project_root,
                         f"{parent_task} :: {subtask.objective}",
                         subplan,
@@ -607,6 +697,7 @@ class Orchestrator:
                         persistence_callback=persist_subtask_progress,
                         resume_step=recovery.resume_step,
                     )
+                    persist_subtask_progress(result_state, subplan)
                     summary = (
                         "Subtask retry completed and verified."
                         if result_state.status is TaskStatus.COMPLETED

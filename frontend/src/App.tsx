@@ -45,10 +45,50 @@ type GitFileChange = { path: string; status: string; staged: boolean; unstaged: 
 type GitStatus = { is_repo: boolean; branch: string; ahead: number; behind: number; files: GitFileChange[]; truncated: boolean };
 type GitDiff = { staged: string; working: string };
 type RuntimeEventItem = { id: string; type: string; message: string; timestamp?: string; data?: Record<string, unknown> };
+type RuntimeFileChange = {
+  path: string; operation: string; status: string; change_kind: string;
+  added_lines: number; removed_lines: number; diff: string | null;
+  diff_available: boolean; diff_truncated: boolean; sha256_before?: string | null;
+  sha256_after?: string | null; plan_step?: number; subtask_id?: string | null;
+};
+function runtimeFileChanges(event: RuntimeEventItem): RuntimeFileChange[] {
+  if (event.type !== "file_change" || !event.data || !Array.isArray(event.data.files)) return [];
+  return event.data.files.filter((item): item is RuntimeFileChange => {
+    if (!item || typeof item !== "object") return false;
+    const change = item as Record<string, unknown>;
+    return typeof change.path === "string"
+      && typeof change.operation === "string"
+      && typeof change.status === "string"
+      && typeof change.change_kind === "string"
+      && typeof change.added_lines === "number"
+      && typeof change.removed_lines === "number"
+      && typeof change.diff_available === "boolean"
+      && typeof change.diff_truncated === "boolean"
+      && (change.diff === null || typeof change.diff === "string");
+  });
+}
+
+function runtimeRestoreRecord(events: RuntimeEventItem[], path: string, afterSha: string | null | undefined): Record<string, unknown> | null {
+  for (const event of [...events].reverse()) {
+    const changes = event.data?.changes;
+    if (event.type !== "integrity_change" || !Array.isArray(changes)) continue;
+    const record = changes.find((item): item is Record<string, unknown> => {
+      if (!item || typeof item !== "object") return false;
+      const candidate = item as Record<string, unknown>;
+      return candidate.path === path
+        && (candidate.sha256_after ?? null) === (afterSha ?? null)
+        && typeof candidate.exists_before === "boolean"
+        && typeof candidate.exists_after === "boolean"
+        && (candidate.exists_before === false || typeof candidate.before_data_b64 === "string");
+    });
+    if (record) return record;
+  }
+  return null;
+}
 
 function runtimeEventDetails(data?: Record<string, unknown>): string[] {
   if (!data) return [];
-  const visibleKeys = ["tool", "path", "changed_files", "changed_paths", "command", "kind", "step", "description", "evidence", "error", "returncode", "approved", "branch", "subtask_id", "resume_step", "from_status", "to_status", "summary", "reason", "iterations", "plan_steps", "scope", "details", "changes", "verification", "result", "model", "duration_seconds", "timeout_seconds", "plan_step", "iteration", "response_chars"];
+  const visibleKeys = ["tool", "path", "changed_files", "changed_paths", "command", "kind", "step", "description", "evidence", "error", "returncode", "approved", "branch", "subtask_id", "resume_step", "from_status", "to_status", "summary", "reason", "iterations", "plan_steps", "scope", "details", "changes", "verification", "result", "model", "duration_seconds", "timeout_seconds", "plan_step", "iteration", "response_chars", "input_tokens", "output_tokens", "total_tokens", "provider_duration_seconds", "process_cpu_seconds", "process_memory_bytes", "process_memory_kind", "output_bytes", "tool_cpu_seconds"];
   const details: string[] = [];
   for (const key of visibleKeys) {
     const value = data[key];
@@ -343,8 +383,54 @@ function App() {
   const [runtimeActivity, setRuntimeActivity] = useState("");
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [runtimeEvents, setRuntimeEvents] = useState<RuntimeEventItem[]>([]);
+  const [restorePreview, setRestorePreview] = useState<{ preview_id: string; path: string; conflict: boolean; can_restore: boolean; diff_available: boolean; diff_truncated?: boolean; diff: string | null; current_exists: boolean; restore_exists: boolean; actual_current_sha256: string | null; restore_sha256: string | null } | null>(null);
+  const [restoreBusyPath, setRestoreBusyPath] = useState<string | null>(null);
+  const [restoreNotice, setRestoreNotice] = useState<string | null>(null);
+  const [restoreUndo, setRestoreUndo] = useState<{ undo_id: string; path: string } | null>(null);
+  useEffect(() => {
+    setRestorePreview(null);
+    setRestoreUndo(null);
+    setRestoreBusyPath(null);
+    setRestoreNotice(null);
+  }, [projectRoot, runtimeStatus]);
+
+
   const [eventSearch, setEventSearch] = useState("");
   const filteredEvents = runtimeEvents.filter(event => (event.type + " " + event.message + " " + runtimeEventDetails(event.data).join(" ")).toLowerCase().includes(eventSearch.trim().toLowerCase()));
+  const modelResponseEvents = runtimeEvents.filter(event => event.type === "model_response_received");
+  const toolFinishedEvents = runtimeEvents.filter(event => event.type === "tool_result" || event.type === "tool_error");
+  const sumTelemetry = (events: RuntimeEventItem[], key: string): number | null => {
+    const values = events.map(event => event.data?.[key]).filter((value): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0);
+    return values.length ? values.reduce((total, value) => total + value, 0) : null;
+  };
+  const modelInputTokens = sumTelemetry(modelResponseEvents, "input_tokens");
+  const modelOutputTokens = sumTelemetry(modelResponseEvents, "output_tokens");
+  const knownInputTokenResponses = modelResponseEvents.filter(event => typeof event.data?.input_tokens === "number").length;
+  const knownOutputTokenResponses = modelResponseEvents.filter(event => typeof event.data?.output_tokens === "number").length;
+  const modelLatencyEvents = runtimeEvents.filter(event => event.type === "model_response_received" || event.type === "model_request_failed");
+  const modelLatencySeconds = sumTelemetry(modelLatencyEvents, "duration_seconds");
+  const providerLatencySeconds = sumTelemetry(modelResponseEvents, "provider_duration_seconds");
+  const toolLatencySeconds = sumTelemetry(toolFinishedEvents, "duration_seconds");
+  const toolCpuSeconds = sumTelemetry(toolFinishedEvents, "tool_cpu_seconds");
+  const toolOutputBytes = sumTelemetry(toolFinishedEvents, "output_bytes");
+  const latestProcessEvent = [...runtimeEvents].reverse().find(event => typeof event.data?.process_cpu_seconds === "number");
+  const latestMemoryEvent = [...runtimeEvents].reverse().find(event => typeof event.data?.process_memory_bytes === "number");
+  const processCpuSeconds = typeof latestProcessEvent?.data?.process_cpu_seconds === "number" ? latestProcessEvent.data.process_cpu_seconds : null;
+  const processMemoryBytes = typeof latestMemoryEvent?.data?.process_memory_bytes === "number" ? latestMemoryEvent.data.process_memory_bytes : null;
+  const processMemoryKind = typeof latestMemoryEvent?.data?.process_memory_kind === "string" ? latestMemoryEvent.data.process_memory_kind : null;
+  const modelTelemetry = Object.values(modelResponseEvents.reduce<Record<string, { model: string; calls: number; inputTokens: number; outputTokens: number; knownInput: number; knownOutput: number; latencySeconds: number; providerLatencySeconds: number; knownLatency: number; knownProviderLatency: number }>>((groups, event) => {
+    const model = typeof event.data?.model === "string" ? event.data.model : "modelo não identificado";
+    const group = groups[model] || (groups[model] = { model, calls: 0, inputTokens: 0, outputTokens: 0, knownInput: 0, knownOutput: 0, latencySeconds: 0, providerLatencySeconds: 0, knownLatency: 0, knownProviderLatency: 0 });
+    group.calls += 1;
+    if (typeof event.data?.input_tokens === "number") { group.inputTokens += event.data.input_tokens; group.knownInput += 1; }
+    if (typeof event.data?.output_tokens === "number") { group.outputTokens += event.data.output_tokens; group.knownOutput += 1; }
+    if (typeof event.data?.duration_seconds === "number") { group.latencySeconds += event.data.duration_seconds; group.knownLatency += 1; }
+    if (typeof event.data?.provider_duration_seconds === "number") { group.providerLatencySeconds += event.data.provider_duration_seconds; group.knownProviderLatency += 1; }
+    return groups;
+  }, {}));
+  const formatTelemetryDuration = (value: number | null): string => value === null ? "—" : value < 1 ? Math.round(value * 1000) + " ms" : value.toFixed(2) + " s";
+  const formatTelemetryBytes = (value: number | null): string => value === null ? "—" : value >= 1024 * 1024 * 1024 ? (value / (1024 * 1024 * 1024)).toFixed(2) + " GB" : (value / (1024 * 1024)).toFixed(1) + " MB";
+  const formatTelemetryCount = (value: number | null): string => value === null ? "—" : value.toLocaleString("pt-BR");
   const liveEditorDiagnostics = openedPath ? getLiveEditorDiagnostics(fileContent, openedPath.split(".").pop() || "", openedPath) : [];
   const editorDiagnostics = [...liveEditorDiagnostics, ...toolEditorDiagnostics];
   const [runtimeTasks, setRuntimeTasks] = useState<Array<{ id: string; executionId: string; title: string; status: string; recoverable?: boolean }>>([]);
@@ -459,6 +545,59 @@ function App() {
           const oldest = seenEventIds.current.values().next().value;
           if (oldest) seenEventIds.current.delete(oldest);
         }
+      }
+      if (message.type === "files.restore.preview.response") {
+        setRestoreBusyPath(null);
+        const result = message.payload as { available?: boolean; preview_id?: string; path?: string; conflict?: boolean; can_restore?: boolean; diff_available?: boolean; diff_truncated?: boolean; diff?: string | null; current_exists?: boolean; restore_exists?: boolean; actual_current_sha256?: string | null; restore_sha256?: string | null; message?: string } | undefined;
+        if (!result?.available || !result.preview_id) {
+          setRestoreNotice(result?.message || "Não foi possível preparar a restauração.");
+          return;
+        }
+        setRestorePreview(result as NonNullable<typeof restorePreview>);
+        return;
+      }
+      if (message.type === "files.restore.apply.response") {
+        setRestoreBusyPath(null);
+        const result = message.payload as { available?: boolean; restored?: boolean; path?: string; undo_id?: string; exists_after?: boolean; message?: string } | undefined;
+        if (!result?.available || !result.restored || !result.undo_id || !result.path) {
+          setRestoreNotice(result?.message || "A restauração não foi aplicada.");
+          return;
+        }
+        setRestorePreview(null);
+        setRestoreUndo({ undo_id: result.undo_id, path: result.path });
+        setRestoreNotice("Versão anterior restaurada com sucesso: " + result.path);
+        setProjectTreeRevision(value => value + 1);
+        if (result.exists_after === false) {
+          setOpenTabs(tabs => tabs.filter(tab => tab.path !== result.path));
+          if (openedPath === result.path) { setOpenedPath(null); setFileContent(""); setFileDirty(false); }
+        } else if (openTabs.some(tab => tab.path === result.path)) {
+          void invoke<string>("read_project_file", { projectRoot, filePath: result.path }).then(content => {
+            setOpenTabs(tabs => tabs.map(tab => tab.path === result.path ? { ...tab, content, dirty: false } : tab));
+            if (openedPath === result.path) { setFileContent(content); setFileDirty(false); }
+          }).catch(error => setRestoreNotice("Arquivo restaurado; falha ao atualizar o editor: " + String(error)));
+        }
+        return;
+      }
+      if (message.type === "files.restore.undo.response") {
+        setRestoreBusyPath(null);
+        const result = message.payload as { available?: boolean; restored?: boolean; path?: string; exists_after?: boolean; message?: string } | undefined;
+        if (!result?.available || !result.restored || !result.path) {
+          setRestoreNotice(result?.message || "Não foi possível desfazer a restauração.");
+          return;
+        }
+        setRestoreUndo(null);
+        setRestoreNotice("Restauração desfeita: " + result.path);
+        setProjectTreeRevision(value => value + 1);
+        if (result.exists_after === false) {
+          setOpenTabs(tabs => tabs.filter(tab => tab.path !== result.path));
+          if (openedPath === result.path) { setOpenedPath(null); setFileContent(""); setFileDirty(false); }
+        } else if (openTabs.some(tab => tab.path === result.path)) {
+          void invoke<string>("read_project_file", { projectRoot, filePath: result.path }).then(content => {
+            setOpenTabs(tabs => tabs.map(tab => tab.path === result.path ? { ...tab, content, dirty: false } : tab));
+            if (openedPath === result.path) { setFileContent(content); setFileDirty(false); }
+          }).catch(error => setRestoreNotice("Alteração desfeita; falha ao atualizar o editor: " + String(error)));
+        }
+        return;
       }
       if (message.type === "editor.rename.preview.response") {
         const result = message.payload as { available?: boolean; preview_id?: string; old_name?: string; new_name?: string; changes?: Array<{ path: string }>; diff?: string; message?: string } | undefined;
@@ -976,6 +1115,86 @@ function App() {
       setTerminalOutput(items => [...items, "[Falha ao encerrar terminal: " + String(error) + "]"].slice(-1000));
     }
     setTerminalReady(false);
+  }
+
+  function requestFileRestore(change: RuntimeFileChange) {
+    if (!projectRoot || runtimeStatus !== "online" || restoreBusyPath) return;
+    if (openTabs.some(tab => tab.path === change.path && tab.dirty) || (openedPath === change.path && fileDirty)) {
+      setRestoreNotice("Salve ou descarte as alterações locais deste arquivo antes de solicitar a restauração.");
+      return;
+    }
+    const record = runtimeRestoreRecord(runtimeEvents, change.path, change.sha256_after);
+    if (!record || typeof record.before_data_b64 !== "string" && record.exists_before === true) {
+      setRestoreNotice("O snapshot original desta alteração não está disponível para restauração.");
+      return;
+    }
+    const commandId = "restore-preview-" + crypto.randomUUID();
+    setRestoreBusyPath(change.path);
+    setRestoreNotice(null);
+    setRestorePreview(null);
+    void invoke("send_runtime_command", {
+      message: {
+        type: "files.restore.preview",
+        schema_version: 1,
+        command_id: commandId,
+        payload: { project_root: projectRoot, change: record },
+      },
+    }).catch(error => {
+      setRestoreBusyPath(null);
+      setRestoreNotice("Falha ao preparar a restauração: " + String(error));
+    });
+  }
+
+  function cancelFileRestorePreview() {
+    const previewId = restorePreview?.preview_id;
+    setRestorePreview(null);
+    if (!previewId || !projectRoot || runtimeStatus !== "online") return;
+    void invoke("send_runtime_command", {
+      message: {
+        type: "files.restore.cancel",
+        schema_version: 1,
+        command_id: "restore-cancel-" + crypto.randomUUID(),
+        payload: { project_root: projectRoot, preview_id: previewId },
+      },
+    }).catch(error => setRestoreNotice("Falha ao descartar a prévia: " + String(error)));
+  }
+
+  function confirmFileRestore() {
+    if (!restorePreview || !projectRoot || restorePreview.conflict || !restorePreview.can_restore) return;
+    if (openTabs.some(tab => tab.path === restorePreview.path && tab.dirty) || (openedPath === restorePreview.path && fileDirty)) {
+      setRestoreNotice("O arquivo recebeu alterações locais enquanto a prévia estava aberta. Salve ou descarte essas alterações e gere uma nova prévia.");
+      return;
+    }
+    const commandId = "restore-apply-" + crypto.randomUUID();
+    setRestoreBusyPath(restorePreview.path);
+    void invoke("send_runtime_command", {
+      message: {
+        type: "files.restore.apply",
+        schema_version: 1,
+        command_id: commandId,
+        payload: { project_root: projectRoot, preview_id: restorePreview.preview_id, approved: true },
+      },
+    }).catch(error => {
+      setRestoreBusyPath(null);
+      setRestoreNotice("Falha ao restaurar o arquivo: " + String(error));
+    });
+  }
+
+  function undoFileRestore() {
+    if (!restoreUndo || !projectRoot || !window.confirm("Desfazer a restauração de " + restoreUndo.path + "? O arquivo será revalidado antes da alteração.")) return;
+    const commandId = "restore-undo-" + crypto.randomUUID();
+    setRestoreBusyPath(restoreUndo.path);
+    void invoke("send_runtime_command", {
+      message: {
+        type: "files.restore.undo",
+        schema_version: 1,
+        command_id: commandId,
+        payload: { project_root: projectRoot, undo_id: restoreUndo.undo_id, approved: true },
+      },
+    }).catch(error => {
+      setRestoreBusyPath(null);
+      setRestoreNotice("Falha ao desfazer a restauração: " + String(error));
+    });
   }
 
   function sendSkillCommand(type: "skills.list" | "skills.body" | "skills.save" | "skills.delete" | "skills.activation.set" | "skills.import.preview" | "skills.import.install" | "skills.learning.report", payload: Record<string, unknown> = {}) {
@@ -1998,7 +2217,7 @@ function App() {
             <div className="activity-dashboard">
               <div className="process-toolbar"><div><span className="eyebrow">MONITORAMENTO AO VIVO</span><h2>Central de atividade</h2><p>Acompanhe o que o KardecAgent está fazendo e veja as operações reais do Core.</p></div><span className={"activity-live-state " + (runtimeBusy ? "is-running" : "is-idle")}><i />{runtimeBusy ? "EXECUTANDO" : runtimeStatus === "online" ? "CORE OCIOSO" : "CORE OFFLINE"}</span></div>
               <section className="activity-hero"><div className={"activity-orb " + (runtimeBusy ? "is-running" : "")}><Activity size={27}/><span/></div><div className="activity-hero-copy"><span className="eyebrow">AÇÃO ATUAL</span><strong>{runtimeBusy ? (runtimeActivity || "Processando tarefa") : runtimeStatus === "online" ? "Aguardando uma nova instrução" : "Conecte o Core para iniciar"}</strong><small>{runtimeTasks.filter(task => ["Em execução","Validando","Retomando","Aguardando aprovação"].includes(task.status)).length} tarefa(s) ativa(s) · {runtimeEvents.length} eventos registrados nesta sessão</small></div></section>
-              <div className="activity-metric-grid"><article><span>CHAMADAS AO MODELO</span><strong>{runtimeEvents.filter(event => event.type === "model_request_started").length}</strong><small>Solicitações registradas</small></article><article><span>FERRAMENTAS</span><strong>{runtimeEvents.filter(event => event.type === "tool_started").length}</strong><small>Execuções iniciadas</small></article><article><span>ETAPAS CONCLUÍDAS</span><strong>{runtimePlanSteps.filter(step => step.status === "completed").length}/{runtimePlanSteps.length}</strong><small>Plano atual</small></article><article><span>CPU / RAM / ENERGIA</span><strong>—</strong><small>Telemetria nativa ainda não disponível</small></article></div>
+              <div className="activity-metric-grid"><article><span>CHAMADAS AO MODELO</span><strong>{runtimeEvents.filter(event => event.type === "model_request_started").length}</strong><small>{modelResponseEvents.length} respostas observadas</small></article><article><span>TOKENS (ENTRADA / SAÍDA)</span><strong>{formatTelemetryCount(modelInputTokens)} / {formatTelemetryCount(modelOutputTokens)}</strong><small>Entrada em {knownInputTokenResponses}/{modelResponseEvents.length} respostas · saída em {knownOutputTokenResponses}/{modelResponseEvents.length}</small></article><article><span>LATÊNCIA LLM</span><strong>{formatTelemetryDuration(modelLatencySeconds)}</strong><small>Tempo medido no executor</small></article><article><span>LATÊNCIA DO PROVEDOR</span><strong>{formatTelemetryDuration(providerLatencySeconds)}</strong><small>Informada pelo provedor</small></article><article><span>FERRAMENTAS</span><strong>{toolFinishedEvents.length}</strong><small>{formatTelemetryDuration(toolLatencySeconds)} de execução</small></article><article><span>CPU / MEMÓRIA</span><strong>{formatTelemetryDuration(processCpuSeconds)} / {formatTelemetryBytes(processMemoryBytes)}</strong><small>{processMemoryKind === "peak_rss" ? "Pico RSS do processo" : processMemoryKind === "working_set" ? "Working set atual" : "Memória indisponível"}</small></article><article><span>ETAPAS CONCLUÍDAS</span><strong>{runtimePlanSteps.filter(step => step.status === "completed").length}/{runtimePlanSteps.length}</strong><small>Plano atual</small></article></div>
               <section className="activity-timeline"><div className="process-section-title"><strong>Linha do tempo</strong><span>{filteredEvents.length} eventos · mais recentes primeiro</span></div><input className="event-search" aria-label="Filtrar atividade" placeholder="Filtrar eventos, ferramentas ou mensagens..." value={eventSearch} onChange={event => setEventSearch(event.target.value)} />
                 {filteredEvents.length ? filteredEvents.slice().reverse().map((item,index) => <article className="activity-timeline-item" key={item.id}><span className={"activity-event-marker " + (index === 0 && runtimeBusy ? "pulse" : "")}><i/></span><div className="activity-event-body"><div><strong>{item.message || item.type}</strong><time>{item.timestamp && !Number.isNaN(Date.parse(item.timestamp)) ? new Date(item.timestamp).toLocaleString("pt-BR") : "Agora"}</time></div><small>{item.type.replaceAll("_"," ")}</small>{runtimeEventDetails(item.data).length > 0 && <p>{runtimeEventDetails(item.data).slice(0,4).join(" · ")}</p>}</div></article>) : <div className="activity-empty"><Activity size={25}/><strong>Nenhuma atividade registrada</strong><p>As etapas e operações aparecerão aqui quando o Core receber uma instrução.</p></div>}
               </section>
@@ -2007,7 +2226,24 @@ function App() {
             <div className="process-dashboard">
               <div className="process-toolbar"><div><span className="eyebrow">ORQUESTRAÇÃO</span><h2>Fluxo de execução</h2><p>Mapa de dependências e estados recebido por eventos do core Python</p></div><button className="process-filter"><Circle size={9}/> Todas as etapas <ChevronDown size={13}/></button></div>
               <div className="process-summary"><div><span>ESTADO DO CORE</span><strong>{runtimeStatus === "online" ? "Online" : runtimeStatus === "connecting" ? "Conectando" : "Offline"}</strong><small>{runtimeBusy ? "Uma tarefa está em execução" : "Aguardando instrução"}</small></div><div><span>TAREFAS RECEBIDAS</span><strong>{String(runtimeTasks.length).padStart(2, "0")}</strong><small>Histórico recente nesta sessão</small></div><div><span>EVENTOS</span><strong>{String(runtimeEvents.length).padStart(2, "0")}</strong><small>Buffer limitado a 250 eventos</small></div></div>
-              <div className="task-resource-grid"><article><span><Activity size={13}/> ATIVIDADE</span><strong>{runtimeBusy ? "Em andamento" : "Em espera"}</strong><small>{runtimeActivity || "Nenhuma operação ativa"}</small></article><article><span><Zap size={13}/> CHAMADAS LLM</span><strong>{runtimeEvents.filter(event => event.type === "model_request_started").length}</strong><small>Solicitações nesta sessão</small></article><article><span><Workflow size={13}/> FERRAMENTAS</span><strong>{runtimeEvents.filter(event => event.type === "tool_started").length}</strong><small>Operações iniciadas</small></article><article><span><Bot size={13}/> RECURSOS DO PROCESSO</span><strong>Não medido</strong><small>CPU, RAM e energia serão exibidos quando a coleta nativa estiver disponível</small></article></div>
+              <section className="task-telemetry-panel">
+                <div className="process-section-title"><strong><Activity size={15}/> Telemetria real da execução</strong><span>{runtimeEvents.length} eventos recentes · buffer da sessão</span></div>
+                <p className="task-telemetry-intro">Métricas calculadas a partir das respostas dos provedores e das operações reais do Core. Tokens só são contabilizados quando o provedor informa o uso; valores ausentes não são estimados.</p>
+                <div className="task-telemetry-grid">
+                  <article><span>CHAMADAS AO MODELO</span><strong>{runtimeEvents.filter(event => event.type === "model_request_started").length}</strong><small>{modelResponseEvents.length} respostas recebidas</small></article>
+                  <article><span>TOKENS DE ENTRADA</span><strong>{formatTelemetryCount(modelInputTokens)}</strong><small>Saída: {formatTelemetryCount(modelOutputTokens)} tokens · cobertura parcial quando aplicável</small></article>
+                  <article><span>LATÊNCIA LLM</span><strong>{formatTelemetryDuration(modelLatencySeconds)}</strong><small>Tempo medido no executor</small></article>
+                  <article><span>LATÊNCIA DO PROVEDOR</span><strong>{formatTelemetryDuration(providerLatencySeconds)}</strong><small>Disponível quando a API informa</small></article>
+                  <article><span>FERRAMENTAS EXECUTADAS</span><strong>{toolFinishedEvents.length}</strong><small>{formatTelemetryDuration(toolLatencySeconds)} wall · {formatTelemetryDuration(toolCpuSeconds)} CPU · {formatTelemetryBytes(toolOutputBytes)} de saída</small></article>
+                  <article><span>TEMPO DE CPU DO PROCESSO</span><strong>{formatTelemetryDuration(processCpuSeconds)}</strong><small>CPU acumulada desde o início da tarefa</small></article>
+                  <article><span>MEMÓRIA DO PROCESSO</span><strong>{formatTelemetryBytes(processMemoryBytes)}</strong><small>{processMemoryKind === "peak_rss" ? "Pico RSS do processo" : processMemoryKind === "working_set" ? "Working set atual" : "Medição indisponível nesta plataforma"}</small></article>
+                  <article><span>ENERGIA / CUSTO</span><strong>Não estimado</strong><small>Sem medição de energia ou preço confiável configurado</small></article>
+                </div>
+                {modelTelemetry.length > 0 && <div className="task-telemetry-breakdown">
+                  <strong>Uso por modelo</strong>
+                  {modelTelemetry.map(item => <div key={item.model}><span>{item.model}</span><small>{item.calls} chamadas · entrada {item.knownInput ? item.inputTokens.toLocaleString("pt-BR") : "—"} · saída {item.knownOutput ? item.outputTokens.toLocaleString("pt-BR") : "—"} · latência {item.knownLatency ? formatTelemetryDuration(item.latencySeconds) : "—"} · provedor {item.knownProviderLatency ? formatTelemetryDuration(item.providerLatencySeconds) : "—"}</small></div>)}
+                </div>}
+              </section>
               {runtimePlanSteps.length > 0 && <section className="runtime-progress-overview">
                 <div className="runtime-progress-heading"><strong>Progresso do plano aprovado</strong><span>{runtimeCompletedSteps}/{runtimePlanSteps.length} etapas · {runtimeProgressPercent}%</span></div>
                 <div className="runtime-progress-track"><i style={{ width: runtimeProgressPercent + "%" }}/></div>
@@ -2033,6 +2269,33 @@ function App() {
                   </article>)}
                 </div> : <div className="runtime-graph-empty"><Workflow size={22}/><strong>Aguardando o plano do gestor</strong><p>Assim que o core gerar o plano aprovado, as etapas aparecerão aqui. Se houver decomposição, o mapa muda para o grafo real de subtarefas e dependências.</p></div>}
               </section>
+              {runtimeEvents.some(event => runtimeFileChanges(event).length > 0) && <section className="task-file-changes">
+                <div className="process-section-title"><strong><FileCode2 size={15}/> Alterações nos arquivos</strong><span>{runtimeEvents.reduce((total, event) => total + runtimeFileChanges(event).length, 0)} arquivo(s) registrado(s)</span></div>
+                <p className="task-file-changes-intro">Mudanças realizadas pelo agente, com status de verificação e comparação antes/depois. Abra cada item para revisar o diff.</p>
+                {runtimeEvents.slice().reverse().filter(event => runtimeFileChanges(event).length > 0).slice(0, 30).map(event => <div className="task-file-change-group" key={event.id}>
+                  <div className="task-file-change-event-meta"><span>{event.timestamp ? new Date(event.timestamp).toLocaleString("pt-BR") : "Evento recente"}</span><span>{event.message}</span></div>
+                  {runtimeFileChanges(event).map((change, index) => <article className="task-file-change-card" key={change.path + index}>
+                    <div className="task-file-change-heading">
+                      <FileCode2 size={15}/>
+                      <strong title={change.path}>{change.path}</strong>
+                      <span className={"task-file-change-kind kind-" + change.change_kind}>{change.change_kind === "created" ? "CRIADO" : change.change_kind === "deleted" ? "REMOVIDO" : "MODIFICADO"}</span>
+                      <span className="task-file-change-verified"><CheckCircle2 size={12}/>{change.status === "verified" ? "VERIFICADO" : change.status.toUpperCase()}</span>
+                    </div>
+                    <div className="task-file-change-stats"><span className="diff-added">+{change.added_lines} linhas</span><span className="diff-removed">−{change.removed_lines} linhas</span><span>{change.operation}</span>{change.plan_step ? <span>Etapa {change.plan_step}</span> : null}{change.subtask_id ? <span>Subtarefa {change.subtask_id}</span> : null}</div>
+                    {change.diff_available && typeof change.diff === "string" ? <details className="task-file-diff">
+                      <summary>Revisar alterações <span>{change.diff_truncated ? "· diff limitado" : "· diff completo"}</span></summary>
+                      <pre>{change.diff.split("\n").map((line, lineIndex) => <span className={line.startsWith("+++") || line.startsWith("---") ? "diff-header" : line.startsWith("+") ? "diff-line-added" : line.startsWith("-") ? "diff-line-removed" : line.startsWith("@@") ? "diff-hunk" : ""} key={lineIndex}>{line || " "}{ "\n" }</span>)}</pre>
+                    </details> : <div className="task-file-diff-unavailable">O conteúdo do snapshot não está disponível para gerar o diff. Os fingerprints continuam registrados.</div>}
+                    <details className="task-file-fingerprints"><summary>Fingerprints SHA-256</summary><code>Antes: {change.sha256_before || "arquivo inexistente"}</code><code>Depois: {change.sha256_after || "arquivo inexistente"}</code></details>
+                    <div className="task-file-restore-actions">
+                      <button onClick={() => requestFileRestore(change)} disabled={!projectRoot || runtimeStatus !== "online" || restoreBusyPath !== null || !runtimeRestoreRecord(runtimeEvents, change.path, change.sha256_after)} title={!runtimeRestoreRecord(runtimeEvents, change.path, change.sha256_after) ? "Snapshot original indisponível neste evento" : "Comparar versão atual com a versão anterior"}>
+                        <RefreshCw size={13}/>{restoreBusyPath === change.path ? "Preparando..." : "Pré-visualizar restauração"}
+                      </button>
+                    </div>
+
+                  </article>)}
+                </div>)}
+              </section>}
               <section className="agent-team">
                 <div className="process-section-title"><strong>Executor do runtime</strong><span>Estado real · sem agentes simulados</span></div>
                 <div className="runtime-executor-card">
@@ -2336,6 +2599,24 @@ function App() {
             {fileSearchResults.length === 100 && <div className="workspace-search-limit">Exibindo os primeiros 100 resultados.</div>}
           </div>
           <div className="workspace-search-footer">Pesquisa local · ignora dependências, builds e arquivos binários · Esc para fechar</div>
+        </section>
+      </div>}
+      {restoreNotice && <div className="restore-notice" role="status">
+        <span>{restoreNotice}</span>
+        {restoreUndo && <button onClick={undoFileRestore} disabled={restoreBusyPath !== null}>Desfazer restauração</button>}
+        <button aria-label="Fechar aviso" onClick={() => setRestoreNotice(null)}><X size={14}/></button>
+      </div>}
+      {restorePreview && <div className="restore-modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) cancelFileRestorePreview(); }}>
+        <section className="restore-modal" role="dialog" aria-modal="true" aria-labelledby="restore-modal-title">
+          <header><div><strong id="restore-modal-title">Prévia de restauração</strong><span>{restorePreview.path}</span></div><button onClick={cancelFileRestorePreview} aria-label="Fechar"><X size={17}/></button></header>
+          {restorePreview.conflict
+            ? <div className="restore-conflict"><AlertCircle size={17}/><div><strong>Conflito detectado</strong><p>O arquivo foi alterado depois do evento registrado. A restauração está bloqueada para proteger suas alterações recentes.</p><small>Hash atual: {restorePreview.actual_current_sha256 || "arquivo inexistente"}</small></div></div>
+            : <div className="restore-ready"><ShieldCheck size={17}/><span>O arquivo ainda corresponde à versão registrada. A restauração pode ser aplicada após sua confirmação.</span></div>}
+          <div className="restore-preview-meta"><span>Atual: {restorePreview.current_exists ? "existe" : "não existe"}</span><span>Após restaurar: {restorePreview.restore_exists ? "arquivo original" : "remover arquivo criado"}</span></div>
+          {restorePreview.diff_available && restorePreview.diff !== null
+            ? <><pre className="restore-preview-diff">{restorePreview.diff.split("\n").map((line, index) => <span className={line.startsWith("+++") || line.startsWith("---") ? "diff-header" : line.startsWith("+") ? "diff-line-added" : line.startsWith("-") ? "diff-line-removed" : line.startsWith("@@") ? "diff-hunk" : ""} key={index}>{line || " "}{ "\n" }</span>)}</pre>{restorePreview.diff_truncated && <small className="restore-preview-binary">Prévia limitada a 30.000 caracteres; a restauração continua protegida pela verificação SHA-256.</small>}</>
+            : <p className="restore-preview-binary">Diff textual indisponível (arquivo binário). Os bytes ainda serão validados por SHA-256.</p>}
+          <footer><button className="restore-cancel" onClick={cancelFileRestorePreview}>Cancelar</button><button className="restore-confirm" onClick={confirmFileRestore} disabled={!restorePreview.can_restore || restorePreview.conflict || restoreBusyPath !== null}>{restoreBusyPath ? "Aplicando..." : "Confirmar restauração"}</button></footer>
         </section>
       </div>}
       <footer className="statusbar"><div><GitBranch size={12}/> feat/kardecagent-studio <span>·</span><CheckCircle2 size={12}/> {projectRoot ? "Projeto aberto" : "Workspace local"}</div><div><span className="status-indicator"/> Studio <span>·</span> {runtimeStatus === "online" ? "Runtime conectado" : runtimeStatus === "connecting" ? "Conectando runtime" : "Runtime offline"}</div></footer>

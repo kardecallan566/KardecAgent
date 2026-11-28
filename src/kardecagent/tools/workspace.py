@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import base64
+import difflib
 import hashlib
 import os
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -191,6 +193,166 @@ def rollback_file_change(root: Path, change: dict) -> None:
     temporary.write_bytes(data)
     os.replace(temporary, target)
 
+
+
+
+def _restore_change_payload(change: dict) -> tuple[str, bool, bytes | None, str | None]:
+    """Validate and decode the immutable before-image of one recorded file change."""
+    raw = change.get("path")
+    if not isinstance(raw, str) or not raw or raw in {".", "./"}:
+        raise ValueError("restore change must contain a non-empty file path")
+    normalized = raw.replace("\\", "/")
+    path = Path(normalized)
+    if path.is_absolute() or ":" in path.parts[0] or ".." in path.parts:
+        raise ValueError(f"invalid project-relative path: {raw}")
+    exists_before = change.get("exists_before")
+    if not isinstance(exists_before, bool):
+        raise ValueError(f"missing before-state existence flag for {raw}")
+    before_b64 = change.get("before_data_b64")
+    if exists_before:
+        if not isinstance(before_b64, str):
+            raise RuntimeError(f"missing audited before-state for {raw}")
+        try:
+            before_data = base64.b64decode(before_b64.encode("ascii"), validate=True)
+        except (ValueError, UnicodeEncodeError) as exc:
+            raise RuntimeError(f"invalid audited before-state for {raw}") from exc
+        expected_before = hashlib.sha256(before_data).hexdigest()
+        recorded_before = change.get("sha256_before")
+        if recorded_before is not None and recorded_before != expected_before:
+            raise RuntimeError(f"audited before-state fingerprint is invalid for {raw}")
+    else:
+        if before_b64 not in (None, "") or change.get("sha256_before") is not None:
+            raise RuntimeError(f"inconsistent absent before-state for {raw}")
+        before_data = None
+    after_digest = change.get("sha256_after")
+    if after_digest is not None and (
+        not isinstance(after_digest, str)
+        or len(after_digest) != 64
+        or any(char not in "0123456789abcdef" for char in after_digest.lower())
+    ):
+        raise ValueError(f"invalid audited after-state fingerprint for {raw}")
+    if isinstance(change.get("exists_after"), bool) and (
+        change["exists_after"] != (after_digest is not None)
+    ):
+        raise RuntimeError(f"inconsistent audited after-state for {raw}")
+    return normalized, exists_before, before_data, after_digest
+
+
+def preview_file_change_restore(root: Path, change: dict) -> dict:
+    """Build a non-mutating restore preview and report stale-file conflicts."""
+    root = root.resolve()
+    raw, before_exists, before_data, expected_after = _restore_change_payload(change)
+    target = _safe_remediation_path(root, raw)
+    if target.is_symlink():
+        raise RuntimeError(f"refusing restore through symlink: {raw}")
+    if target.exists() and not target.is_file():
+        raise RuntimeError(f"refusing restore of non-regular path: {raw}")
+
+    current_data = target.read_bytes() if target.is_file() else None
+    actual_digest = hashlib.sha256(current_data).hexdigest() if current_data is not None else None
+    conflict = actual_digest != expected_after
+    diff_available = (
+        (current_data is None or b"\0" not in current_data)
+        and (before_data is None or b"\0" not in before_data)
+    )
+    diff_text = None
+    if diff_available:
+        current_lines = (current_data or b"").decode("utf-8", errors="replace").splitlines(keepends=True)
+        target_lines = (before_data or b"").decode("utf-8", errors="replace").splitlines(keepends=True)
+        rendered_diff = "".join(difflib.unified_diff(
+            current_lines, target_lines,
+            fromfile=f"current/{raw}" if current_data is not None else "/dev/null",
+            tofile=f"restore/{raw}" if before_exists else "/dev/null",
+        ))
+        diff_text = rendered_diff[:30000]
+        diff_truncated = len(rendered_diff) > 30000
+    else:
+        diff_truncated = False
+    return {
+        "path": raw,
+        "can_restore": not conflict,
+        "conflict": conflict,
+        "status": "conflict" if conflict else "ready",
+        "expected_current_sha256": expected_after,
+        "actual_current_sha256": actual_digest,
+        "restore_sha256": hashlib.sha256(before_data).hexdigest() if before_data is not None else None,
+        "current_exists": current_data is not None,
+        "restore_exists": before_exists,
+        "diff_available": diff_available,
+        "diff_truncated": diff_truncated,
+        "diff": diff_text,
+    }
+
+
+def _atomic_restore_bytes(target: Path, data: bytes) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    original_mode = target.stat().st_mode if target.exists() else None
+    fd, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".kardecagent-restore-tmp", dir=target.parent
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if original_mode is not None:
+            os.chmod(temporary, original_mode)
+        os.replace(temporary, target)
+        if target.read_bytes() != data:
+            raise IOError(f"restore verification failed for {target.name}")
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def restore_file_change(root: Path, change: dict, *, approved: bool = False) -> dict:
+    """Restore one recorded change after explicit approval; return a guarded undo record."""
+    if approved is not True:
+        raise PermissionError("explicit user approval is required before restoring a file")
+    root = root.resolve()
+    preview = preview_file_change_restore(root, change)
+    if preview["conflict"]:
+        raise RuntimeError(
+            f"restore conflict for {preview['path']}: current SHA-256 no longer matches the recorded after-state"
+        )
+
+    raw, restore_exists, restore_data, _ = _restore_change_payload(change)
+    target = _safe_remediation_path(root, raw)
+    # Capture the exact state being replaced so the restore itself can be undone.
+    previous_data = target.read_bytes() if target.is_file() else None
+    previous_exists = previous_data is not None
+    previous_digest = hashlib.sha256(previous_data).hexdigest() if previous_data is not None else None
+
+    # Re-check immediately before mutation. The filesystem API cannot lock out
+    # arbitrary external writers, but this closes the preview/approval stale-state window.
+    current_digest = hashlib.sha256(target.read_bytes()).hexdigest() if target.is_file() else None
+    if current_digest != preview["actual_current_sha256"]:
+        raise RuntimeError(f"restore conflict for {raw}: file changed after preview")
+
+    if restore_exists:
+        assert restore_data is not None
+        _atomic_restore_bytes(target, restore_data)
+        restored_digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    else:
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            raise RuntimeError(f"refusing restore of non-regular path: {raw}")
+        if target.is_file():
+            target.unlink()
+        if target.exists():
+            raise IOError(f"restore deletion verification failed for {raw}")
+        restored_digest = None
+
+    return {
+        "path": raw,
+        "exists_before": previous_exists,
+        "before_data_b64": base64.b64encode(previous_data).decode("ascii") if previous_data is not None else None,
+        "sha256_before": previous_digest,
+        "exists_after": restore_exists,
+        "sha256_after": restored_digest,
+        "operation": "restore_file_change",
+        "undo_of": change.get("change_id"),
+    }
 
 
 def verify_recorded_changes(root: Path, changes: list[dict]) -> dict:

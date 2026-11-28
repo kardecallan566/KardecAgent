@@ -62,6 +62,13 @@ class ModelCapabilityCatalog:
         if not isinstance(raw, dict):
             raw = getattr(client, "capabilities", None)
         if not isinstance(raw, dict):
+            metadata_reader = getattr(client, "get_model_capabilities", None)
+            if callable(metadata_reader):
+                try:
+                    raw = metadata_reader()
+                except Exception:
+                    raw = {}
+        if not isinstance(raw, dict):
             raw = {}
         strengths = raw.get("strengths", ())
         if not isinstance(strengths, (list, tuple, set)):
@@ -103,10 +110,10 @@ class ModelCapabilityCatalog:
         text = f"{role} {objective}".casefold()
         requested: set[str] = set()
         rules = {
-            "coding": ("implement", "code", "refactor", "program", "bug", "implementação", "código", "corrigir"),
-            "reasoning": ("architecture", "architect", "design", "analyze", "analysis", "architecture", "arquitet", "planejar", "analisar"),
-            "testing": ("test", "qa", "quality", "verify", "validation", "teste", "validar", "verificar"),
-            "review": ("review", "audit", "security", "revis", "auditoria", "segurança"),
+            "coding": ("implement", "code", "refactor", "program", "bug", "developer", "engineer", "programmer", "implementer", "backend", "frontend", "desenvolvedor", "programador", "implementação", "código", "corrigir"),
+            "reasoning": ("architecture", "architect", "planner", "analyst", "design", "analyze", "analysis", "arquitet", "planejar", "analisar"),
+            "testing": ("test", "tester", "qa", "quality", "verify", "validation", "teste", "testador", "validar", "verificar"),
+            "review": ("review", "reviewer", "audit", "security", "revis", "auditoria", "segurança"),
             "documentation": ("document", "readme", "docs", "documentação"),
             "vision": ("image", "screenshot", "visual", "imagem", "captura"),
         }

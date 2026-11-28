@@ -418,9 +418,9 @@ def test_model_request_failure_is_journaled_and_task_is_terminal(tmp_path: Path)
 
 def test_executor_stops_repeated_future_step_actions_instead_of_burning_iterations(tmp_path: Path):
     llm = FakeLLM([
-        '{"tool":"write_file","arguments":{"path":"teste.py","content":"for i in range(11):\\n    print(i)"},"plan_step":2}',
+        '{"tool":"write_file","arguments":{"path":"teste.py","content":"for i in range(11):\n    print(i)"},"plan_step":2}',
         '{"tool":"create_directory","arguments":{"path":"./"},"plan_step":1}',
-        '{"tool":"write_file","arguments":{"path":"teste.py","content":"for i in range(11):\\n    print(i)"},"plan_step":2}',
+        '{"tool":"write_file","arguments":{"path":"teste.py","content":"for i in range(11):\n    print(i)"},"plan_step":2}',
     ])
     loop = AgentLoop(llm, Settings(max_iterations=20))
     plan = ExecutionPlan(
@@ -473,7 +473,7 @@ def test_executor_advances_only_after_explicit_step_completion(tmp_path: Path):
         '{"tool":"complete_step","arguments":{"step":1,"evidence":"Directory listing inspected; teste.py is absent."},"plan_step":1}',
         '{"tool":"write_file","arguments":{"path":"teste.py","content":""},"plan_step":2}',
         '{"tool":"complete_step","arguments":{"step":2,"evidence":"Created teste.py and verified it exists."},"plan_step":2}',
-        '{"tool":"append_file","arguments":{"path":"teste.py","content":"for i in range(11):\\n    print(i)\\n"},"plan_step":3}',
+        '{"tool":"append_file","arguments":{"path":"teste.py","content":"for i in range(11):\n    print(i)\n"},"plan_step":3}',
         '{"tool":"complete_step","arguments":{"step":3,"evidence":"Read back the file and confirmed the loop prints values 0 through 10."},"plan_step":3}',
         '{"tool":"finish","arguments":{"reason":"Counter file created and verified.","criteria_evidence":[{"criterion":"teste.py contains a counter from 0 to 10","evidence":"Read-back confirms range(11) and print(i)."}]}}',
     ])
@@ -529,7 +529,7 @@ def test_executor_escalates_after_repeated_invalid_tool_protocol_with_approval(t
 
     result = loop.execute_approved_plan(tmp_path, "small task", plan, make_state(tmp_path))
 
-    assert result.status is TaskStatus.COMPLETED
+    assert result.status is TaskStatus.COMPLETED, [(e.event_type, e.data.get("verification")) for e in result.events if e.event_type in {"verification", "verification_failed"}]
     assert len(approvals) == 1
     assert approvals[0].current_model == "small-coder"
     assert approvals[0].target_model == "strong-coder"
@@ -702,3 +702,150 @@ def test_write_file_does_not_overwrite_changes_since_agent_read(tmp_path: Path):
         event.event_type == "tool_error" and "changed concurrently" in event.message
         for event in result.events
     )
+
+
+def test_agent_executes_full_existing_file_replacement_and_reads_back(tmp_path: Path):
+    """Regression for the user-visible failure: explain/edit guidance is not a file mutation."""
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = \"file-edit-fixture\"\nversion = \"0.1.0\"\n", encoding="utf-8")
+    (tmp_path / "test_example.py").write_text("def test_example():\n    assert True\n", encoding="utf-8")
+    original = "a = 5 + 5\nprint(a)\n"
+    calculator = (
+        "def calculadora(num1, num2, operacao):\n"
+        "    if operacao == '+':\n"
+        "        return num1 + num2\n"
+        "    elif operacao == '-':\n"
+        "        return num1 - num2\n"
+        "    elif operacao == '*':\n"
+        "        return num1 * num2\n"
+        "    elif operacao == '/':\n"
+        "        if num2 == 0:\n"
+        "            return \"Erro: Divisão por zero\"\n"
+        "        return num1 / num2\n"
+        "    return \"Erro: Operação inválida\"\n"
+        "\n"
+        "num1 = float(input(\"Digite o primeiro número: \"))\n"
+        "num2 = float(input(\"Digite o segundo número: \"))\n"
+        "operacao = input(\"Digite a operação (+, -, *, /): \")\n"
+        "print(\"O resultado é:\", calculadora(num1, num2, operacao))\n"
+    )
+    target = tmp_path / "loucura.py"
+    target.write_text(original, encoding="utf-8")
+    llm = FakeLLM([
+        '{"tool":"read_file","arguments":{"path":"loucura.py"}}',
+        '{"tool":"write_file","arguments":{"path":"loucura.py","content":' + __import__("json").dumps(calculator, ensure_ascii=False) + '},"plan_step":1}',
+        '{"tool":"read_file","arguments":{"path":"loucura.py"}}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Read-back exactly matches the requested calculator implementation."},"plan_step":1}',
+        '{"tool":"finish","arguments":{"reason":"File replacement completed and verified","criteria_evidence":[{"criterion":"loucura.py contains the calculator implementation","evidence":"The file was re-read from disk and matches the requested content."}]}}',
+    ])
+    loop = AgentLoop(llm, Settings(max_iterations=5))
+    plan = ExecutionPlan(
+        "Replace loucura.py with a simple two-number calculator",
+        ["Inspect and replace loucura.py with the calculator, then read it back"],
+        ["Read back loucura.py and verify the saved content"],
+        [],
+        ["loucura.py contains the calculator implementation"],
+    )
+
+    result = loop.execute_approved_plan(tmp_path, "Replace the code in loucura.py with the calculator", plan, make_state(tmp_path))
+
+    assert result.status is TaskStatus.COMPLETED, next((e.data.get("verification") for e in result.events if e.event_type == "verification"), [(e.event_type, e.message) for e in result.events[-10:]])
+    assert target.read_text(encoding="utf-8") == calculator
+    assert any(event.event_type == "tool_result" and event.data.get("tool") == "write_file" for event in result.events)
+    assert any(event.event_type == "tool_result" and event.data.get("tool") == "read_file" for event in result.events)
+
+
+def test_invalid_tool_protocol_cannot_cycle_through_multiple_models(tmp_path: Path):
+    from kardecagent.llm.client import LLMResponse
+    from kardecagent.llm.router import EscalatingLLMClient
+
+    class SequenceClient:
+        def __init__(self, model):
+            self.model = model
+
+        def chat(self, messages, *, temperature=0.2):
+            return LLMResponse("This is a prose response, not a tool call.", {"model": self.model})
+
+    weak = SequenceClient("small-model")
+    alternative = SequenceClient("alternative-model")
+    approvals = []
+    llm = EscalatingLLMClient(weak, [alternative])
+    llm.set_approval_callback(lambda request: approvals.append(request) or True)
+    loop = AgentLoop(llm, Settings(max_iterations=8))
+    plan = ExecutionPlan("Edit a file", ["Inspect and edit the file"], ["Read back the result"], [], ["file is updated"])
+
+    result = loop.execute_approved_plan(tmp_path, "replace the file content", plan, make_state(tmp_path))
+
+    assert result.status is TaskStatus.FAILED, [(e.event_type, e.message, e.data) for e in result.events]
+    assert len(approvals) == 1
+    assert any(event.event_type == "model_escalation_suppressed" for event in result.events)
+    assert any(event.event_type == "model_protocol_stalled" for event in result.events)
+
+
+def test_executor_uses_native_tool_calling_for_file_replacement(tmp_path: Path):
+    import json
+    from kardecagent.llm.client import LLMResponse
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = \"native-file-edit-fixture\"\nversion = \"0.1.0\"\n", encoding="utf-8")
+    (tmp_path / "test_smoke.py").write_text("def test_project_smoke():\n    assert True\n", encoding="utf-8")
+    target = tmp_path / "loucura.py"
+    target.write_text("a = 5 + 5\nprint(a)\n", encoding="utf-8")
+    calculator = "def calculadora(a, b):\n    return a + b\n"
+    actions = [
+        ("read_file", {"path": "loucura.py"}),
+        ("write_file", {"path": "loucura.py", "content": calculator, "plan_step": 1}),
+        ("read_file", {"path": "loucura.py"}),
+        ("complete_step", {"step": 1, "evidence": "Read-back verified", "plan_step": 1}),
+        ("finish", {"reason": "Saved and verified", "criteria_evidence": [{"criterion": "calculator saved", "evidence": "Read-back matched"}]})
+    ]
+    class NativeFakeLLM:
+        model = "native-tools-fixture"
+        def __init__(self):
+            self.calls = 0
+        def chat_with_tools(self, messages, tools, *, temperature=0.2):
+            assert any(item["function"]["name"] == "write_file" for item in tools)
+            name, arguments = actions[self.calls]
+            self.calls += 1
+            args = dict(arguments)
+            step = args.pop("plan_step", None)
+            payload = {"tool": name, "arguments": args}
+            if step is not None:
+                payload["plan_step"] = step
+            return LLMResponse(json.dumps(payload), {})
+        def chat(self, messages, *, temperature=0.2):
+            raise AssertionError("executor should use native tool calling")
+    llm = NativeFakeLLM()
+    loop = AgentLoop(llm, Settings(max_iterations=5))
+    plan = ExecutionPlan("Replace file", ["Replace and verify loucura.py"], ["Read back saved file"], [], ["calculator saved"])
+    result = loop.execute_approved_plan(tmp_path, "replace loucura.py with calculator", plan, make_state(tmp_path))
+    assert result.status is TaskStatus.COMPLETED, [(e.event_type, e.message, e.data.get("error"), e.data.get("tool")) for e in result.events[-20:]]
+    assert target.read_text(encoding="utf-8") == calculator
+    assert llm.calls == 5
+
+
+def test_file_mutation_records_bounded_unified_diff_and_verification_metadata(tmp_path: Path):
+    import json
+    from kardecagent.agent.tools_schema import parse_tool_call
+
+    target = tmp_path / "sample.py"
+    target.write_text("value = 1\n", encoding="utf-8")
+    loop = AgentLoop(FakeLLM([]), Settings())
+    state = make_state(tmp_path)
+    action = parse_tool_call(json.dumps({
+        "tool": "write_file",
+        "arguments": {"path": "sample.py", "content": "value = 2\n"},
+        "plan_step": 1,
+    }))
+
+    loop.executor._execute_tool(tmp_path, action, None, state)
+
+    event = next(event for event in state.events if event.event_type == "file_change")
+    change = event.data["files"][0]
+    assert change["path"] == "sample.py"
+    assert change["operation"] == "write_file"
+    assert change["status"] == "verified"
+    assert change["change_kind"] == "modified"
+    assert change["sha256_before"] != change["sha256_after"]
+    assert "-value = 1" in change["diff"]
+    assert "+value = 2" in change["diff"]
+    assert change["added_lines"] == 1
+    assert change["removed_lines"] == 1
+    assert change["diff_truncated"] is False

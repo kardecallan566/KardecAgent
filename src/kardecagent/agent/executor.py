@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import difflib
 import hashlib
 import json
 import re
@@ -29,7 +30,8 @@ from .security_review import (
     SecurityReviewError, parse_security_review, security_review_instructions,
 )
 from .state import TaskState, TaskStatus
-from .tools_schema import GIT_MUTATING_TOOLS, ToolCallError, parse_tool_call, tool_instructions
+from .telemetry import extract_model_usage, process_metrics
+from .tools_schema import GIT_MUTATING_TOOLS, ToolCallError, parse_tool_call, tool_definitions, tool_instructions
 from .verification import evaluate_completion_evidence, summarize_check_results
 
 CHECK_KINDS = ("test", "typecheck", "lint", "build", "validate")
@@ -237,6 +239,65 @@ class AgentExecutor:
             state.record("integrity_change", "Workspace changes recorded with before/after SHA-256 fingerprints.",
                          changes=records, subtask_id=subtask_id)
 
+            # Keep a reviewable, bounded diff alongside the integrity journal.
+            # The full before-image remains in the integrity record for guarded rollback;
+            # the UI receives only a capped textual diff and fingerprints.
+            file_changes = []
+            remaining_diff_chars = 30000
+            for record in records:
+                path = record["path"]
+                before_item = before.files.get(path)
+                after_item = after.files.get(path)
+                before_bytes = before_item.data if before_item and before_item.data is not None else b""
+                after_bytes = after_item.data if after_item and after_item.data is not None else b""
+                diff_text = None
+                diff_truncated = False
+                before_available = before_item is None or not before_item.exists or before_item.data is not None
+                after_available = after_item is None or not after_item.exists or after_item.data is not None
+                if before_available and after_available:
+                    before_text = before_bytes.decode("utf-8", errors="replace").splitlines(keepends=True)
+                    after_text = after_bytes.decode("utf-8", errors="replace").splitlines(keepends=True)
+                    rendered = "".join(difflib.unified_diff(
+                        before_text, after_text,
+                        fromfile=f"a/{path}" if record["exists_before"] else "/dev/null",
+                        tofile=f"b/{path}" if record["exists_after"] else "/dev/null",
+                    ))
+                    if len(rendered) > remaining_diff_chars:
+                        diff_text = rendered[:remaining_diff_chars]
+                        diff_truncated = True
+                    else:
+                        diff_text = rendered
+                    remaining_diff_chars = max(0, remaining_diff_chars - len(diff_text or ""))
+                added = sum(1 for line in (diff_text or "").splitlines() if line.startswith("+") and not line.startswith("+++"))
+                removed = sum(1 for line in (diff_text or "").splitlines() if line.startswith("-") and not line.startswith("---"))
+                file_changes.append({
+                    "path": path,
+                    "operation": tool,
+                    "status": "verified",
+                    "change_kind": (
+                        "created" if not record["exists_before"] and record["exists_after"]
+                        else "deleted" if record["exists_before"] and not record["exists_after"]
+                        else "modified"
+                    ),
+                    "sha256_before": record["sha256_before"],
+                    "sha256_after": record["sha256_after"],
+                    "added_lines": added,
+                    "removed_lines": removed,
+                    "diff": diff_text,
+                    "diff_truncated": diff_truncated,
+                    "diff_available": diff_text is not None,
+                    "plan_step": plan_step,
+                    "subtask_id": subtask_id,
+                })
+            state.record(
+                "file_change",
+                "File changes captured with bounded unified diffs and verification fingerprints.",
+                files=file_changes,
+                file_count=len(file_changes),
+                diff_truncated=any(item["diff_truncated"] for item in file_changes),
+                subtask_id=subtask_id,
+            )
+
     @staticmethod
     def _latest_artifact_changes(state: TaskState, plan_step: int | None = None) -> list[dict]:
         latest = {}
@@ -375,7 +436,8 @@ class AgentExecutor:
                                 "fingerprint": fs.file_fingerprint(args["path"])}, ensure_ascii=False)
         if action.tool == "append_file":
             self._check_scope(root, [args["path"]], scope)
-            fs.append_file(args["path"], args["content"])
+            expected_sha256 = self._expected_write_fingerprint(root, state, args["path"])
+            fs.append_file(args["path"], args["content"], expected_sha256=expected_sha256)
             integrity_after = self._workspace_snapshot(root, True)
             if state is not None and integrity_before is not None and integrity_after is not None:
                 self._record_integrity(state, integrity_before, integrity_after,
@@ -385,7 +447,11 @@ class AgentExecutor:
                                 "fingerprint": fs.file_fingerprint(args["path"])}, ensure_ascii=False)
         if action.tool == "replace_in_file":
             self._check_scope(root, [args["path"]], scope)
-            count = fs.replace_in_file(args["path"], args["find"], args["replace"], args.get("replace_all", False))
+            expected_sha256 = self._expected_write_fingerprint(root, state, args["path"])
+            count = fs.replace_in_file(
+                args["path"], args["find"], args["replace"],
+                args.get("replace_all", False), expected_sha256=expected_sha256,
+            )
             if count == 0:
                 raise ValueError(f"text to replace was not found in {args['path']}")
             integrity_after = self._workspace_snapshot(root, True)
@@ -632,6 +698,7 @@ class AgentExecutor:
         no_progress_limit = 3
         verification_failure_count = 0
         verification_repair_mode = False
+        protocol_escalation_attempted = False
 
         def stop_stalled_execution(reason: str, *, tool: str | None = None,
                                    requested_step: int | None = None) -> TaskState:
@@ -649,6 +716,17 @@ class AgentExecutor:
             return state
 
         def request_model_escalation(reason: str, trigger: str) -> bool:
+            nonlocal protocol_escalation_attempted
+            if trigger == "invalid_tool_protocol":
+                if protocol_escalation_attempted:
+                    state.record(
+                        "model_escalation_suppressed",
+                        "A second model switch for the same tool-protocol failure was suppressed.",
+                        trigger=trigger,
+                        current_model=getattr(self.llm, "model", None),
+                    )
+                    return False
+                protocol_escalation_attempted = True
             method = getattr(self.llm, "request_escalation", None)
             if not callable(method):
                 return False
@@ -690,6 +768,7 @@ class AgentExecutor:
                 return False
             return no_progress_count >= no_progress_limit
 
+        task_cpu_started = time.process_time()
         for iteration in range(1, limit + 1):
             state.iteration = iteration
             state.record("iteration_started", f"Starting iteration {iteration}.")
@@ -710,7 +789,8 @@ class AgentExecutor:
             if persistence_callback is not None:
                 persistence_callback(state, plan)
             try:
-                response = self.llm.chat(messages)
+                native_chat = getattr(self.llm, 'chat_with_tools', None)
+                response = native_chat(messages, tool_definitions()) if callable(native_chat) else self.llm.chat(messages)
             except Exception as exc:
                 duration = round(time.monotonic() - model_started, 3)
                 error = f"{type(exc).__name__}: {exc}"
@@ -723,6 +803,7 @@ class AgentExecutor:
                     duration_seconds=duration,
                     timeout_seconds=request_timeout,
                     error=error,
+                    **process_metrics(task_cpu_started),
                 )
                 state.transition(
                     TaskStatus.FAILED,
@@ -733,16 +814,22 @@ class AgentExecutor:
                     persistence_callback(state, plan)
                 return state
             duration = round(time.monotonic() - model_started, 3)
+            raw_response = getattr(response, "raw", {}) or {}
+            raw_response = raw_response if isinstance(raw_response, dict) else {}
+            usage_metrics = extract_model_usage(raw_response)
+            actual_model = raw_response.get("model")
             state.record(
                 "model_response_received",
                 "The model provider returned a response.",
                 iteration=iteration,
                 plan_step=state.active_plan_step,
-                model=model_name,
+                model=actual_model if isinstance(actual_model, str) and actual_model else model_name,
                 duration_seconds=duration,
                 response_chars=len(response.content),
+                **usage_metrics,
+                **process_metrics(task_cpu_started),
             )
-            escalation = (getattr(response, "raw", {}) or {}).get("_kardecagent_escalation")
+            escalation = raw_response.get("_kardecagent_escalation")
             if isinstance(escalation, dict):
                 state.record("model_escalated", "The model changed after explicit user approval.",
                              **escalation)
@@ -1096,14 +1183,32 @@ class AgentExecutor:
                     event for event in state.events
                     if event.event_type == "investigation_action"
                 ]
-                if any(event.data.get("key") == investigation_key for event in prior):
+                previous_match = next(
+                    (index for index, event in enumerate(state.events)
+                     if event.event_type == "investigation_action"
+                     and event.data.get("key") == investigation_key),
+                    None,
+                )
+                mutation_tools = {
+                    "write_file", "create_directory", "append_file",
+                    "replace_in_file", "apply_patch", "run_command",
+                }
+                mutation_since_previous = (
+                    previous_match is not None
+                    and any(
+                        event.event_type == "tool_result"
+                        and event.data.get("tool") in mutation_tools
+                        for event in state.events[previous_match + 1:]
+                    )
+                )
+                if previous_match is not None and not mutation_since_previous:
                     state.record("investigation_blocked", "Repeated investigation action was blocked.",
                                  tool=action.tool, key=investigation_key)
                     if register_no_progress("identical read-only investigation was repeated", tool=action.tool):
                         return stop_stalled_execution("The model repeatedly requested the same investigation without advancing the plan.",
                             tool=action.tool, requested_step=action.plan_step)
                     messages += [{"role": "assistant", "content": response.content},
-                                 {"role": "user", "content": "This exact investigation was already performed. Use its recorded result or choose a materially different, justified action."}]
+                                 {"role": "user", "content": "This exact investigation was already performed and no workspace mutation occurred since then. Use its recorded result or choose a materially different, justified action."}]
                     continue
                 if len(prior) >= self.settings.max_investigation_actions:
                     state.record("investigation_budget_exhausted", "Investigation action budget exhausted.",
@@ -1136,6 +1241,8 @@ class AgentExecutor:
                 for key in ("path", "branch", "base", "remote", "number", "title", "kind", "message", "paths", "prune", "set_upstream", "draft", "method")
                 if key in action.arguments
             }
+            tool_started_at = time.monotonic()
+            tool_cpu_started = time.process_time()
             state.record("tool_started", f"Starting {action.tool}.", tool=action.tool,
                          plan_step=action.plan_step, details=safe_action_details)
             try:
@@ -1153,7 +1260,11 @@ class AgentExecutor:
                 )
                 state.record("tool_result", f"{action.tool} executed.", tool=action.tool, result=result,
                              path=action.arguments.get("path"),
-                             action_signature=self._action_signature(action), no_op=no_op)
+                             action_signature=self._action_signature(action), no_op=no_op,
+                             duration_seconds=round(time.monotonic() - tool_started_at, 3),
+                             output_bytes=len(result.encode("utf-8")) if isinstance(result, str) else None,
+                             tool_cpu_seconds=round(max(0.0, time.process_time() - tool_cpu_started), 3),
+                             **process_metrics(task_cpu_started))
                 if no_op:
                     if register_no_progress("tool completed without changing or advancing the workspace",
                                             tool=action.tool):
@@ -1173,7 +1284,10 @@ class AgentExecutor:
                              }, ensure_ascii=False)}]
             except Exception as exc:
                 state.record("tool_error", f"{action.tool} failed: {exc}",
-                             tool=action.tool, error=str(exc))
+                             tool=action.tool, error=str(exc),
+                             duration_seconds=round(time.monotonic() - tool_started_at, 3),
+                             tool_cpu_seconds=round(max(0.0, time.process_time() - tool_cpu_started), 3),
+                             **process_metrics(task_cpu_started))
                 if register_no_progress("tool execution failed", tool=action.tool):
                     return stop_stalled_execution("The model repeatedly selected actions that failed.",
                         tool=action.tool, requested_step=action.plan_step)

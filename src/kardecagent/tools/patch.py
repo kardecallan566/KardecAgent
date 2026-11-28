@@ -201,6 +201,7 @@ def apply_unified_patch(root: Path, patch: str) -> PatchResult:
         sections = _parse_patch(patch)
         fs = ProjectFilesystem(root)
         prepared: dict[str, str | None] = {}
+        originals: dict[str, bytes | None] = {}
 
         for old_path, new_path, hunks in sections:
             path = new_path or old_path
@@ -210,10 +211,16 @@ def apply_unified_patch(root: Path, patch: str) -> PatchResult:
                 if fs.safe_path(path).exists():
                     raise ValueError(f"Cannot create existing file: {path}.")
                 original = ""
+                originals[path] = None
                 if hunks[0].old_start != 0 or hunks[0].old_count != 0:
                     raise ValueError(f"New file {path} must start at -0,0.")
             else:
-                original = fs.read_file(old_path)
+                source_path = fs.safe_path(old_path)
+                if not source_path.is_file():
+                    raise FileNotFoundError(old_path)
+                source_bytes = source_path.read_bytes()
+                original = source_bytes.decode("utf-8")
+                originals[path] = source_bytes
 
             if new_path is None and not fs.safe_path(path).is_file():
                 raise FileNotFoundError(path)
@@ -226,14 +233,60 @@ def apply_unified_patch(root: Path, patch: str) -> PatchResult:
             else:
                 prepared[path] = result
 
-        for path, content in prepared.items():
+        # Capture exact pre-transaction bytes and compare-and-swap fingerprints.
+        # This makes rollback possible if a later file in a multi-file patch fails.
+        original_digests: dict[str, str | None] = {}
+        for path in prepared:
             target = fs.safe_path(path)
-            if content is None:
-                if target.is_symlink() or (target.exists() and not target.is_file()):
-                    raise ValueError(f"Cannot delete non-regular file: {path}")
-                target.unlink()
-            else:
-                fs.write_file(path, content)
+            if target.is_symlink() or (target.exists() and not target.is_file()):
+                raise ValueError(f"Cannot patch non-regular file: {path}")
+            current = target.read_bytes() if target.is_file() else None
+            baseline = originals[path]
+            if current != baseline:
+                raise RuntimeError(f"file changed concurrently while preparing patch: {path}")
+            original_digests[path] = hashlib.sha256(baseline).hexdigest() if baseline is not None else None
+
+        committed: list[str] = []
+        try:
+            for path, content in prepared.items():
+                expected_before = original_digests[path]
+                # Register before mutation: a low-level write may fail after
+                # replacement, and still needs to participate in rollback.
+                committed.append(path)
+                if content is None:
+                    fs.delete_file(path, expected_sha256=expected_before)
+                else:
+                    fs.write_file(path, content, expected_sha256=expected_before)
+        except Exception as commit_error:
+            rollback_errors: list[str] = []
+            for path in reversed(committed):
+                try:
+                    current = fs.safe_path(path)
+                    original = originals[path]
+                    desired = prepared[path]
+                    # Never roll back over a concurrent external edit. Only
+                    # reverse a path if the committed desired state is still
+                    # present on disk.
+                    if desired is None:
+                        if current.exists():
+                            continue
+                    elif not current.is_file() or current.read_bytes() != desired.encode("utf-8"):
+                        continue
+                    current_digest = (
+                        hashlib.sha256(current.read_bytes()).hexdigest()
+                        if current.is_file() and not current.is_symlink() else None
+                    )
+                    if original is None:
+                        if current.exists():
+                            fs.delete_file(path, expected_sha256=current_digest)
+                    else:
+                        fs.write_file(path, original.decode("utf-8"), expected_sha256=current_digest)
+                except Exception as rollback_error:
+                    rollback_errors.append(f"{path}: {rollback_error}")
+            detail = f"Patch commit failed: {commit_error}"
+            if rollback_errors:
+                detail += "; rollback incomplete: " + " | ".join(rollback_errors)
+            raise RuntimeError(detail) from commit_error
 
         digests: dict[str, str] = {}
         for path, content in prepared.items():
@@ -250,5 +303,5 @@ def apply_unified_patch(root: Path, patch: str) -> PatchResult:
                 digests[path] = hashlib.sha256(actual).hexdigest()
 
         return PatchResult(True, tuple(prepared), None, digests)
-    except (OSError, UnicodeError, ValueError) as exc:
+    except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
         return PatchResult(False, (), str(exc), {})

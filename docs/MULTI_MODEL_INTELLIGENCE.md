@@ -13,18 +13,25 @@ Clients may expose a `model_capabilities` or `capabilities` dictionary with:
 - `reasoning_level`: basic, standard, advanced, expert
 - `latency_tier`: fast, balanced, slow
 
-Missing or invalid values remain unknown. The catalog does not infer capability
-from a model name or claim that a model supports tools/context sizes without
-provider evidence.
+Missing or invalid values remain unknown. Ollama clients expose context length,
+tool support, and vision support from their `/api/show` metadata. The catalog
+does not infer coding or reasoning capability from a model name or claim that
+a model supports tools/context sizes without provider evidence. Provider
+inventories are refreshed before recommendations when a discovery callback is
+configured.
 
 ## Routing and safety
 
 The orchestrator records a recommendation for each subtask in the task journal.
-This first increment is advisory: it does not instantiate clients, change the
-active model, send task data to another provider, or start extra inference.
-The configured primary client continues execution. Any future model switch
-must use the existing explicit model-switch approval callback. Recommendations
-carry `requires_approval=true` and are telemetry, not authorization.
+When a recommendation selects a model other than the configured primary, the
+orchestrator asks the existing explicit model-switch approval callback before
+the subtask starts. Approval creates a subtask-scoped client wrapper with the
+selected model first and the remaining configured clients as consent-gated
+fallbacks. Rejection, a missing callback, or an unavailable model keeps the
+primary client. A future fallback also uses the same approval callback.
+Recommendations carry `requires_approval=true`; the recommendation itself is
+never treated as authorization. Independent subtasks may execute concurrently
+under the existing dependency and non-overlapping file-scope constraints.
 
 ## Validation
 

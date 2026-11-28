@@ -57,6 +57,33 @@ export type RuntimeCommand =
   | (RuntimeCommandBase & { type: "task.resume"; payload: { task_id: string; project_root: string } })
   | (RuntimeCommandBase & { type: "approval.respond"; payload: { approval_id: string; decision: "approve" | "reject" } });
 
+export interface FileRestorePreviewCommand extends RuntimeCommandBase {
+  type: "files.restore.preview";
+  payload: { project_root: string; change: Record<string, unknown> };
+}
+
+export interface FileRestoreApplyCommand extends RuntimeCommandBase {
+  type: "files.restore.apply";
+  payload: { project_root: string; preview_id: string; approved: true };
+}
+
+export interface FileRestoreUndoCommand extends RuntimeCommandBase {
+  type: "files.restore.undo";
+  payload: { project_root: string; undo_id: string; approved: true };
+}
+
+export interface FileRestorePreviewResponse {
+  available: boolean;
+  preview_id?: string;
+  path?: string;
+  can_restore?: boolean;
+  conflict?: boolean;
+  diff_available?: boolean;
+  diff_truncated?: boolean;
+  diff?: string | null;
+  message?: string;
+}
+
 export interface RuntimeCommandAccepted {
   command_id: string;
   accepted: boolean;

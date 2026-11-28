@@ -67,3 +67,53 @@ def test_invalid_provider_metadata_is_safely_ignored():
     assert item["context_window"] is None
     assert item["tool_calling"] is None
     assert item["reasoning_level"] == "unknown"
+
+
+def test_ollama_capability_reader_uses_show_metadata(monkeypatch):
+    from kardecagent.llm.ollama import OllamaClient
+
+    client = OllamaClient(model="vision-model")
+    monkeypatch.setattr(client, "show_model", lambda model=None: {
+        "capabilities": ["completion", "tools", "vision"],
+        "model_info": {
+            "llama.context_length": 32768,
+            "general.parameter_count": 8000000000,
+        },
+    })
+    catalog = ModelCapabilityCatalog.from_clients([client])
+    item = catalog.inventory()[0]
+    assert item["strengths"] == ["vision"]
+    assert item["context_window"] == 32768
+    assert item["tool_calling"] is True
+    assert item["metadata_source"] == "provider"
+
+
+def test_ollama_missing_metadata_stays_unknown(monkeypatch):
+    from kardecagent.llm.ollama import OllamaClient
+
+    client = OllamaClient(model="unknown-model")
+    monkeypatch.setattr(client, "show_model", lambda model=None: {"details": {}})
+    item = ModelCapabilityCatalog.from_clients([client]).inventory()[0]
+    assert item["context_window"] is None
+    assert item["tool_calling"] is None
+    assert item["strengths"] == []
+
+
+def test_provider_inventory_refresh_exposes_new_models_to_catalog():
+    from kardecagent.llm.router import EscalatingLLMClient
+
+    primary = FakeModel("primary", {"strengths": ["reasoning"]})
+    coder = FakeModel("coder", {"strengths": ["coding"]})
+    llm = EscalatingLLMClient(primary, alternatives_provider=lambda: [coder])
+    llm.refresh_inventory()
+    catalog = ModelCapabilityCatalog.from_clients(llm.clients)
+    assert [item.model for item in catalog.capabilities] == ["primary", "coder"]
+    assert catalog.recommend(objective="Implement a module").model == "coder"
+
+
+def test_specialist_role_contributes_to_capability_matching():
+    catalog = ModelCapabilityCatalog([
+        ModelCapability("primary", strengths=("reasoning",)),
+        ModelCapability("coder", strengths=("coding",)),
+    ])
+    assert catalog.recommend(objective="Build the requested feature", role="developer").model == "coder"

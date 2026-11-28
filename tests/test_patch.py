@@ -166,3 +166,100 @@ def test_patch_handles_diff_line_starting_with_dashes(tmp_path: Path):
     result = apply_unified_patch(tmp_path, patch)
     assert result.applied
     assert path.read_text(encoding="utf-8") == "--- new\n"
+
+
+def test_patch_rolls_back_earlier_file_if_later_commit_fails(tmp_path: Path, monkeypatch):
+    from kardecagent.tools.filesystem import ProjectFilesystem
+
+    first = tmp_path / "a.txt"
+    second = tmp_path / "b.txt"
+    first.write_text("A\n", encoding="utf-8")
+    second.write_text("B\n", encoding="utf-8")
+    original_write = ProjectFilesystem.write_file
+    calls = 0
+
+    def fail_second_write(self, path, content, *, expected_sha256=None):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("simulated disk failure")
+        return original_write(self, path, content, expected_sha256=expected_sha256)
+
+    monkeypatch.setattr(ProjectFilesystem, "write_file", fail_second_write)
+    patch = """--- a/a.txt
++++ b/a.txt
+@@ -1 +1 @@
+-A
++A2
+--- a/b.txt
++++ b/b.txt
+@@ -1 +1 @@
+-B
++B2
+"""
+    result = apply_unified_patch(tmp_path, patch)
+    assert not result.applied
+    assert first.read_text(encoding="utf-8") == "A\n"
+    assert second.read_text(encoding="utf-8") == "B\n"
+    assert "simulated disk failure" in (result.error or "")
+
+
+def test_patch_rollback_does_not_overwrite_concurrent_external_edit(tmp_path: Path, monkeypatch):
+    from kardecagent.tools.filesystem import ProjectFilesystem
+
+    first = tmp_path / "a.txt"
+    second = tmp_path / "b.txt"
+    first.write_text("A\n", encoding="utf-8")
+    second.write_text("B\n", encoding="utf-8")
+    original_write = ProjectFilesystem.write_file
+    calls = 0
+
+    def externally_edit_second(self, path, content, *, expected_sha256=None):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            second.write_text("user edit\n", encoding="utf-8")
+            raise OSError("simulated concurrent failure")
+        return original_write(self, path, content, expected_sha256=expected_sha256)
+
+    monkeypatch.setattr(ProjectFilesystem, "write_file", externally_edit_second)
+    patch = """--- a/a.txt
++++ b/a.txt
+@@ -1 +1 @@
+-A
++A2
+--- a/b.txt
++++ b/b.txt
+@@ -1 +1 @@
+-B
++B2
+"""
+    result = apply_unified_patch(tmp_path, patch)
+    assert not result.applied
+    assert first.read_text(encoding="utf-8") == "A\n"
+    assert second.read_text(encoding="utf-8") == "user edit\n"
+
+
+def test_patch_detects_edit_between_read_and_commit(tmp_path: Path, monkeypatch):
+    import kardecagent.tools.patch as patch_module
+
+    target = tmp_path / "shared.txt"
+    target.write_text("old\n", encoding="utf-8")
+    original_apply = patch_module._apply_hunks
+
+    def mutate_after_prepare(original, hunks, path):
+        result = original_apply(original, hunks, path)
+        target.write_text("newer user edit\n", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(patch_module, "_apply_hunks", mutate_after_prepare)
+    patch = """--- a/shared.txt
++++ b/shared.txt
+@@ -1 +1 @@
+-old
++agent version
+"""
+    result = apply_unified_patch(tmp_path, patch)
+    assert not result.applied
+    assert "changed concurrently" in (result.error or "")
+    assert target.read_text(encoding="utf-8") == "newer user edit\n"

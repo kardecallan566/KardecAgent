@@ -21,12 +21,28 @@ class ProjectFilesystem:
         self.root = root.resolve()
 
     def safe_path(self, relative_path: str) -> Path:
-        candidate = (self.root / relative_path).resolve()
+        if not isinstance(relative_path, str) or not relative_path or chr(0) in relative_path:
+            raise ValueError("Path must be a non-empty relative path.")
+        # Tool paths are workspace-relative POSIX paths on every platform.
+        normalized = relative_path.replace(chr(92), "/")
+        lexical = Path(normalized)
+        if lexical.is_absolute() or (lexical.parts and ":" in lexical.parts[0]) or ".." in lexical.parts:
+            raise ValueError("Path escapes the configured project root.")
+        candidate = self.root
+        for part in lexical.parts:
+            if part in {"", "."}:
+                continue
+            candidate = candidate / part
+            # Refuse symlinks even when they point back inside the workspace:
+            # this avoids aliasing and symlink-swap surprises during mutations.
+            if candidate.is_symlink():
+                raise ValueError("Symbolic links are not supported in workspace paths.")
+        resolved = candidate.resolve()
         try:
-            candidate.relative_to(self.root)
+            resolved.relative_to(self.root)
         except ValueError as exc:
             raise ValueError("Path escapes the configured project root.") from exc
-        return candidate
+        return resolved
 
     @staticmethod
     def _digest(data: bytes) -> str:
@@ -98,6 +114,18 @@ class ProjectFilesystem:
         path = self.safe_path(relative_path)
         self._atomic_write(path, content, expected_sha256=expected_sha256)
 
+    def delete_file(self, relative_path: str, *, expected_sha256=_UNSET) -> None:
+        path = self.safe_path(relative_path)
+        if path.is_symlink() or not path.is_file():
+            raise FileNotFoundError(relative_path)
+        current = path.read_bytes()
+        digest = self._digest(current)
+        if expected_sha256 is not _UNSET and digest != expected_sha256:
+            raise RuntimeError(f"file changed concurrently before delete: {path.name}")
+        path.unlink()
+        if path.exists():
+            raise IOError(f"delete verification failed for {relative_path}")
+
     def create_directory(self, relative_path: str) -> bool:
         path = self.safe_path(relative_path)
         if path.exists() and not path.is_dir():
@@ -108,7 +136,7 @@ class ProjectFilesystem:
             raise IOError(f"directory verification failed for {relative_path}")
         return created
 
-    def append_file(self, relative_path: str, content: str) -> None:
+    def append_file(self, relative_path: str, content: str, *, expected_sha256=_UNSET) -> None:
         if not isinstance(content, str):
             raise TypeError("content must be a string")
         path = self.safe_path(relative_path)
@@ -118,6 +146,8 @@ class ProjectFilesystem:
         before = before_bytes.decode("utf-8") if before_bytes is not None else ""
         expected = before + content
         expected_digest = self._digest(before_bytes) if before_bytes is not None else None
+        if expected_sha256 is not _UNSET and expected_digest != expected_sha256:
+            raise RuntimeError(f"file changed concurrently before append: {path.name}")
         self._atomic_write(path, expected, expected_sha256=expected_digest)
         actual = self.read_file(relative_path)
         if actual != expected:
@@ -129,6 +159,8 @@ class ProjectFilesystem:
         find: str,
         replacement: str,
         replace_all: bool = False,
+        *,
+        expected_sha256=_UNSET,
     ) -> int:
         if not find:
             raise ValueError("find must not be empty")
@@ -138,6 +170,8 @@ class ProjectFilesystem:
         original_bytes = path.read_bytes()
         original = original_bytes.decode("utf-8")
         original_digest = self._digest(original_bytes)
+        if expected_sha256 is not _UNSET and original_digest != expected_sha256:
+            raise RuntimeError(f"file changed concurrently before replacement: {path.name}")
         count = original.count(find)
         if count == 0:
             return 0
