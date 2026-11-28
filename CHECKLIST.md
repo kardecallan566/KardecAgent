@@ -262,7 +262,7 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 
 - [x] P2 L0 workspace inventory: total files, top-level directories and extension distribution.
 - [x] P2 L1 directory hierarchy: parent relationships, recursive/direct counts, extension summaries and bounded file samples.
-- [x] Incremental file fingerprints with stat-based invalidation, deleted-file removal and atomic cache persistence.
+- [x] Incremental file fingerprints with stat-based invalidation, SHA-256 for small files, stat-only handling for large assets, deleted-file removal and atomic cache persistence.
 - [x] Reuse the same bounded project inventory between planning and execution.
 - [ ] P2 L2 symbol index: definitions, references, imports and module relationships.
 - [ ] P2 semantic dependency graph and task-aware symbol retrieval.
