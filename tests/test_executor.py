@@ -750,3 +750,30 @@ def test_agent_executes_full_existing_file_replacement_and_reads_back(tmp_path: 
     assert target.read_text(encoding="utf-8") == calculator
     assert any(event.event_type == "tool_result" and event.data.get("tool") == "write_file" for event in result.events)
     assert any(event.event_type == "tool_result" and event.data.get("tool") == "read_file" for event in result.events)
+
+
+def test_invalid_tool_protocol_cannot_cycle_through_multiple_models(tmp_path: Path):
+    from kardecagent.llm.client import LLMResponse
+    from kardecagent.llm.router import EscalatingLLMClient
+
+    class SequenceClient:
+        def __init__(self, model):
+            self.model = model
+
+        def chat(self, messages, *, temperature=0.2):
+            return LLMResponse("This is a prose response, not a tool call.", {"model": self.model})
+
+    weak = SequenceClient("small-model")
+    alternative = SequenceClient("alternative-model")
+    approvals = []
+    llm = EscalatingLLMClient(weak, [alternative])
+    llm.set_approval_callback(lambda request: approvals.append(request) or True)
+    loop = AgentLoop(llm, Settings(max_iterations=8))
+    plan = ExecutionPlan("Edit a file", ["Inspect and edit the file"], ["Read back the result"], [], ["file is updated"])
+
+    result = loop.execute_approved_plan(tmp_path, "replace the file content", plan, make_state(tmp_path))
+
+    assert result.status is TaskStatus.FAILED
+    assert len(approvals) == 1
+    assert any(event.event_type == "model_escalation_suppressed" for event in result.events)
+    assert any(event.event_type == "model_protocol_stalled" for event in result.events)
