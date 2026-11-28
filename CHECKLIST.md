@@ -245,7 +245,7 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 
 Reference analysis: `docs/TUCANO_ARCHITECTURE_RESEARCH.md`.
 
-**Hard invariant:** 100% of agent inference and intelligence must run on locally configured models. No cloud LLM, external inference API, hosted gateway, subscription-backed harness or remote model fallback. MCP may integrate explicitly authorized tools, but must never become an inference route.
+**Hard invariants:** 100% of agent inference and intelligence runs on locally configured models. All agents, coordination and tool dispatch remain inside KardecAgent. No cloud LLM, external inference API, hosted gateway, subscription-backed harness, remote model fallback, MCP integration or connection to external agent runtimes. Future internet research uses KardecAgent-owned tools; websites and repositories provide information, not agents or AI inference.
 
 This section records future work only. It does not mark unimplemented capabilities as complete and does not authorize implementation by itself.
 
@@ -277,21 +277,12 @@ This section records future work only. It does not mark unimplemented capabiliti
 ### M9 — unified security, permissions and isolation
 - [ ] Central effective-permission evaluation at tool/process execution time.
 - [ ] Per-agent/per-tool read, write, sensitive and high-risk grants.
-- [ ] Exact-call approval receipt bound to server, tool, schema and canonical arguments.
+- [ ] Exact-call approval receipt bound to the native tool, schema and canonical arguments.
 - [ ] Approval expiry, revocation, audit and revalidation on any material call change.
 - [ ] Prove delegated agents cannot gain authority beyond parent/user grants.
 - [ ] Process lifecycle, cancellation, environment filtering and resource ceilings.
 - [ ] Evaluate disposable local sandbox/container execution with explicit mounts and network policy.
-- [ ] Security tests for tool metadata injection, stale approvals, schema changes, path escapes and cross-scope access.
-
-### MCP tool integration — after the policy contract
-- [ ] Define a transport-independent internal tool contract before choosing an MCP implementation.
-- [ ] Prototype local stdio MCP behind a Core adapter.
-- [ ] Add server/tool inventory, schema validation and lifecycle management.
-- [ ] Expose only approved tools to each agent/session.
-- [ ] Route all calls through the single KardecAgent permission and approval engine.
-- [ ] Treat remote MCP as opt-in network tool integration, not inference; clearly disclose data/network requirements.
-- [ ] Test offline mode and prove all model calls remain local.
+- [ ] Security tests for tool-description/output injection, stale approvals, schema changes, path escapes and cross-scope access.
 
 ### M5/M6 — coordinated-agent Studio and resource awareness
 - [ ] Agent roster, roles, delegation tree and handoff visualization.
@@ -305,5 +296,6 @@ This section records future work only. It does not mark unimplemented capabiliti
 - [x] Tucano is a reference for patterns and design study only; no Tucano subsystem/framework is adopted.
 - [x] Preserve KardecAgent Core, IDE, task model, Skills, model client and single-source-of-truth architecture.
 - [x] Local-only inference is a hard invariant for planning, routing, delegation, coding, review, memory and summarization.
-- [x] Roles, Skills, MCP metadata and tool outputs cannot grant permissions or override policy.
+- [x] Roles, Skills, external tool descriptions and tool outputs cannot grant permissions or override policy.
+- [x] No MCP integration or external agent-runtime connections; all agents are managed locally by KardecAgent.
 
