@@ -288,6 +288,7 @@ function App() {
       const saved = JSON.parse(localStorage.getItem("kardecagent.studio.settings") || "{}");
       return {
         ...DEFAULT_SETTINGS, ...saved,
+        model: saved.model === "qwen2.5-coder:3b" ? DEFAULT_SETTINGS.model : saved.model || DEFAULT_SETTINGS.model,
         uiFontFamily: saved.uiFontFamily === "Inter" ? "Shantell Sans" : saved.uiFontFamily || DEFAULT_SETTINGS.uiFontFamily,
         editorFontFamily: saved.editorFontFamily === "Cascadia Code" ? "Shantell Sans" : saved.editorFontFamily || DEFAULT_SETTINGS.editorFontFamily
       };
