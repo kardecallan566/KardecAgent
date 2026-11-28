@@ -68,6 +68,22 @@ function runtimeFileChanges(event: RuntimeEventItem): RuntimeFileChange[] {
   });
 }
 
+function runtimeRestoreRecord(events: RuntimeEventItem[], path: string, afterSha: string | null | undefined): Record<string, unknown> | null {
+  for (const event of [...events].reverse()) {
+    if (event.type !== "integrity_change" || !Array.isArray(event.data?.changes)) continue;
+    const record = event.data.changes.find((item): item is Record<string, unknown> => {
+      if (!item || typeof item !== "object") return false;
+      const candidate = item as Record<string, unknown>;
+      return candidate.path === path
+        && (candidate.sha256_after ?? null) === (afterSha ?? null)
+        && typeof candidate.exists_before === "boolean"
+        && typeof candidate.exists_after === "boolean";
+    });
+    if (record) return record;
+  }
+  return null;
+}
+
 function runtimeEventDetails(data?: Record<string, unknown>): string[] {
   if (!data) return [];
   const visibleKeys = ["tool", "path", "changed_files", "changed_paths", "command", "kind", "step", "description", "evidence", "error", "returncode", "approved", "branch", "subtask_id", "resume_step", "from_status", "to_status", "summary", "reason", "iterations", "plan_steps", "scope", "details", "changes", "verification", "result", "model", "duration_seconds", "timeout_seconds", "plan_step", "iteration", "response_chars"];
@@ -365,6 +381,11 @@ function App() {
   const [runtimeActivity, setRuntimeActivity] = useState("");
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [runtimeEvents, setRuntimeEvents] = useState<RuntimeEventItem[]>([]);
+  const [restorePreview, setRestorePreview] = useState<{ preview_id: string; path: string; conflict: boolean; can_restore: boolean; diff_available: boolean; diff: string | null; current_exists: boolean; restore_exists: boolean; actual_current_sha256: string | null; restore_sha256: string | null } | null>(null);
+  const [restoreBusyPath, setRestoreBusyPath] = useState<string | null>(null);
+  const [restoreNotice, setRestoreNotice] = useState<string | null>(null);
+  const [restoreUndo, setRestoreUndo] = useState<{ undo_id: string; path: string } | null>(null);
+
   const [eventSearch, setEventSearch] = useState("");
   const filteredEvents = runtimeEvents.filter(event => (event.type + " " + event.message + " " + runtimeEventDetails(event.data).join(" ")).toLowerCase().includes(eventSearch.trim().toLowerCase()));
   const liveEditorDiagnostics = openedPath ? getLiveEditorDiagnostics(fileContent, openedPath.split(".").pop() || "", openedPath) : [];
@@ -481,6 +502,55 @@ function App() {
           const oldest = seenEventIds.current.values().next().value;
           if (oldest) seenEventIds.current.delete(oldest);
         }
+      }
+      if (message.type === "files.restore.preview.response") {
+        setRestoreBusyPath(null);
+        const result = message.payload as typeof restorePreview & { available?: boolean; message?: string } | undefined;
+        if (!result?.available || !result.preview_id) {
+          setRestoreNotice(result?.message || "Não foi possível preparar a restauração.");
+          return;
+        }
+        setRestorePreview(result as NonNullable<typeof restorePreview>);
+        return;
+      }
+      if (message.type === "files.restore.apply.response") {
+        setRestoreBusyPath(null);
+        const result = message.payload as { available?: boolean; restored?: boolean; path?: string; undo_id?: string; message?: string } | undefined;
+        if (!result?.available || !result.restored || !result.undo_id || !result.path) {
+          setRestoreNotice(result?.message || "A restauração não foi aplicada.");
+          return;
+        }
+        setRestorePreview(null);
+        setRestoreUndo({ undo_id: result.undo_id, path: result.path });
+        setRestoreNotice("Versão anterior restaurada com sucesso: " + result.path);
+        setProjectTreeRevision(value => value + 1);
+        if (openedPath === result.path) {
+          void invoke<string>("read_project_file", { projectRoot, filePath: result.path }).then(content => {
+            setFileContent(content);
+            setFileDirty(false);
+            setOpenTabs(tabs => tabs.map(tab => tab.path === result.path ? { ...tab, content, dirty: false } : tab));
+          }).catch(error => setRestoreNotice("Arquivo restaurado; falha ao atualizar o editor: " + String(error)));
+        }
+        return;
+      }
+      if (message.type === "files.restore.undo.response") {
+        setRestoreBusyPath(null);
+        const result = message.payload as { available?: boolean; restored?: boolean; path?: string; message?: string } | undefined;
+        if (!result?.available || !result.restored || !result.path) {
+          setRestoreNotice(result?.message || "Não foi possível desfazer a restauração.");
+          return;
+        }
+        setRestoreUndo(null);
+        setRestoreNotice("Restauração desfeita: " + result.path);
+        setProjectTreeRevision(value => value + 1);
+        if (openedPath === result.path) {
+          void invoke<string>("read_project_file", { projectRoot, filePath: result.path }).then(content => {
+            setFileContent(content);
+            setFileDirty(false);
+            setOpenTabs(tabs => tabs.map(tab => tab.path === result.path ? { ...tab, content, dirty: false } : tab));
+          }).catch(error => setRestoreNotice("Alteração desfeita; falha ao atualizar o editor: " + String(error)));
+        }
+        return;
       }
       if (message.type === "editor.rename.preview.response") {
         const result = message.payload as { available?: boolean; preview_id?: string; old_name?: string; new_name?: string; changes?: Array<{ path: string }>; diff?: string; message?: string } | undefined;
@@ -998,6 +1068,64 @@ function App() {
       setTerminalOutput(items => [...items, "[Falha ao encerrar terminal: " + String(error) + "]"].slice(-1000));
     }
     setTerminalReady(false);
+  }
+
+  function requestFileRestore(change: RuntimeFileChange) {
+    if (!projectRoot || runtimeStatus !== "online" || restoreBusyPath) return;
+    const record = runtimeRestoreRecord(runtimeEvents, change.path, change.sha256_after);
+    if (!record || typeof record.before_data_b64 !== "string" && record.exists_before === true) {
+      setRestoreNotice("O snapshot original desta alteração não está disponível para restauração.");
+      return;
+    }
+    const commandId = "restore-preview-" + crypto.randomUUID();
+    setRestoreBusyPath(change.path);
+    setRestoreNotice(null);
+    setRestorePreview(null);
+    void invoke("send_runtime_command", {
+      message: {
+        type: "files.restore.preview",
+        schema_version: 1,
+        command_id: commandId,
+        payload: { project_root: projectRoot, change: record },
+      },
+    }).catch(error => {
+      setRestoreBusyPath(null);
+      setRestoreNotice("Falha ao preparar a restauração: " + String(error));
+    });
+  }
+
+  function confirmFileRestore() {
+    if (!restorePreview || !projectRoot || restorePreview.conflict || !restorePreview.can_restore) return;
+    const commandId = "restore-apply-" + crypto.randomUUID();
+    setRestoreBusyPath(restorePreview.path);
+    void invoke("send_runtime_command", {
+      message: {
+        type: "files.restore.apply",
+        schema_version: 1,
+        command_id: commandId,
+        payload: { project_root: projectRoot, preview_id: restorePreview.preview_id, approved: true },
+      },
+    }).catch(error => {
+      setRestoreBusyPath(null);
+      setRestoreNotice("Falha ao restaurar o arquivo: " + String(error));
+    });
+  }
+
+  function undoFileRestore() {
+    if (!restoreUndo || !projectRoot || !window.confirm("Desfazer a restauração de " + restoreUndo.path + "? O arquivo será revalidado antes da alteração.")) return;
+    const commandId = "restore-undo-" + crypto.randomUUID();
+    setRestoreBusyPath(restoreUndo.path);
+    void invoke("send_runtime_command", {
+      message: {
+        type: "files.restore.undo",
+        schema_version: 1,
+        command_id: commandId,
+        payload: { project_root: projectRoot, undo_id: restoreUndo.undo_id, approved: true },
+      },
+    }).catch(error => {
+      setRestoreBusyPath(null);
+      setRestoreNotice("Falha ao desfazer a restauração: " + String(error));
+    });
   }
 
   function sendSkillCommand(type: "skills.list" | "skills.body" | "skills.save" | "skills.delete" | "skills.activation.set" | "skills.import.preview" | "skills.import.install" | "skills.learning.report", payload: Record<string, unknown> = {}) {
@@ -2073,6 +2201,12 @@ function App() {
                       <pre>{change.diff.split("\n").map((line, lineIndex) => <span className={line.startsWith("+++") || line.startsWith("---") ? "diff-header" : line.startsWith("+") ? "diff-line-added" : line.startsWith("-") ? "diff-line-removed" : line.startsWith("@@") ? "diff-hunk" : ""} key={lineIndex}>{line || " "}{ "\n" }</span>)}</pre>
                     </details> : <div className="task-file-diff-unavailable">O conteúdo do snapshot não está disponível para gerar o diff. Os fingerprints continuam registrados.</div>}
                     <details className="task-file-fingerprints"><summary>Fingerprints SHA-256</summary><code>Antes: {change.sha256_before || "arquivo inexistente"}</code><code>Depois: {change.sha256_after || "arquivo inexistente"}</code></details>
+                    <div className="task-file-restore-actions">
+                      <button onClick={() => requestFileRestore(change)} disabled={!projectRoot || runtimeStatus !== "online" || restoreBusyPath !== null}>
+                        <RefreshCw size={13}/>{restoreBusyPath === change.path ? "Preparando..." : "Pré-visualizar restauração"}
+                      </button>
+                    </div>
+
                   </article>)}
                 </div>)}
               </section>}
@@ -2379,6 +2513,24 @@ function App() {
             {fileSearchResults.length === 100 && <div className="workspace-search-limit">Exibindo os primeiros 100 resultados.</div>}
           </div>
           <div className="workspace-search-footer">Pesquisa local · ignora dependências, builds e arquivos binários · Esc para fechar</div>
+        </section>
+      </div>}
+      {restoreNotice && <div className="restore-notice" role="status">
+        <span>{restoreNotice}</span>
+        {restoreUndo && <button onClick={undoFileRestore} disabled={restoreBusyPath !== null}>Desfazer restauração</button>}
+        <button aria-label="Fechar aviso" onClick={() => setRestoreNotice(null)}><X size={14}/></button>
+      </div>}
+      {restorePreview && <div className="restore-modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setRestorePreview(null); }}>
+        <section className="restore-modal" role="dialog" aria-modal="true" aria-labelledby="restore-modal-title">
+          <header><div><strong id="restore-modal-title">Prévia de restauração</strong><span>{restorePreview.path}</span></div><button onClick={() => setRestorePreview(null)} aria-label="Fechar"><X size={17}/></button></header>
+          {restorePreview.conflict
+            ? <div className="restore-conflict"><AlertCircle size={17}/><div><strong>Conflito detectado</strong><p>O arquivo foi alterado depois do evento registrado. A restauração está bloqueada para proteger suas alterações recentes.</p><small>Hash atual: {restorePreview.actual_current_sha256 || "arquivo inexistente"}</small></div></div>
+            : <div className="restore-ready"><ShieldCheck size={17}/><span>O arquivo ainda corresponde à versão registrada. A restauração pode ser aplicada após sua confirmação.</span></div>}
+          <div className="restore-preview-meta"><span>Atual: {restorePreview.current_exists ? "existe" : "não existe"}</span><span>Após restaurar: {restorePreview.restore_exists ? "arquivo original" : "remover arquivo criado"}</span></div>
+          {restorePreview.diff_available && restorePreview.diff !== null
+            ? <pre className="restore-preview-diff">{restorePreview.diff.split("\n").map((line, index) => <span className={line.startsWith("+++") || line.startsWith("---") ? "diff-header" : line.startsWith("+") ? "diff-line-added" : line.startsWith("-") ? "diff-line-removed" : line.startsWith("@@") ? "diff-hunk" : ""} key={index}>{line || " "}{ "\n" }</span>)}</pre>
+            : <p className="restore-preview-binary">Diff textual indisponível (arquivo binário). Os bytes ainda serão validados por SHA-256.</p>}
+          <footer><button className="restore-cancel" onClick={() => setRestorePreview(null)}>Cancelar</button><button className="restore-confirm" onClick={confirmFileRestore} disabled={!restorePreview.can_restore || restorePreview.conflict || restoreBusyPath !== null}>{restoreBusyPath ? "Aplicando..." : "Confirmar restauração"}</button></footer>
         </section>
       </div>}
       <footer className="statusbar"><div><GitBranch size={12}/> feat/kardecagent-studio <span>·</span><CheckCircle2 size={12}/> {projectRoot ? "Projeto aberto" : "Workspace local"}</div><div><span className="status-indicator"/> Studio <span>·</span> {runtimeStatus === "online" ? "Runtime conectado" : runtimeStatus === "connecting" ? "Conectando runtime" : "Runtime offline"}</div></footer>
