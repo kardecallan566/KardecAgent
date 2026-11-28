@@ -858,8 +858,10 @@ function App() {
           timestamp: message.timestamp || new Date().toISOString(), data: eventData
         }].slice(-250));
       } else if (message.type === "task.deleted") {
+        pendingTaskDeleteCommands.current.delete(message.task_id);
+        setDeletingTaskIds(items => items.filter(id => id !== message.task_id));
         setRuntimeTasks(items => items.filter(task => task.id !== message.task_id));
-        setRuntimeEvents(items => [...items, { id: message.event_id || crypto.randomUUID(), type: message.type, message: "Tarefa removida do histórico." }].slice(-100));
+        setRuntimeEvents(items => [...items, { id: message.event_id || crypto.randomUUID(), type: message.type, message: "Tarefa removida permanentemente do histórico local." }].slice(-100));
       } else if (message.type === "task.created") {
         // Restored records are history only; they are not live executions.
         setRuntimeBusy(!message.payload?.restored);
@@ -906,9 +908,13 @@ function App() {
         pendingInstructionCommandId.current = null;
         setChatMessages(items => items.map(item => item.commandId === acceptedId ? { ...item, status: "sent" } : item));
       } else if (message.type === "memory.snapshot" || message.type === "memory.updated") {
-        setMemoryItems(message.payload?.items || []);
-        setMemoryLoading(false);
+        if (!finishMemoryRequest(message.command_id)) return;
+        setMemoryItems(Array.isArray(message.payload?.items) ? message.payload.items : []);
+        setMemoryLoaded(true);
         setMemoryError(null);
+      } else if (message.type === "memory.error") {
+        finishMemoryRequest(message.command_id);
+        setMemoryError(message.payload?.message || "Não foi possível consultar a memória.");
       } else if (message.type === "chat.failed") {
         setRuntimeBusy(false);
         const failure = message.payload?.message || "Falha ao responder. Tente novamente.";
@@ -930,13 +936,23 @@ function App() {
         setPendingApproval(null);
         setRuntimeTasks(items => items.map(task => task.status === "Aguardando aprovação" ? { ...task, status: "Decisão enviada" } : task));
       } else if (message.type === "runtime.error" || message.type === "command.rejected") {
+        const rejection = message.message || message.reason || "Falha de comunicação com o runtime.";
         if (message.type === "command.rejected") {
           if (message.command_id === approvalCommandId.current) {
             approvalCommandId.current = null;
             setApprovalSubmitting(false);
-          } else setRuntimeBusy(false);
+          } else if (message.command_id === memoryCommandId.current) {
+            finishMemoryRequest(message.command_id);
+            setMemoryError(rejection);
+          } else {
+            const deletedTask = [...pendingTaskDeleteCommands.current.entries()].find(([, id]) => id === message.command_id);
+            if (deletedTask) {
+              pendingTaskDeleteCommands.current.delete(deletedTask[0]);
+              setDeletingTaskIds(items => items.filter(id => id !== deletedTask[0]));
+              setRuntimeError("A exclusão da tarefa foi rejeitada: " + rejection);
+            } else setRuntimeBusy(false);
+          }
         }
-        const rejection = message.message || message.reason || "Falha de comunicação com o runtime.";
         if (message.type === "command.rejected" && message.command_id === pendingInstructionCommandId.current) {
           const rejectedId = pendingInstructionCommandId.current;
           pendingInstructionCommandId.current = null;
