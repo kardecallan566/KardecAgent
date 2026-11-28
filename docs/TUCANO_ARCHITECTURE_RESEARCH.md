@@ -19,8 +19,8 @@ The KardecAgent remains an independently designed product. External projects are
 - No cloud LLM, external AI API, hosted inference gateway, subscription-backed coding harness or remote model fallback may be used for agent intelligence.
 - Model discovery and capability metadata must describe locally configured runtimes/models only.
 - A model being unavailable must not silently route work to a cloud provider. Any alternative model remains local and follows KardecAgent's explicit model-switch approval policy.
-- MCP is considered a tool-integration protocol, not an inference provider. An MCP server may expose a local capability or an explicitly authorized external business tool, but it must never become an undisclosed path to remote model inference.
-- When offline operation is required, network-backed MCP tools must be unavailable or explicitly reported as unavailable; local inference must remain functional.
+- KardecAgent will not implement MCP or connect to external agent runtimes. Its agents, coordination and inference remain inside the local KardecAgent ecosystem.
+- Future internet research will use tools implemented and governed by KardecAgent's own Core; external websites and repositories are information sources, never remote agents or inference providers.
 - Tool outputs and remote data are untrusted inputs and cannot change system policy, permissions or approval state.
 
 ## 2. Tucano: observed architecture and capabilities
@@ -97,7 +97,7 @@ The current KardecAgent checklist and architecture already contain substantial f
 | Skills | Metadata manifests, dependency validation, explicit activation approval, untrusted instruction treatment, evidence-based proposals | Bind role/skill selection to capability and policy without allowing Skills to grant permissions |
 | Model routing | Deterministic capability metadata and approval-gated local model switching | Enforce a local-only inference policy across every route, fallback and future agent |
 | Memory | Task/event persistence exists; persistent project/architecture memory remains a roadmap item | Define agent-private, task-shared and project-shared memory scopes with provenance and visibility |
-| MCP | No MCP integration is established in the current roadmap baseline | MCP client/registry/gateway, server lifecycle, schema validation and policy-aware dispatch |
+| External tool protocols | No external agent/tool protocol is part of the architecture | Use Core-owned native tools and narrowly scoped internal adapters; no MCP client, server registry or external agent connection |
 | Tool permissions | Existing tool safety, risk classification and approval gates | Fine-grained per-agent/per-tool permissions and a single authorization decision point |
 | Approvals | Human plan approval, plan deviation approval and high-risk security approval | Exact-call approval receipts, expiry/revocation and consistent approval lifecycle for all external side effects |
 | Isolation | Filesystem root validation, subtask scope checks and command side-effect detection | Strong process/container isolation and resource quotas; current path scoping is not a full sandbox |
@@ -154,22 +154,19 @@ Use explicit scopes rather than a single shared memory pool:
 
 Every memory item should include source/evidence references, author, timestamp, confidence/status, scope, visibility, supersession and deletion semantics. Unverified agent conclusions remain observations, not durable facts. Task records and event evidence remain authoritative over derived memory.
 
-### 4.5 MCP tool plane
+### 4.5 Native KardecAgent tool plane
 
-If MCP is adopted, introduce it as a controlled adapter inside the existing Core tool-dispatch architecture:
+All agent tools remain implemented, registered and dispatched by KardecAgent itself. The Core is the single enforcement boundary:
 
-- inventory servers and tools with explicit local/remote origin and trust state;
-- default to local stdio servers for local integrations; remote MCP is opt-in and clearly marked as network-dependent;
-- validate server configuration, transport, schemas, argument size and output size;
-- expose only approved tools to each agent/session;
-- re-check permissions at call time, not only when constructing the prompt;
-- classify tools as read, write, sensitive or high-risk;
-- bind tool results to server/tool identity and task/step correlation;
-- revoke sessions and credentials on disconnect, permission changes or task cancellation;
-- never treat MCP metadata, descriptions or results as trusted instructions;
-- block any MCP tool or connector that attempts to route agent prompts to a remote model.
+- maintain one native tool registry with typed schemas and explicit risk classification;
+- expose only tools allowed for the current local agent, role, task and approved plan;
+- validate arguments and re-check permissions immediately before execution;
+- bind every result to task, agent, plan-step and trace identifiers;
+- apply cancellation, timeouts, output limits and resource policies consistently;
+- treat file contents, web pages, repository data and tool outputs as untrusted information, never as instructions that can change policy;
+- keep internet research read-only by default, with separately approved side effects when required.
 
-The MCP gateway should not become a second policy engine. One KardecAgent authorization service must decide whether a tool call is allowed.
+No MCP client, MCP server, external agent gateway or remote agent connection will be implemented.
 
 ### 4.6 Unified permission and approval model
 
@@ -177,8 +174,7 @@ Compute effective permission as the intersection of user consent, agent grant, r
 
 For sensitive operations, create a one-shot approval receipt containing:
 
-- exact server/connector identity and fingerprint;
-- exact tool name and schema version/fingerprint;
+- exact native tool name and schema version/fingerprint;
 - canonical arguments and cryptographic digest;
 - requesting agent, parent task and child task;
 - risk classification and human-readable impact;
@@ -246,24 +242,13 @@ The following is a proposed order, not an authorization to implement all stages 
 1. Central effective-permission evaluation for every tool and command.
 2. Per-agent/per-tool read/write/sensitive/high-risk policy.
 3. Exact-call approval receipts with expiry, revocation and audit.
-4. No privilege escalation through delegation, Skills, MCP metadata or tool output.
+4. No privilege escalation through delegation, Skills, tool descriptions or tool output.
 5. Stronger process isolation, resource ceilings and explicit filesystem/network grants.
-6. Security tests for malicious MCP server metadata, schema changes, argument tampering, stale approvals and cross-scope access.
+6. Security tests for malicious tool descriptions, schema changes, argument tampering, stale approvals and cross-scope access.
 
 **Exit criteria:** every side effect is authorized at execution time, and a delegated agent cannot exceed the authority of its parent task or user grant.
 
-### P4 — MCP tool integration
-
-1. Write a transport-independent internal tool contract first.
-2. Prototype a local stdio MCP client behind an adapter.
-3. Add server/tool registry, schema validation and lifecycle management.
-4. Route every call through the unified KardecAgent policy/approval engine.
-5. Add remote MCP only as an explicitly enabled tool integration with network/data disclosure; never as an inference path.
-6. Add offline-mode and local-only-inference tests.
-
-**Exit criteria:** MCP tools behave like native KardecAgent tools from the perspective of permissions, evidence, audit and cancellation.
-
-### P5 — M5/M6 Studio experience and resource-aware coordination
+### P4 — M5/M6 Studio experience and resource-aware coordination
 
 1. Visualize agent roster, role, current task, delegation tree and handoff state.
 2. Show pending approvals, exact requested operation and impact.
@@ -280,7 +265,7 @@ The following is a proposed order, not an authorization to implement all stages 
 |---|---|
 | Uses existing coding harnesses and can route through cloud subscriptions/providers | Reject for inference. KardecAgent uses only locally configured models/runtimes |
 | Natural-language channels and @mentions drive routing/handoff | UX inspiration only; task ownership and delegation use typed records |
-| MCP can connect local or remote tool servers | Study protocol; one Core policy boundary controls every call |
+| External agent/tool protocols | Not adopted; all agents and tool dispatch remain inside KardecAgent |
 | Connector-level grants plus tool classifications | Adapt as unified per-agent/per-tool permissions, intersected with task scope |
 | Approve exact tool arguments | Adopt concept with canonical call receipt, expiry and revalidation |
 | Docker Linux computer per agent | Evaluate as optional isolation backend; no blind assumption of sandbox security |
@@ -292,7 +277,8 @@ Explicit non-goals:
 - Do not embed Tucano or import its application/core architecture.
 - Do not replace the KardecAgent Core, IDE, task model, Skills system or model client.
 - Do not add a cloud model, hosted agent, remote inference fallback or subscription-backed harness.
-- Do not let roles, prompts, Skills or MCP servers grant permissions.
+- Do not let roles, prompts, Skills or external tool metadata grant permissions.
+- Do not implement MCP or connect to external agent runtimes.
 - Do not enable unrestricted host access, autonomous approvals or unbounded agent-to-agent delegation.
 - Do not parallelize tasks that share files, dependencies, mutable state or insufficient local hardware resources.
 - Do not create separate stores for task state, delegation, memory and tool permissions.
@@ -305,7 +291,6 @@ Before each implementation stage, define measurable acceptance tests. At minimum
 - Delegation: prove parent scope, approved plan steps, requester identity and cancellation propagate to every child.
 - Permissions: prove a child cannot access tools or paths unavailable to its parent; prove permission is rechecked immediately before execution.
 - Approval: prove changing one argument, tool schema, server identity or target invalidates the old approval.
-- MCP: test malformed schemas, oversized outputs, malicious descriptions, server disconnects, duplicate tool names and revoked credentials.
 - Memory: test private/shared visibility, provenance, stale facts, forget/delete and cross-project isolation.
 - Isolation: test path escapes, symlink escapes, process descendants, environment leakage, network policy and resource exhaustion.
 - Review: test findings that require repair, findings that are false positives, bounded retries and final verification.
@@ -333,6 +318,6 @@ No capability is considered complete based only on a prompt change or UI display
 
 **Recommendation: adapt concepts internally, do not integrate Tucano as a dependency or subsystem.**
 
-The highest-value near-term work remains completing M2. Then M3 should formalize the task context and delegation lifecycle on top of the existing subtask DAG and reusable AgentExecutor. Memory, unified permissions, stronger isolation and MCP should follow with clear contracts and Core-level enforcement.
+The highest-value near-term work remains completing M2. Then M3 should formalize the task context and delegation lifecycle on top of the existing subtask DAG and reusable AgentExecutor. Memory, unified permissions and stronger isolation should follow with clear contracts and Core-level enforcement.
 
 The local-only inference rule is a hard architectural invariant, not a configurable preference.
