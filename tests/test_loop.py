@@ -64,7 +64,7 @@ def test_failed_verification_returns_to_model(tmp_path: Path):
                 raise RuntimeError("test model fixture exhausted") from exc
 
     llm = ExhaustingLLM([
-        _plan(("Analyze the failing test fixture and determine why its assertion fails",)),
+        _plan(("Analyze the failing assertion and determine its cause",)),
         '{"tool":"complete_step","arguments":{"step":1,"evidence":"Reviewed the failing fixture and identified the expected behavior and observed assertion mismatch."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":[{"criterion":"result is correct","evidence":"The analysis and final verification attempt are recorded."}]}}',
         '{"tool":"finish","arguments":{"reason":"done again","criteria_evidence":[{"criterion":"result is correct","evidence":"The second verification attempt is recorded."}]}}',
