@@ -168,3 +168,119 @@ def test_multi_file_rollback_restores_all_files_after_preflight(tmp_path: Path):
     assert set(restored) == {"one.txt", "two.txt"}
     assert (tmp_path / "one.txt").read_bytes() == b"before-one.txt"
     assert (tmp_path / "two.txt").read_bytes() == b"before-two.txt"
+
+
+def _recorded_change(path: str, before: bytes | None, after: bytes | None) -> dict:
+    import base64
+    import hashlib
+
+    return {
+        "path": path,
+        "exists_before": before is not None,
+        "before_data_b64": base64.b64encode(before).decode("ascii") if before is not None else None,
+        "sha256_before": hashlib.sha256(before).hexdigest() if before is not None else None,
+        "sha256_after": hashlib.sha256(after).hexdigest() if after is not None else None,
+        "exists_after": after is not None,
+        "change_id": "change-1",
+    }
+
+
+def test_restore_preview_is_read_only_and_shows_unified_diff(tmp_path: Path):
+    from kardecagent.tools.workspace import preview_file_change_restore
+
+    target = tmp_path / "app.py"
+    target.write_bytes(b"value = 2\n")
+    change = _recorded_change("app.py", b"value = 1\n", b"value = 2\n")
+
+    preview = preview_file_change_restore(tmp_path, change)
+
+    assert preview["can_restore"] is True
+    assert preview["conflict"] is False
+    assert "-value = 2" in preview["diff"]
+    assert "+value = 1" in preview["diff"]
+    assert target.read_bytes() == b"value = 2\n"
+
+
+def test_restore_requires_explicit_approval_and_returns_undo_record(tmp_path: Path):
+    from kardecagent.tools.workspace import restore_file_change, rollback_file_change
+
+    target = tmp_path / "app.py"
+    target.write_bytes(b"value = 2\n")
+    change = _recorded_change("app.py", b"value = 1\n", b"value = 2\n")
+
+    with pytest.raises(PermissionError, match="explicit user approval"):
+        restore_file_change(tmp_path, change)
+
+    undo = restore_file_change(tmp_path, change, approved=True)
+    assert target.read_bytes() == b"value = 1\n"
+    assert undo["operation"] == "restore_file_change"
+    assert undo["sha256_after"] is not None
+
+    rollback_file_change(tmp_path, undo)
+    assert target.read_bytes() == b"value = 2\n"
+
+
+def test_restore_refuses_external_edit_after_recorded_change(tmp_path: Path):
+    from kardecagent.tools.workspace import preview_file_change_restore, restore_file_change
+
+    target = tmp_path / "app.py"
+    target.write_bytes(b"user's newer version\n")
+    change = _recorded_change("app.py", b"original\n", b"agent version\n")
+
+    preview = preview_file_change_restore(tmp_path, change)
+    assert preview["conflict"] is True
+    assert preview["can_restore"] is False
+
+    with pytest.raises(RuntimeError, match="restore conflict"):
+        restore_file_change(tmp_path, change, approved=True)
+    assert target.read_bytes() == b"user's newer version\n"
+
+
+def test_restore_created_file_removes_only_the_recorded_version(tmp_path: Path):
+    from kardecagent.tools.workspace import restore_file_change
+
+    target = tmp_path / "created.txt"
+    target.write_bytes(b"agent-created")
+    change = _recorded_change("created.txt", None, b"agent-created")
+
+    undo = restore_file_change(tmp_path, change, approved=True)
+
+    assert not target.exists()
+    assert undo["exists_before"] is True
+    assert undo["exists_after"] is False
+    assert undo["before_data_b64"] is not None
+
+
+def test_restore_deleted_file_recreates_exact_before_image(tmp_path: Path):
+    from kardecagent.tools.workspace import restore_file_change
+
+    change = _recorded_change("deleted.txt", b"original bytes\x00", None)
+
+    undo = restore_file_change(tmp_path, change, approved=True)
+
+    assert (tmp_path / "deleted.txt").read_bytes() == b"original bytes\x00"
+    assert undo["exists_before"] is False
+    assert undo["exists_after"] is True
+
+
+def test_restore_rejects_parent_traversal_and_symlink_paths(tmp_path: Path):
+    from kardecagent.tools.workspace import preview_file_change_restore
+
+    outside = tmp_path.parent / "outside-restore.txt"
+    outside.write_text("do not touch", encoding="utf-8")
+    traversal = _recorded_change("../outside-restore.txt", b"old", b"new")
+    with pytest.raises(ValueError, match="invalid project-relative path"):
+        preview_file_change_restore(tmp_path, traversal)
+
+    real = tmp_path / "real.txt"
+    real.write_text("new", encoding="utf-8")
+    link = tmp_path / "alias.txt"
+    try:
+        link.symlink_to(real)
+    except OSError:
+        pytest.skip("Symlink creation not permitted in this Windows environment")
+    symlink_change = _recorded_change("alias.txt", b"old", b"new")
+    with pytest.raises(RuntimeError, match="symlink"):
+        preview_file_change_restore(tmp_path, symlink_change)
+    assert outside.read_text(encoding="utf-8") == "do not touch"
+    assert real.read_text(encoding="utf-8") == "new"
