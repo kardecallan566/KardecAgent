@@ -63,8 +63,14 @@ class OllamaClient:
         """Use Ollama's native function-calling interface and normalize its first call."""
         payload = {"model": self.model, "messages": messages, "tools": tools, "stream": False,
                    "options": {"temperature": temperature, "num_predict": 2048}}
-        response = httpx.post(f"{self.base_url}/api/chat", json=payload, timeout=self.timeout)
-        response.raise_for_status()
+        try:
+            response = httpx.post(f"{self.base_url}/api/chat", json=payload, timeout=self.timeout)
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            detail = str(getattr(exc.response, "text", "")).casefold()
+            if exc.response.status_code in {400, 422} and "tool" in detail:
+                return self.chat(messages, temperature=temperature)
+            raise
         data = response.json()
         message = data.get("message") or {}
         calls = message.get("tool_calls") or []
