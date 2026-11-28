@@ -76,3 +76,45 @@ def classify_step(description: str) -> dict[str, Any]:
 
 def classify_steps(steps: list[str]) -> list[dict[str, Any]]:
     return [classify_step(step) for step in steps]
+
+
+
+def evaluate_step_evidence(step_number: int, description: str, events: list[Any], evidence: str) -> dict[str, Any]:
+    """Enforce minimum evidence requirements before an approved step can complete."""
+    semantic = classify_step(description)
+    scoped_results = [
+        event for event in events
+        if getattr(event, "event_type", None) == "tool_result"
+        and (getattr(event, "data", {}) or {}).get("plan_step") == step_number
+    ]
+    tools = {
+        (getattr(event, "data", {}) or {}).get("tool")
+        for event in scoped_results
+    }
+    reason = None
+    if semantic["intent"] == "inspection" and not tools.intersection({"read_file", "list_files", "search_files"}):
+        reason = "inspection step requires a successful read_file, list_files, or search_files result scoped to this step"
+    elif semantic["intent"] == "validation" and not tools.intersection({"run_checks", "run_command", "run_browser_qa"}):
+        reason = "validation step requires an actual run_checks, run_command, or run_browser_qa result scoped to this step"
+    elif semantic["intent"] == "implementation":
+        changed = any(
+            getattr(event, "event_type", None) == "integrity_change"
+            and any(
+                item.get("plan_step") == step_number
+                for item in (getattr(event, "data", {}) or {}).get("changes", [])
+            )
+            for event in events
+        )
+        if not changed:
+            reason = "implementation step requires at least one recorded workspace change scoped to this step"
+    elif semantic["intent"] == "analysis":
+        normalized = re.sub(r"\s+", " ", str(evidence or "")).strip().casefold()
+        if len(normalized) < 24 or normalized in {"done", "completed", "analyzed", "analisado", "concluído"}:
+            reason = "analysis step requires a concrete conclusion, not a generic completion claim"
+    return {
+        "valid": reason is None,
+        "intent": semantic["intent"],
+        "expected_evidence": semantic["expected_evidence"],
+        "observed_tools": sorted(str(tool) for tool in tools if tool),
+        "reason": reason,
+    }
