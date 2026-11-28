@@ -129,6 +129,7 @@ def parse_tool_call(content: str) -> ToolCall:
 
 def tool_instructions() -> str:
     return (
+        "KARDECAGENT_TOOL_JSON: Return one valid JSON object for every execution action; do not answer in prose or Markdown. " +
         "You are operating inside the user's active local project workspace and have filesystem tools. "
         "Never claim you cannot see or edit project files. Use list_files to inspect folders, "
         "read_file to inspect contents, search_files to find code, write_file to create or replace files, "
