@@ -333,6 +333,9 @@ def test_chat_message_includes_real_workspace_tree_and_requested_file(monkeypatc
             assert context["inspected_files"][0]["path"] == "loucura.py"
             assert "def soma" in context["inspected_files"][0]["content"]
             assert context["current_local_datetime"]["date_pt_br"]
+            assert context["runtime_identity"]["assistant"] == "KardecAgent"
+            assert context["runtime_identity"]["inference"] == "local"
+            assert context["runtime_identity"]["active_model"] == "qwen3.5:4b"
             assert context["active_editor"]["path"] == "loucura.py"
             assert context["active_editor"]["dirty"] is True
             assert "def soma" in context["active_editor"]["content"]
