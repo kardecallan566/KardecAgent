@@ -93,10 +93,11 @@ def _validation_result(event: Any) -> tuple[bool, str]:
         return False, f"{tool} returned no structured validation result"
 
     if tool == "run_command":
-        if result.get("timed_out") is True:
-            return False, "validation command timed out"
-        if result.get("returncode") != 0:
-            return False, f"validation command exited with code {result.get('returncode')!r}"
+        if result.get("timed_out") is not False:
+            return False, "validation command timed out or has no explicit timeout status"
+        returncode = result.get("returncode")
+        if isinstance(returncode, bool) or not isinstance(returncode, int) or returncode != 0:
+            return False, f"validation command exited with code {returncode!r}"
         return True, "validation command exited successfully"
 
     if tool == "run_checks":
@@ -127,6 +128,7 @@ def evaluate_step_evidence(step_number: int, description: str, events: list[Any]
         for event in scoped_results
     }
     reason = None
+    validation_results: list[dict[str, Any]] = []
     if semantic["intent"] == "inspection" and not tools.intersection({"read_file", "list_files", "search_files"}):
         reason = "inspection step requires a successful read_file, list_files, or search_files result scoped to this step"
     elif semantic["intent"] == "validation":
@@ -139,6 +141,10 @@ def evaluate_step_evidence(step_number: int, description: str, events: list[Any]
             reason = "validation step requires an actual run_checks, run_command, or run_browser_qa result scoped to this step"
         else:
             outcomes = [_validation_result(event) for event in validation_events]
+            validation_results = [
+                {"passed": passed, "summary": message}
+                for passed, message in outcomes
+            ]
             failed = [message for passed, message in outcomes if not passed]
             if failed:
                 reason = "; ".join(failed)
@@ -162,5 +168,6 @@ def evaluate_step_evidence(step_number: int, description: str, events: list[Any]
         "intent": semantic["intent"],
         "expected_evidence": semantic["expected_evidence"],
         "observed_tools": sorted(str(tool) for tool in tools if tool),
+        "validation_results": validation_results,
         "reason": reason,
     }
