@@ -180,7 +180,7 @@ Ollama request preparation now recognizes the structured project context produce
 | available_skills | 400 estimated/exact tokens | Keep the catalog-order metadata prefix; never load skill instructions |
 | project_memory | 1,000 estimated/exact tokens | Preserve approved memory; report overflow |
 | project_brief | 1,000 estimated/exact tokens | Preserve delivery requirements and quality gates; report overflow |
-| project_map | 500 estimated/exact tokens | Preserve full-workspace inventory metadata; report overflow |
+| project_map | 900 estimated/exact tokens | Preserve full-workspace inventory metadata; report overflow |
 | active_editor | 1,200 estimated/exact tokens | Preserve the user's active editor context; report overflow |
 
 The first three sources are bounded because they are optional/retrievable context: omitted paths remain discoverable with native tools, conversation history keeps its newest entry, and skill metadata is only a discovery aid. The remaining sources are protected because they contain approved project facts, delivery constraints, workspace-wide counts or active user context. Their source-budget overages are surfaced rather than silently truncated.
@@ -201,3 +201,14 @@ When the conversation exceeds the existing message-count compaction threshold, t
 The Ollama context manager removes marked optional turns only when the measured prompt exceeds the model-specific input budget. It reports each removed message index and source. Internal retention markers are stripped before the request reaches Ollama. If canonical evidence alone exceeds the budget, the request reports overflow instead of deleting the evidence.
 
 This makes execution history compaction token-aware at the final provider boundary while keeping the task journal as the source of truth. It does not summarize or rewrite tool results into model-authored facts.
+
+
+## 13. P2 incremental hierarchical project index
+
+The project inventory now uses a rebuildable metadata-only index stored under the workspace's internal .kardecagent directory. L0 reports total files, top-level directories and extension distribution. L1 reports a bounded directory hierarchy with parent relationships, recursive/direct file counts, dominant extensions and a small file sample.
+
+Each file record stores a size/stat signature and SHA-256 fingerprint. On later scans, unchanged files reuse the previous fingerprint; new or changed files are hashed, and deleted paths are removed. The index is written atomically and cache-write failures do not block agent execution. Generated, dependency and internal state directories remain excluded.
+
+The task-aware inventory selects its bounded path sample from the indexed file records. The AgentLoop passes this inventory to the executor, which reuses it instead of building a separate 500-path snapshot. This reduces duplicate scans and keeps planning/execution context consistent.
+
+The index is an optimization and navigation aid, not the source of truth. It does not yet extract symbols, imports, call graphs or semantic references. Files must still be read through the native tools before the agent relies on exact source contents. File fingerprints are invalidated by size, modification-time and change-time metadata; environments that preserve all these metadata fields while changing file contents may require a forced rebuild.
