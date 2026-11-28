@@ -62,6 +62,13 @@ class ModelCapabilityCatalog:
         if not isinstance(raw, dict):
             raw = getattr(client, "capabilities", None)
         if not isinstance(raw, dict):
+            metadata_reader = getattr(client, "get_model_capabilities", None)
+            if callable(metadata_reader):
+                try:
+                    raw = metadata_reader()
+                except Exception:
+                    raw = {}
+        if not isinstance(raw, dict):
             raw = {}
         strengths = raw.get("strengths", ())
         if not isinstance(strengths, (list, tuple, set)):
