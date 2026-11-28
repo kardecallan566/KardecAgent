@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import json
+from dataclasses import dataclass, field
 from math import isfinite
 from typing import Any, Callable, Iterable, Mapping
 
@@ -229,7 +229,8 @@ class ContextBudgetManager:
                     "count_kind": "exact" if count_kind == after_kind == "exact" else "estimated",
                     "policy": (
                         "oldest_first" if source == "conversation_history"
-                        else "relevance_order_prefix" if source in {"project_files", "available_skills"}
+                        else "relevance_ranked_prefix" if source == "project_files"
+                        else "catalog_order_prefix" if source == "available_skills"
                         else "preserve_and_report_overflow"
                     ),
                 }
