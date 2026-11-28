@@ -202,7 +202,7 @@ def test_project_file_walk_is_sorted_and_does_not_follow_symlink_directories(tmp
 
     _write(tmp_path, "src/z.py")
     _write(tmp_path, "src/a.py")
-    external = tmp_path.parent / (tmp_path.name + "-external")
+    external = tmp_path / ".cache" / "external"
     _write(external, "outside.py")
     link = tmp_path / "linked"
     try:
