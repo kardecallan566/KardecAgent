@@ -7,7 +7,7 @@ def test_settings_default_to_ollama():
     settings = Settings()
     assert settings.llm_provider == "ollama"
     assert settings.ollama_base_url == "http://127.0.0.1:11434"
-    assert settings.llm_model == "qwen2.5-coder:3b"
+    assert settings.llm_model == "qwen3.5:4b"
 
 
 def test_build_llm_uses_ollama(monkeypatch):
