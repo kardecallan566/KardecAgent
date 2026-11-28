@@ -842,6 +842,16 @@ class AgentExecutor:
                 **usage_metrics,
                 **process_metrics(task_cpu_started),
             )
+            context_budget = raw_response.get("_kardecagent_context_budget")
+            if isinstance(context_budget, dict):
+                state.record(
+                    "context_budget_measured",
+                    "Context budget measured for the execution request.",
+                    phase="execution",
+                    iteration=iteration,
+                    plan_step=state.active_plan_step,
+                    **context_budget,
+                )
             escalation = raw_response.get("_kardecagent_escalation")
             if isinstance(escalation, dict):
                 state.record("model_escalated", "The model changed after explicit user approval.",
