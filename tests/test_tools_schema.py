@@ -163,3 +163,16 @@ def test_git_read_only_tools_do_not_require_plan_step():
 def test_git_merge_pr_validates_merge_method():
     with pytest.raises(ToolCallError, match="method must be"):
         parse_tool_call('{"tool":"git_merge_pr","arguments":{"number":3,"method":"force"},"plan_step":1}')
+
+
+def test_plan_inspection_tools_require_active_plan_step():
+    import json
+    for tool, arguments in (("read_file", {"path": "loucura.py"}),
+                            ("list_files", {}),
+                            ("search_files", {"query": "loucura"})):
+        with pytest.raises(ToolCallError, match="plan_step is required"):
+            parse_tool_call(json.dumps({"tool": tool, "arguments": arguments}))
+        action = parse_tool_call(json.dumps({
+            "tool": tool, "arguments": arguments, "plan_step": 1
+        }))
+        assert action.plan_step == 1
