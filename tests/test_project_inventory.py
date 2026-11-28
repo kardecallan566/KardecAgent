@@ -160,3 +160,34 @@ def test_project_inventory_exposes_bounded_hierarchical_map(tmp_path):
     assert len(inventory["directory_map"]) <= 12
     assert inventory["index_cache"]["hashed_files"] == 4
     assert any(item["path"] == "src/agent" and item["parent"] == "src" for item in inventory["directory_map"])
+
+
+def test_project_index_uses_stat_only_for_large_files_and_reuses_them(tmp_path, monkeypatch):
+    import kardecagent.project.context as context_module
+
+    monkeypatch.setattr(context_module, "MAX_INDEX_HASH_BYTES", 4)
+    _write(tmp_path, "assets/large.bin", "0123456789")
+
+    first = project_index(tmp_path)
+    record = first["files"]["assets/large.bin"]
+    assert record["sha256"] is None
+    assert record["fingerprint_status"] == "stat_only"
+    assert first["cache"]["stat_only_files"] == 1
+
+    second = project_index(tmp_path)
+    assert second["cache"]["cache_hit"] is True
+    assert second["cache"]["reused_files"] == 1
+    assert second["cache"]["hashed_files"] == 0
+
+
+def test_project_index_cache_write_failure_does_not_block_inventory(tmp_path, monkeypatch):
+    import kardecagent.project.context as context_module
+
+    _write(tmp_path, "src/main.py", "print('ok')")
+    monkeypatch.setattr(context_module, "_persist_index_cache", lambda *args, **kwargs: False)
+
+    index = project_index(tmp_path)
+
+    assert index["total_files"] == 1
+    assert index["files"]["src/main.py"]["fingerprint_status"] == "sha256"
+    assert index["cache"]["persisted"] is False
