@@ -70,8 +70,9 @@ function runtimeFileChanges(event: RuntimeEventItem): RuntimeFileChange[] {
 
 function runtimeRestoreRecord(events: RuntimeEventItem[], path: string, afterSha: string | null | undefined): Record<string, unknown> | null {
   for (const event of [...events].reverse()) {
-    if (event.type !== "integrity_change" || !Array.isArray(event.data?.changes)) continue;
-    const record = event.data.changes.find((item): item is Record<string, unknown> => {
+    const changes = event.data?.changes;
+    if (event.type !== "integrity_change" || !Array.isArray(changes)) continue;
+    const record = changes.find((item): item is Record<string, unknown> => {
       if (!item || typeof item !== "object") return false;
       const candidate = item as Record<string, unknown>;
       return candidate.path === path
@@ -505,7 +506,7 @@ function App() {
       }
       if (message.type === "files.restore.preview.response") {
         setRestoreBusyPath(null);
-        const result = message.payload as typeof restorePreview & { available?: boolean; message?: string } | undefined;
+        const result = message.payload as { available?: boolean; preview_id?: string; path?: string; conflict?: boolean; can_restore?: boolean; diff_available?: boolean; diff_truncated?: boolean; diff?: string | null; current_exists?: boolean; restore_exists?: boolean; actual_current_sha256?: string | null; restore_sha256?: string | null; message?: string } | undefined;
         if (!result?.available || !result.preview_id) {
           setRestoreNotice(result?.message || "Não foi possível preparar a restauração.");
           return;
@@ -2202,7 +2203,7 @@ function App() {
                     </details> : <div className="task-file-diff-unavailable">O conteúdo do snapshot não está disponível para gerar o diff. Os fingerprints continuam registrados.</div>}
                     <details className="task-file-fingerprints"><summary>Fingerprints SHA-256</summary><code>Antes: {change.sha256_before || "arquivo inexistente"}</code><code>Depois: {change.sha256_after || "arquivo inexistente"}</code></details>
                     <div className="task-file-restore-actions">
-                      <button onClick={() => requestFileRestore(change)} disabled={!projectRoot || runtimeStatus !== "online" || restoreBusyPath !== null}>
+                      <button onClick={() => requestFileRestore(change)} disabled={!projectRoot || runtimeStatus !== "online" || restoreBusyPath !== null || !runtimeRestoreRecord(runtimeEvents, change.path, change.sha256_after)} title={!runtimeRestoreRecord(runtimeEvents, change.path, change.sha256_after) ? "Snapshot original indisponível neste evento" : "Comparar versão atual com a versão anterior"}>
                         <RefreshCw size={13}/>{restoreBusyPath === change.path ? "Preparando..." : "Pré-visualizar restauração"}
                       </button>
                     </div>
