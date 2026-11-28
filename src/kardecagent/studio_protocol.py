@@ -783,7 +783,8 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                         raise ValueError("Undo expired or already used.")
                     restored = restore_file_change(root, undo_record, approved=payload.get("approved") is True)
                     restore_undo_records.pop(undo_identifier, None)
-                    result = {"restored": True, "path": restored["path"]}
+                    result = {"restored": True, "path": restored["path"],
+                              "exists_after": restored["exists_after"], "sha256_after": restored["sha256_after"]}
                 else:
                     preview_identifier = payload.get("preview_id")
                     removed = restore_previews.pop(preview_identifier, None) if isinstance(preview_identifier, str) else None
