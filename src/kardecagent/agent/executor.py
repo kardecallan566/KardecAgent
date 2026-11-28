@@ -727,7 +727,8 @@ class AgentExecutor:
             if persistence_callback is not None:
                 persistence_callback(state, plan)
             try:
-                response = self.llm.chat(messages)
+                native_chat = getattr(self.llm, 'chat_with_tools', None)
+                response = native_chat(messages, tool_definitions()) if callable(native_chat) else self.llm.chat(messages)
             except Exception as exc:
                 duration = round(time.monotonic() - model_started, 3)
                 error = f"{type(exc).__name__}: {exc}"
