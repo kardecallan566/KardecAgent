@@ -38,14 +38,19 @@ class OllamaClient:
         temperature: float = 0.2,
     ) -> OllamaResponse:
         prepared, budget_info = self.prepare_context(messages)
+        options = {
+            "temperature": temperature,
+            "num_predict": budget_info["output_reserve"],
+        }
+        if budget_info["context_window"] is not None:
+            # Apply a bounded runtime context only when /api/show supplies an
+            # authoritative model limit; never increase an unknown model's allocation.
+            options["num_ctx"] = budget_info["working_limit"]
         payload = {
             "model": self.model,
             "messages": prepared,
             "stream": False,
-            "options": {
-                "temperature": temperature,
-                "num_predict": budget_info["output_reserve"],
-            },
+            "options": options,
         }
         if any(
             isinstance(message, dict)
@@ -77,15 +82,18 @@ class OllamaClient:
     ) -> OllamaResponse:
         """Use Ollama's native function-calling interface and normalize its first call."""
         prepared, budget_info = self.prepare_context(messages)
+        options = {
+            "temperature": temperature,
+            "num_predict": budget_info["output_reserve"],
+        }
+        if budget_info["context_window"] is not None:
+            options["num_ctx"] = budget_info["working_limit"]
         payload = {
             "model": self.model,
             "messages": prepared,
             "tools": tools,
             "stream": False,
-            "options": {
-                "temperature": temperature,
-                "num_predict": budget_info["output_reserve"],
-            },
+            "options": options,
         }
         try:
             response = httpx.post(
@@ -158,6 +166,10 @@ class OllamaClient:
             "prompt_tokens": final_measurement.prompt_tokens,
             "count_kind": final_measurement.count_kind,
             "working_limit": final_measurement.budget.working_limit,
+            "runtime_context_window": (
+                final_measurement.budget.working_limit
+                if profile.get("context_window") is not None else None
+            ),
             "input_limit": final_measurement.budget.input_limit,
             "output_reserve": final_measurement.budget.output_reserve,
             "safety_margin": final_measurement.budget.safety_margin,
