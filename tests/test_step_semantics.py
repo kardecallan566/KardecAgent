@@ -103,6 +103,8 @@ def test_analysis_rejects_generic_completion_claims():
         ("run_checks", {"available": False}, "unavailable"),
         ("run_command", {"returncode": 1, "timed_out": False}, "exited with code"),
         ("run_command", {"returncode": -1, "timed_out": True}, "timed out"),
+        ("run_command", {"returncode": 0}, "no explicit timeout status"),
+        ("run_command", {"returncode": False, "timed_out": False}, "exited with code"),
         ("run_browser_qa", {"passed": False}, "did not pass"),
     ],
 )
@@ -140,6 +142,13 @@ def test_validation_accepts_only_successful_structured_results(tool, result):
 
     assert checked["valid"] is True
     assert checked["reason"] is None
+    assert checked["validation_results"] == [
+        {"passed": True, "summary": {
+            "run_checks": "validation check passed",
+            "run_command": "validation command exited successfully",
+            "run_browser_qa": "browser QA passed",
+        }[tool]}
+    ]
 
 
 def test_validation_rejects_unstructured_or_unreadable_results():
