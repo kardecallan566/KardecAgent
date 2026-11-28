@@ -328,7 +328,8 @@ def test_delete_by_id_finds_tasks_beyond_recent_history_limit(tmp_path: Path):
     snapshot = store.path_for(target_task)
     journal = store.journal_path_for(target_task)
     assert snapshot.is_file()
-    assert journal.is_file()
+    # Empty task states do not create journal entries; create one to verify cleanup.
+    journal.write_text("journal fixture\n", encoding="utf-8")
 
     assert store.delete_by_id(identifier) is True
     assert not snapshot.exists()
