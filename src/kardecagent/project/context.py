@@ -23,3 +23,101 @@ def project_snapshot(root: Path, limit: int = 500) -> list[str]:
         return []
     files = (p.relative_to(root).as_posix() for p in iter_project_files(root))
     return sorted(files)[:limit]
+
+
+_IMPORTANT_ROOT_FILES = {
+    "readme.md": 30, "pyproject.toml": 50, "package.json": 50,
+    "package-lock.json": 20, "pnpm-lock.yaml": 20, "yarn.lock": 20,
+    "cargo.toml": 50, "go.mod": 50, "go.work": 30,
+    "requirements.txt": 40, "poetry.lock": 20, "pipfile": 30,
+    "composer.json": 40, "gemfile": 40, "dockerfile": 25,
+    "makefile": 25, "justfile": 25, "tsconfig.json": 30,
+    "vite.config.ts": 30, "vite.config.js": 30,
+    "pytest.ini": 25, "tox.ini": 20, ".editorconfig": 15,
+}
+_SOURCE_DIRS = {"src", "app", "lib", "packages", "cmd", "internal", "server", "client"}
+_TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs"}
+_DOC_DIRS = {"docs", "doc", "documentation"}
+
+
+def _path_terms(path: str) -> set[str]:
+    import re
+
+    return {
+        token.casefold()
+        for token in re.findall(r"[a-zA-Z0-9_+-]{2,}", path.replace(".", " "))
+    }
+
+
+def _project_file_score(path: str, task_terms: set[str]) -> int:
+    parts = Path(path).parts
+    name = parts[-1].casefold()
+    score = _IMPORTANT_ROOT_FILES.get(name, 0) if len(parts) == 1 else 0
+    directories = {part.casefold() for part in parts[:-1]}
+
+    if directories & _SOURCE_DIRS:
+        score += 24
+    if directories & _TEST_DIRS:
+        score += 12
+    if directories & _DOC_DIRS:
+        score += 8
+    if len(parts) == 1:
+        score += 10
+
+    # Exact path-term overlap is a cheap, deterministic relevance signal.
+    # It never reads file contents or asks a model to rank the workspace.
+    score += 8 * len(task_terms & _path_terms(path))
+    return score
+
+
+def project_inventory(
+    root: Path,
+    *,
+    task: str = "",
+    limit: int = 120,
+) -> dict:
+    """Build a compact, deterministic project map for bounded model context.
+
+    The full workspace is indexed as path metadata only. The returned file list
+    is relevance-ranked and bounded; omitted paths remain discoverable through
+    native list/search tools and are never treated as nonexistent.
+    """
+    import re
+    from collections import Counter
+
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+        raise ValueError("limit must be a non-negative integer")
+
+    root = root.resolve()
+    paths = sorted(
+        path.relative_to(root).as_posix()
+        for path in iter_project_files(root)
+    )
+    task_terms = {
+        token.casefold()
+        for token in re.findall(r"[a-zA-Z0-9_+-]{2,}", task)
+    }
+    ranked = sorted(
+        paths,
+        key=lambda path: (-_project_file_score(path, task_terms), path),
+    )
+    selected = ranked[:limit]
+    extensions = Counter(
+        Path(path).suffix.casefold() or "[no extension]"
+        for path in paths
+    )
+    top_level = sorted({
+        Path(path).parts[0]
+        for path in paths
+        if len(Path(path).parts) > 1
+    })
+    return {
+        "total_files": len(paths),
+        "included_files": len(selected),
+        "truncated": len(paths) > len(selected),
+        "top_level_directories": top_level[:40],
+        "extension_counts": dict(
+            sorted(extensions.items(), key=lambda item: (-item[1], item[0]))[:12]
+        ),
+        "files": selected,
+    }
