@@ -411,6 +411,7 @@ function App() {
   const modelLatencySeconds = sumTelemetry(modelLatencyEvents, "duration_seconds");
   const providerLatencySeconds = sumTelemetry(modelResponseEvents, "provider_duration_seconds");
   const toolLatencySeconds = sumTelemetry(toolFinishedEvents, "duration_seconds");
+  const toolCpuSeconds = sumTelemetry(toolFinishedEvents, "tool_cpu_seconds");
   const toolOutputBytes = sumTelemetry(toolFinishedEvents, "output_bytes");
   const latestProcessEvent = [...runtimeEvents].reverse().find(event => typeof event.data?.process_cpu_seconds === "number");
   const latestMemoryEvent = [...runtimeEvents].reverse().find(event => typeof event.data?.process_memory_bytes === "number");
@@ -2233,14 +2234,14 @@ function App() {
                   <article><span>TOKENS DE ENTRADA</span><strong>{formatTelemetryCount(modelInputTokens)}</strong><small>Saída: {formatTelemetryCount(modelOutputTokens)} tokens · cobertura parcial quando aplicável</small></article>
                   <article><span>LATÊNCIA LLM</span><strong>{formatTelemetryDuration(modelLatencySeconds)}</strong><small>Tempo medido no executor</small></article>
                   <article><span>LATÊNCIA DO PROVEDOR</span><strong>{formatTelemetryDuration(providerLatencySeconds)}</strong><small>Disponível quando a API informa</small></article>
-                  <article><span>FERRAMENTAS EXECUTADAS</span><strong>{toolFinishedEvents.length}</strong><small>{formatTelemetryDuration(toolLatencySeconds)} · {formatTelemetryBytes(toolOutputBytes)} de saída</small></article>
+                  <article><span>FERRAMENTAS EXECUTADAS</span><strong>{toolFinishedEvents.length}</strong><small>{formatTelemetryDuration(toolLatencySeconds)} wall · {formatTelemetryDuration(toolCpuSeconds)} CPU · {formatTelemetryBytes(toolOutputBytes)} de saída</small></article>
                   <article><span>TEMPO DE CPU DO PROCESSO</span><strong>{formatTelemetryDuration(processCpuSeconds)}</strong><small>CPU acumulada desde o início da tarefa</small></article>
                   <article><span>MEMÓRIA DO PROCESSO</span><strong>{formatTelemetryBytes(processMemoryBytes)}</strong><small>{processMemoryKind === "peak_rss" ? "Pico RSS do processo" : processMemoryKind === "working_set" ? "Working set atual" : "Medição indisponível nesta plataforma"}</small></article>
                   <article><span>ENERGIA / CUSTO</span><strong>Não estimado</strong><small>Sem medição de energia ou preço confiável configurado</small></article>
                 </div>
                 {modelTelemetry.length > 0 && <div className="task-telemetry-breakdown">
                   <strong>Uso por modelo</strong>
-                  {modelTelemetry.map(item => <div key={item.model}><span>{item.model}</span><small>{item.calls} chamadas · entrada {item.knownInput ? item.inputTokens.toLocaleString("pt-BR") : "—"} · saída {item.knownOutput ? item.outputTokens.toLocaleString("pt-BR") : "—"} · latência {item.knownLatency ? formatTelemetryDuration(item.latencySeconds) : "—"}</small></div>)}
+                  {modelTelemetry.map(item => <div key={item.model}><span>{item.model}</span><small>{item.calls} chamadas · entrada {item.knownInput ? item.inputTokens.toLocaleString("pt-BR") : "—"} · saída {item.knownOutput ? item.outputTokens.toLocaleString("pt-BR") : "—"} · latência {item.knownLatency ? formatTelemetryDuration(item.latencySeconds) : "—"} · provedor {item.knownProviderLatency ? formatTelemetryDuration(item.providerLatencySeconds) : "—"}</small></div>)}
                 </div>}
               </section>
               {runtimePlanSteps.length > 0 && <section className="runtime-progress-overview">
