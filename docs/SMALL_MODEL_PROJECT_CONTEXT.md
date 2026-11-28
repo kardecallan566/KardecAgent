@@ -177,7 +177,7 @@ Ollama request preparation now recognizes the structured project context produce
 |---|---:|---|
 | project_files | 1,200 estimated/exact tokens | Keep the relevance-ranked prefix |
 | conversation_history | 900 estimated/exact tokens | Remove oldest entries first; preserve the newest entry |
-| available_skills | 400 estimated/exact tokens | Keep the ranked metadata prefix; never load skill instructions |
+| available_skills | 400 estimated/exact tokens | Keep the catalog-order metadata prefix; never load skill instructions |
 | project_memory | 1,000 estimated/exact tokens | Preserve approved memory; report overflow |
 | project_brief | 1,000 estimated/exact tokens | Preserve delivery requirements and quality gates; report overflow |
 | project_map | 500 estimated/exact tokens | Preserve full-workspace inventory metadata; report overflow |
