@@ -24,7 +24,7 @@ class ProjectFilesystem:
         if not isinstance(relative_path, str) or not relative_path or "\\x00" in relative_path:
             raise ValueError("Path must be a non-empty relative path.")
         # Tool paths are workspace-relative POSIX paths on every platform.
-        normalized = relative_path.replace("\\\\", "/")
+        normalized = relative_path.replace(chr(92), "/")
         lexical = Path(normalized)
         if lexical.is_absolute() or (lexical.parts and ":" in lexical.parts[0]) or ".." in lexical.parts:
             raise ValueError("Path escapes the configured project root.")
