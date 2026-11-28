@@ -78,6 +78,40 @@ def classify_steps(steps: list[str]) -> list[dict[str, Any]]:
     return [classify_step(step) for step in steps]
 
 
+def _validation_result(event: Any) -> tuple[bool, str]:
+    """Return whether a recorded validation tool actually passed."""
+    data = getattr(event, "data", {}) or {}
+    tool = data.get("tool")
+    raw_result = data.get("result")
+    try:
+        result = raw_result if isinstance(raw_result, dict) else __import__("json").loads(raw_result)
+    except (TypeError, ValueError):
+        return False, f"{tool} returned an unreadable validation result"
+
+    if not isinstance(result, dict):
+        return False, f"{tool} returned no structured validation result"
+
+    if tool == "run_command":
+        if result.get("timed_out") is True:
+            return False, "validation command timed out"
+        if result.get("returncode") != 0:
+            return False, f"validation command exited with code {result.get('returncode')!r}"
+        return True, "validation command exited successfully"
+
+    if tool == "run_checks":
+        if result.get("available") is not True:
+            return False, "requested validation check was unavailable"
+        if result.get("passed") is not True:
+            return False, "requested validation check did not pass"
+        return True, "validation check passed"
+
+    if tool == "run_browser_qa":
+        if result.get("passed") is not True:
+            return False, "browser QA did not pass"
+        return True, "browser QA passed"
+
+    return False, f"{tool} is not a supported validation result"
+
 
 def evaluate_step_evidence(step_number: int, description: str, events: list[Any], evidence: str) -> dict[str, Any]:
     """Enforce minimum evidence requirements before an approved step can complete."""
@@ -94,8 +128,19 @@ def evaluate_step_evidence(step_number: int, description: str, events: list[Any]
     reason = None
     if semantic["intent"] == "inspection" and not tools.intersection({"read_file", "list_files", "search_files"}):
         reason = "inspection step requires a successful read_file, list_files, or search_files result scoped to this step"
-    elif semantic["intent"] == "validation" and not tools.intersection({"run_checks", "run_command", "run_browser_qa"}):
-        reason = "validation step requires an actual run_checks, run_command, or run_browser_qa result scoped to this step"
+    elif semantic["intent"] == "validation":
+        validation_events = [
+            event for event in scoped_results
+            if (getattr(event, "data", {}) or {}).get("tool")
+            in {"run_checks", "run_command", "run_browser_qa"}
+        ]
+        if not validation_events:
+            reason = "validation step requires an actual run_checks, run_command, or run_browser_qa result scoped to this step"
+        else:
+            outcomes = [_validation_result(event) for event in validation_events]
+            failed = [message for passed, message in outcomes if not passed]
+            if failed:
+                reason = "; ".join(failed)
     elif semantic["intent"] == "implementation":
         changed = any(
             getattr(event, "event_type", None) == "integrity_change"
