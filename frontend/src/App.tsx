@@ -1096,6 +1096,20 @@ function App() {
     });
   }
 
+  function cancelFileRestorePreview() {
+    const previewId = restorePreview?.preview_id;
+    setRestorePreview(null);
+    if (!previewId || !projectRoot || runtimeStatus !== "online") return;
+    void invoke("send_runtime_command", {
+      message: {
+        type: "files.restore.cancel",
+        schema_version: 1,
+        command_id: "restore-cancel-" + crypto.randomUUID(),
+        payload: { project_root: projectRoot, preview_id: previewId },
+      },
+    }).catch(error => setRestoreNotice("Falha ao descartar a prévia: " + String(error)));
+  }
+
   function confirmFileRestore() {
     if (!restorePreview || !projectRoot || restorePreview.conflict || !restorePreview.can_restore) return;
     const commandId = "restore-apply-" + crypto.randomUUID();
@@ -2522,9 +2536,9 @@ function App() {
         {restoreUndo && <button onClick={undoFileRestore} disabled={restoreBusyPath !== null}>Desfazer restauração</button>}
         <button aria-label="Fechar aviso" onClick={() => setRestoreNotice(null)}><X size={14}/></button>
       </div>}
-      {restorePreview && <div className="restore-modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setRestorePreview(null); }}>
+      {restorePreview && <div className="restore-modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) cancelFileRestorePreview(); }}>
         <section className="restore-modal" role="dialog" aria-modal="true" aria-labelledby="restore-modal-title">
-          <header><div><strong id="restore-modal-title">Prévia de restauração</strong><span>{restorePreview.path}</span></div><button onClick={() => setRestorePreview(null)} aria-label="Fechar"><X size={17}/></button></header>
+          <header><div><strong id="restore-modal-title">Prévia de restauração</strong><span>{restorePreview.path}</span></div><button onClick={cancelFileRestorePreview} aria-label="Fechar"><X size={17}/></button></header>
           {restorePreview.conflict
             ? <div className="restore-conflict"><AlertCircle size={17}/><div><strong>Conflito detectado</strong><p>O arquivo foi alterado depois do evento registrado. A restauração está bloqueada para proteger suas alterações recentes.</p><small>Hash atual: {restorePreview.actual_current_sha256 || "arquivo inexistente"}</small></div></div>
             : <div className="restore-ready"><ShieldCheck size={17}/><span>O arquivo ainda corresponde à versão registrada. A restauração pode ser aplicada após sua confirmação.</span></div>}
@@ -2532,7 +2546,7 @@ function App() {
           {restorePreview.diff_available && restorePreview.diff !== null
             ? <><pre className="restore-preview-diff">{restorePreview.diff.split("\n").map((line, index) => <span className={line.startsWith("+++") || line.startsWith("---") ? "diff-header" : line.startsWith("+") ? "diff-line-added" : line.startsWith("-") ? "diff-line-removed" : line.startsWith("@@") ? "diff-hunk" : ""} key={index}>{line || " "}{ "\n" }</span>)}</pre>{restorePreview.diff_truncated && <small className="restore-preview-binary">Prévia limitada a 30.000 caracteres; a restauração continua protegida pela verificação SHA-256.</small>}</>
             : <p className="restore-preview-binary">Diff textual indisponível (arquivo binário). Os bytes ainda serão validados por SHA-256.</p>}
-          <footer><button className="restore-cancel" onClick={() => setRestorePreview(null)}>Cancelar</button><button className="restore-confirm" onClick={confirmFileRestore} disabled={!restorePreview.can_restore || restorePreview.conflict || restoreBusyPath !== null}>{restoreBusyPath ? "Aplicando..." : "Confirmar restauração"}</button></footer>
+          <footer><button className="restore-cancel" onClick={cancelFileRestorePreview}>Cancelar</button><button className="restore-confirm" onClick={confirmFileRestore} disabled={!restorePreview.can_restore || restorePreview.conflict || restoreBusyPath !== null}>{restoreBusyPath ? "Aplicando..." : "Confirmar restauração"}</button></footer>
         </section>
       </div>}
       <footer className="statusbar"><div><GitBranch size={12}/> feat/kardecagent-studio <span>·</span><CheckCircle2 size={12}/> {projectRoot ? "Projeto aberto" : "Workspace local"}</div><div><span className="status-indicator"/> Studio <span>·</span> {runtimeStatus === "online" ? "Runtime conectado" : runtimeStatus === "connecting" ? "Conectando runtime" : "Runtime offline"}</div></footer>
