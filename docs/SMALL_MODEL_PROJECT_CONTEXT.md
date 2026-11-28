@@ -156,3 +156,14 @@ The first P1 increment introduces a provider-independent ContextBudgetManager. I
 The safe-trimming primitive removes only messages explicitly marked as ephemeral. System policy, the latest user instruction, tool results and unmarked plan/evidence messages are preserved. If canonical context alone exceeds the budget, the manager reports overflow rather than silently deleting authoritative information.
 
 This increment is a foundation, not completion of P1. The next integration step is to connect Ollama's explicit /api/show metadata and actual request assembly, mark only replaceable history summaries as ephemeral, and surface budget/overflow telemetry in task events. Hard prompt truncation remains disabled until each context source has a clear ownership and preservation contract.
+
+
+## 10. P1 Ollama integration
+
+The Ollama client now reads explicit `/api/show` metadata once per client and caches the resulting context profile. Context length is accepted only from positive integer `model_info.*.context_length` fields; parameter count is parsed only from Ollama's explicit `details.parameter_size`. Model tags are never used to guess either value.
+
+Every `/api/chat` request is measured by the ContextBudgetManager. The client applies the computed `num_ctx` only when an authoritative model context limit is available, and caps `num_predict` to the reserved output budget. When metadata is unavailable, it leaves Ollama's runtime context setting untouched and reports the unknown profile rather than increasing memory allocation speculatively.
+
+Only messages explicitly marked `kardecagent_ephemeral` may be removed. The marker is stripped before sending the request. System policy, tool messages, tool-call turns, the latest user request and unmarked conversation/evidence remain intact. If preserved content still exceeds the budget, the client reports overflow; it does not silently truncate canonical content.
+
+The client attaches `_kardecagent_context_budget` telemetry to its response. Planning and execution record this as `context_budget_measured` task events, including count quality, context limit, input/output reserve, safety margin, overflow and removed optional-message indexes. Token counts remain estimates until a compatible tokenizer is supplied.
