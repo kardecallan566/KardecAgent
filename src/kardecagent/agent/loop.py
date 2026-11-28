@@ -38,7 +38,7 @@ SYSTEM_PROMPT = (
     "Bound investigation: formulate a testable hypothesis, run the smallest discriminating check, and change strategy after a repeated failure. "
     "Never repeat an identical command/check without a reason; after two unsuccessful attempts at the same hypothesis, stop and report the blocker. "
     "Do not recursively investigate unrelated warnings or speculative causes. If evidence is insufficient, ask for the missing information instead of guessing. "
-    "The project_files list is a bounded, relevance-ranked sample, not the complete workspace; consult project_map for total size and use list_files/search_files before concluding a path or module is absent."
+    "The project_files list is a bounded, relevance-ranked sample, not the complete workspace. project_map.total_files, top_level_directories and extension_counts describe the full workspace; project_map.directory_map is only a bounded top-directory sample with parent relationships and file counts. Use list_files/search_files before concluding a path or module is absent. Treat index_cache as cache telemetry, not source semantics."
 )
 
 class AgentLoop:
