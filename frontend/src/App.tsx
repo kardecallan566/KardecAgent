@@ -387,6 +387,13 @@ function App() {
   const [restoreBusyPath, setRestoreBusyPath] = useState<string | null>(null);
   const [restoreNotice, setRestoreNotice] = useState<string | null>(null);
   const [restoreUndo, setRestoreUndo] = useState<{ undo_id: string; path: string } | null>(null);
+  useEffect(() => {
+    setRestorePreview(null);
+    setRestoreUndo(null);
+    setRestoreBusyPath(null);
+    setRestoreNotice(null);
+  }, [projectRoot, runtimeStatus]);
+
 
   const [eventSearch, setEventSearch] = useState("");
   const filteredEvents = runtimeEvents.filter(event => (event.type + " " + event.message + " " + runtimeEventDetails(event.data).join(" ")).toLowerCase().includes(eventSearch.trim().toLowerCase()));
