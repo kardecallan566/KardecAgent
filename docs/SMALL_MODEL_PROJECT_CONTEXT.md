@@ -147,3 +147,12 @@ References:
 - [Qwen2.5-Coder-3B-Instruct model card](https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct)
 - [Qwen2.5-Coder family announcement and model-size comparison](https://qwenlm.github.io/blog/qwen2.5-coder-family/)
 - [Qwen2.5-Coder technical report](https://arxiv.org/abs/2409.12186)
+
+
+## 9. P1 implementation baseline
+
+The first P1 increment introduces a provider-independent ContextBudgetManager. It accepts explicit context-window and parameter-count metadata, reserves output capacity and a safety margin, and distinguishes tokenizer-exact counts from conservative estimates. It does not infer model size or context length from a model tag.
+
+The safe-trimming primitive removes only messages explicitly marked as ephemeral. System policy, the latest user instruction, tool results and unmarked plan/evidence messages are preserved. If canonical context alone exceeds the budget, the manager reports overflow rather than silently deleting authoritative information.
+
+This increment is a foundation, not completion of P1. The next integration step is to connect Ollama's explicit /api/show metadata and actual request assembly, mark only replaceable history summaries as ephemeral, and surface budget/overflow telemetry in task events. Hard prompt truncation remains disabled until each context source has a clear ownership and preservation contract.
