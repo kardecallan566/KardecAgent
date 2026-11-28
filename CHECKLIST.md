@@ -256,3 +256,14 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] P1 telemetry: planning and execution context-budget events, including per-source trim/overflow reports.
 - [x] P1 safety: only explicitly ephemeral, non-tool messages may be trimmed; approved project memory and active context are preserved.
 - [ ] P1 verification: regression and synthetic large-context benchmarks.
+
+
+## M7 / Project Intelligence Index
+
+- [x] P2 L0 workspace inventory: total files, top-level directories and extension distribution.
+- [x] P2 L1 directory hierarchy: parent relationships, recursive/direct counts, extension summaries and bounded file samples.
+- [x] Incremental file fingerprints with stat-based invalidation, deleted-file removal and atomic cache persistence.
+- [x] Reuse the same bounded project inventory between planning and execution.
+- [ ] P2 L2 symbol index: definitions, references, imports and module relationships.
+- [ ] P2 semantic dependency graph and task-aware symbol retrieval.
+- [ ] P2 verification: synthetic repositories with 1k/10k/50k files and incremental update benchmarks.
