@@ -777,3 +777,41 @@ def test_invalid_tool_protocol_cannot_cycle_through_multiple_models(tmp_path: Pa
     assert len(approvals) == 1
     assert any(event.event_type == "model_escalation_suppressed" for event in result.events)
     assert any(event.event_type == "model_protocol_stalled" for event in result.events)
+
+
+def test_executor_uses_native_tool_calling_for_file_replacement(tmp_path: Path):
+    import json
+    from kardecagent.llm.client import LLMResponse
+    target = tmp_path / "loucura.py"
+    target.write_text("a = 5 + 5\\nprint(a)\\n", encoding="utf-8")
+    calculator = "def calculadora(a, b):\\n    return a + b\\n"
+    actions = [
+        ("read_file", {"path": "loucura.py"}),
+        ("write_file", {"path": "loucura.py", "content": calculator, "plan_step": 1}),
+        ("read_file", {"path": "loucura.py"}),
+        ("complete_step", {"step": 1, "evidence": "Read-back verified", "plan_step": 1}),
+        ("finish", {"reason": "Saved and verified", "criteria_evidence": [{"criterion": "calculator saved", "evidence": "Read-back matched"}]})
+    ]
+    class NativeFakeLLM:
+        model = "native-tools-fixture"
+        def __init__(self):
+            self.calls = 0
+        def chat_with_tools(self, messages, tools, *, temperature=0.2):
+            assert any(item["function"]["name"] == "write_file" for item in tools)
+            name, arguments = actions[self.calls]
+            self.calls += 1
+            args = dict(arguments)
+            step = args.pop("plan_step", None)
+            payload = {"tool": name, "arguments": args}
+            if step is not None:
+                payload["plan_step"] = step
+            return LLMResponse(json.dumps(payload), {})
+        def chat(self, messages, *, temperature=0.2):
+            raise AssertionError("executor should use native tool calling")
+    llm = NativeFakeLLM()
+    loop = AgentLoop(llm, Settings(max_iterations=5))
+    plan = ExecutionPlan("Replace file", ["Replace and verify loucura.py"], ["Read back saved file"], [], ["calculator saved"])
+    result = loop.execute_approved_plan(tmp_path, "replace loucura.py with calculator", plan, make_state(tmp_path))
+    assert result.status is TaskStatus.COMPLETED
+    assert target.read_text(encoding="utf-8") == calculator
+    assert llm.calls == 5
