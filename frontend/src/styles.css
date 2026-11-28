@@ -745,3 +745,155 @@ body { min-width:900px; }
 .task-file-diff pre .diff-hunk{color:#83b9e6}
 .task-file-diff-unavailable{margin-top:9px;color:#9a8e75;font-size:10px}
 .task-file-fingerprints code{display:block;overflow-wrap:anywhere;margin-top:6px;color:#828c9b;font:9px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}
+
+
+/* Conflict-aware file restore workflow */
+.task-file-restore-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+.task-file-restore-actions button,
+.restore-notice button,
+.restore-modal button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--border, rgba(255,255,255,.12));
+  border-radius: 8px;
+  padding: 7px 11px;
+  background: var(--surface-2, rgba(255,255,255,.05));
+  color: var(--text, inherit);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.task-file-restore-actions button:disabled,
+.restore-modal button:disabled,
+.restore-notice button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+.restore-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(5, 7, 14, .72);
+  backdrop-filter: blur(5px);
+}
+.restore-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(780px, 100%);
+  max-height: min(84vh, 900px);
+  overflow: hidden;
+  padding: 20px;
+  border: 1px solid var(--border, rgba(255,255,255,.14));
+  border-radius: 14px;
+  background: var(--panel, #171923);
+  color: var(--text, #f5f5f7);
+  box-shadow: 0 24px 90px rgba(0,0,0,.45);
+}
+.restore-modal > header,
+.restore-modal > footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.restore-modal > header > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+.restore-modal > header strong { font-size: 15px; }
+.restore-modal > header span {
+  overflow-wrap: anywhere;
+  color: var(--muted, #9da3b4);
+  font-size: 12px;
+}
+.restore-ready,
+.restore-conflict {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border-radius: 9px;
+  padding: 12px;
+  font-size: 13px;
+}
+.restore-ready {
+  border: 1px solid rgba(58, 181, 126, .28);
+  background: rgba(58, 181, 126, .08);
+  color: var(--text, inherit);
+}
+.restore-conflict {
+  border: 1px solid rgba(235, 91, 91, .35);
+  background: rgba(235, 91, 91, .09);
+}
+.restore-conflict p { margin: 5px 0; color: var(--muted, #b4b8c5); }
+.restore-conflict small { overflow-wrap: anywhere; color: var(--muted, #9da3b4); }
+.restore-preview-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--muted, #a4a9b7);
+  font-size: 12px;
+}
+.restore-preview-meta span {
+  border: 1px solid var(--border, rgba(255,255,255,.1));
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+.restore-preview-diff {
+  min-height: 90px;
+  max-height: 42vh;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border, rgba(255,255,255,.1));
+  border-radius: 8px;
+  background: rgba(0,0,0,.18);
+  font: 11px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre;
+}
+.restore-preview-binary {
+  margin: 0;
+  color: var(--muted, #a4a9b7);
+  font-size: 12px;
+}
+.restore-modal > footer { justify-content: flex-end; }
+.restore-modal .restore-confirm {
+  border-color: var(--accent, #8b72e8);
+  background: var(--accent, #7255d8);
+  color: white;
+}
+.restore-modal .restore-cancel { background: transparent; }
+.restore-notice {
+  position: fixed;
+  right: 22px;
+  bottom: 52px;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(640px, calc(100vw - 36px));
+  padding: 10px 12px;
+  border: 1px solid var(--border, rgba(255,255,255,.14));
+  border-radius: 10px;
+  background: var(--panel, #171923);
+  color: var(--text, #f5f5f7);
+  box-shadow: 0 12px 40px rgba(0,0,0,.32);
+  font-size: 12px;
+}
+.restore-notice > span { flex: 1; }
+@media (max-width: 640px) {
+  .restore-modal-backdrop { padding: 10px; }
+  .restore-modal { padding: 14px; }
+  .restore-notice { right: 10px; bottom: 42px; left: 10px; max-width: none; }
+}
