@@ -227,3 +227,23 @@ def test_structured_context_rejects_invalid_global_input_limit():
     manager = ContextBudgetManager()
     with pytest.raises(ValueError, match="input_limit"):
         manager.trim_structured_context([], input_limit=True)
+
+
+def test_trim_preserves_explicitly_canonical_messages_even_if_marked_ephemeral():
+    manager = ContextBudgetManager()
+    messages = [
+        {"role": "system", "content": "Policy."},
+        {"role": "user", "content": "Original task."},
+        {
+            "role": "assistant",
+            "content": "Evidence summary " * 40,
+            "kardecagent_ephemeral": True,
+            "kardecagent_canonical": True,
+        },
+        {"role": "assistant", "content": "Optional old explanation " * 40, "kardecagent_ephemeral": True},
+        {"role": "user", "content": "Latest request."},
+    ]
+    trimmed, removed = manager.trim_ephemeral(messages, input_limit=100)
+    assert removed == (3,)
+    assert trimmed[2] == messages[2]
+    assert trimmed[-1] == messages[-1]
