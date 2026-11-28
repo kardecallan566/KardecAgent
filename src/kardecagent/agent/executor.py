@@ -25,7 +25,7 @@ from ..tools import (
 )
 from .qa import ProjectQAEngine
 from .plan import ExecutionPlan, PlanError, PlanTracker, parse_plan
-from .step_semantics import classify_steps
+from .step_semantics import classify_steps, evaluate_step_evidence
 from .security import assess_security, security_requirements_for
 from .security_review import (
     SecurityReviewError, parse_security_review, security_review_instructions,
@@ -1003,6 +1003,37 @@ class AgentExecutor:
                 if tracker.completed or step != action.plan_step or step != tracker.current_step:
                     state.record("plan_scope_violation", "Step completion rejected.",
                                  requested_step=step, active_step=active_step_number())
+                    continue
+                semantic_evidence = evaluate_step_evidence(
+                    step, plan.steps[step - 1], state.events, action.arguments["evidence"]
+                )
+                state.record(
+                    "semantic_step_evidence",
+                    "Semantic completion evidence was checked against the active step intent.",
+                    plan_step=step,
+                    **semantic_evidence,
+                )
+                if not semantic_evidence["valid"]:
+                    state.record(
+                        "semantic_step_completion_rejected",
+                        "Step completion rejected because required evidence for its semantic intent is missing.",
+                        plan_step=step,
+                        intent=semantic_evidence["intent"],
+                        reason=semantic_evidence["reason"],
+                        observed_tools=semantic_evidence["observed_tools"],
+                    )
+                    messages += [
+                        {"role": "assistant", "content": response.content},
+                        {"role": "user", "content": json.dumps({
+                            "error": "semantic_step_evidence_missing",
+                            "step": step,
+                            "intent": semantic_evidence["intent"],
+                            "expected_evidence": semantic_evidence["expected_evidence"],
+                            "reason": semantic_evidence["reason"],
+                            "observed_tools": semantic_evidence["observed_tools"],
+                            "instruction": "Do not claim this step is complete. Perform the required evidence-producing action for this step, then call complete_step again with a factual summary. Do not repeat successful inspections or checks; reuse their recorded results.",
+                        }, ensure_ascii=False)},
+                    ]
                     continue
                 artifact_report = self._verify_artifacts(root, state, plan_step=step)
                 state.record(
