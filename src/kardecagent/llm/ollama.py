@@ -137,8 +137,15 @@ class OllamaClient:
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         """Measure every Ollama request and trim only explicitly ephemeral turns."""
         profile = self.get_context_profile()
+        initial_measurement = self.context_budget_manager.measure(
+            messages,
+            context_window=profile.get("context_window"),
+            parameter_billions=profile.get("parameter_billions"),
+        )
         structured_messages, source_budget_reports = (
-            self.context_budget_manager.trim_structured_context(messages)
+            self.context_budget_manager.trim_structured_context(
+                messages, input_limit=initial_measurement.budget.input_limit
+            )
         )
         measurement = self.context_budget_manager.measure(
             structured_messages,
