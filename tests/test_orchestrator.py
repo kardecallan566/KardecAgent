@@ -463,3 +463,43 @@ def test_specialist_model_is_not_used_without_approval_callback(tmp_path: Path, 
 
     assert result.completed
     assert seen_models == ["primary"]
+
+
+def test_rejected_specialist_model_keeps_primary_for_subtask(tmp_path: Path, monkeypatch):
+    from kardecagent.agent.loop import AgentLoop
+    from kardecagent.llm.router import EscalatingLLMClient
+
+    class ModelClient:
+        def __init__(self, model, strengths):
+            self.model = model
+            self.model_capabilities = {"strengths": strengths}
+
+        def chat(self, messages, *, temperature=0.2):
+            raise AssertionError("test execution is intercepted before inference")
+
+    primary = ModelClient("primary", ["reasoning"])
+    specialist = ModelClient("coder", ["coding"])
+    orchestrator = Orchestrator(EscalatingLLMClient(primary, [specialist]), Settings())
+    board = TaskBoard()
+    board.add(Subtask(
+        "1", "Implementation", "Implement the Python module",
+        scope=("src",), plan_steps=(1,), role="developer",
+    ))
+    seen_models = []
+
+    def fake_execute(self, *args, **kwargs):
+        seen_models.append(self.llm.model)
+        state = args[3]
+        state.transition(TaskStatus.VERIFYING, reason="fixture verification")
+        state.transition(TaskStatus.VERIFIED, reason="fixture verified")
+        state.transition(TaskStatus.COMPLETED, reason="fixture completed")
+        return state
+
+    monkeypatch.setattr(AgentLoop, "execute_approved_plan", fake_execute)
+    result = orchestrator.execute_approved_plan(
+        tmp_path, "Implement module", make_plan(1), board,
+        model_switch_approval_callback=lambda request: False,
+    )
+
+    assert result.completed
+    assert seen_models == ["primary"]
