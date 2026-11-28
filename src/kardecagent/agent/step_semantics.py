@@ -17,8 +17,8 @@ INTENTS = ("inspection", "analysis", "implementation", "validation")
 # Remove only the filename token (not its parent folder), so "Run tests/test_x.py"
 # still retains the validation signal from the "tests/" directory.
 _FILENAME_TOKEN = re.compile(
-    r"(?<![\\w.-])[\\w.-]+\\.(?:pyi?|js|jsx|ts|tsx|rs|go|java|cs|cpp|c|h|hpp|"
-    r"json|toml|ya?ml|md|html?|css|scss|sql|sh|bat|ps1|vue|svelte)\\b",
+    r"(?<![\w.-])[\w.-]+\.(?:pyi?|js|jsx|ts|tsx|rs|go|java|cs|cpp|c|h|hpp|"
+    r"json|toml|ya?ml|md|html?|css|scss|sql|sh|bat|ps1|vue|svelte)\b",
     re.I,
 )
 
