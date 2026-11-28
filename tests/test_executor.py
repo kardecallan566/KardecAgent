@@ -495,7 +495,8 @@ def test_executor_advances_only_after_explicit_step_completion(tmp_path: Path):
         for event in result.events
         if event.event_type in {
             "semantic_step_evidence", "semantic_step_completion_rejected",
-            "plan_scope_violation", "tool_result", "tool_error",
+            "artifact_verification", "artifact_verification_failed",
+            "integrity_change", "plan_scope_violation", "tool_result", "tool_error",
         }
     ]
     assert (tmp_path / "teste.py").read_text(encoding="utf-8") == "# counter placeholder\nfor i in range(11):\n    print(i)\n"
