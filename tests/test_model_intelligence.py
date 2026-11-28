@@ -107,7 +107,7 @@ def test_provider_inventory_refresh_exposes_new_models_to_catalog():
     llm = EscalatingLLMClient(primary, alternatives_provider=lambda: [coder])
     llm.refresh_inventory()
     catalog = ModelCapabilityCatalog.from_clients(llm.clients)
-    assert [item["model"] for item in catalog.capabilities] == ["primary", "coder"]
+    assert [item.model for item in catalog.capabilities] == ["primary", "coder"]
     assert catalog.recommend(objective="Implement a module").model == "coder"
 
 
