@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from math import ceil
+from math import ceil, isfinite
 from typing import Any, Callable, Iterable, Mapping
 
 
@@ -67,7 +67,7 @@ class ContextBudgetManager:
         if isinstance(context_window, bool) or not isinstance(context_window, int) or context_window <= 0:
             raise ValueError("context_window must be a positive integer or None")
         ratio = 0.50 if parameter_billions is not None and parameter_billions <= 7.0 else 0.65
-        return max(512, min(configured, int(context_window * ratio)))
+        return max(1, min(configured, int(context_window * ratio)))
 
     def budget(
         self,
@@ -79,6 +79,7 @@ class ContextBudgetManager:
         if parameter_billions is not None and (
             isinstance(parameter_billions, bool)
             or not isinstance(parameter_billions, (int, float))
+            or not isfinite(parameter_billions)
             or parameter_billions <= 0
         ):
             raise ValueError("parameter_billions must be positive or None")
@@ -154,6 +155,7 @@ class ContextBudgetManager:
             i for i, message in enumerate(messages)
             if message.get("kardecagent_ephemeral") is True
             and message.get("role") not in {"system", "tool", "function"}
+            and not message.get("tool_calls")
             and i != current_user
         ]
         removed: set[int] = set()
