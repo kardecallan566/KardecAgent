@@ -109,3 +109,11 @@ def test_provider_inventory_refresh_exposes_new_models_to_catalog():
     catalog = ModelCapabilityCatalog.from_clients(llm.clients)
     assert [item["model"] for item in catalog.capabilities] == ["primary", "coder"]
     assert catalog.recommend(objective="Implement a module").model == "coder"
+
+
+def test_specialist_role_contributes_to_capability_matching():
+    catalog = ModelCapabilityCatalog([
+        ModelCapability("primary", strengths=("reasoning",)),
+        ModelCapability("coder", strengths=("coding",)),
+    ])
+    assert catalog.recommend(objective="Build the requested feature", role="developer").model == "coder"
