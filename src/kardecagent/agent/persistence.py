@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -228,27 +229,35 @@ class TaskStore:
         return target
 
     def delete_by_id(self, identifier: str) -> bool:
-        """Delete one inactive task snapshot and its journal from this workspace."""
-        if not isinstance(identifier, str) or not identifier.strip():
-            raise PersistenceError("task identifier is required")
-        match = next((item for item in self.list_recent(limit=100) if item[0] == identifier), None)
-        if match is None:
+        """Delete a persisted task by its stable snapshot filename.
+
+        Do not route deletion through list_recent(): that API intentionally
+        validates/reconstructs only a bounded set of resumable tasks and can
+        hide damaged or older snapshots from the history cleanup operation.
+        """
+        if not isinstance(identifier, str) or re.fullmatch(r"[0-9a-f]{20}", identifier) is None:
+            raise PersistenceError("invalid task identifier")
+        if not self.directory.exists():
             return False
-        _, state, _plan, _board = match
-        # The Studio only exposes deletion for non-live tasks. A persisted
-        # RUNNING state can represent an interrupted execution restored at startup.
+        if self.directory.is_symlink():
+            raise PersistenceError("task store directory cannot be a symlink")
+
+        snapshot = self.directory / f"{identifier}.json"
         targets = (
-            self.path_for(state.task),
-            self.path_for(state.task).with_suffix(".json.bak"),
-            self.journal_path_for(state.task),
+            snapshot,
+            snapshot.with_suffix(".json.bak"),
+            self.directory / f"{identifier}.journal",
         )
-        for target in targets:
-            if target.parent.resolve() != self.directory.resolve():
-                raise PersistenceError("task path escapes the workspace task store")
-            try:
+        if not any(target.exists() or target.is_symlink() for target in targets):
+            return False
+        try:
+            for target in targets:
+                if target.parent.resolve() != self.directory.resolve():
+                    raise PersistenceError("task path escapes the workspace task store")
                 target.unlink(missing_ok=True)
-            except OSError as exc:
-                raise PersistenceError("failed to delete persisted task") from exc
+            self._fsync_directory()
+        except OSError as exc:
+            raise PersistenceError("failed to delete persisted task") from exc
         return True
 
     def list_recent(
