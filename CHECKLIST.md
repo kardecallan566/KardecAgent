@@ -240,3 +240,70 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Fingerprint pre-existing dirty files so in-place changes are detected.
 - [x] Reject command execution results that introduce changes outside the subtask scope.
 - [x] Automatic safe remediation/rollback for out-of-scope command side effects.
+
+## Tucano architecture research — roadmap proposal (planning only)
+
+Reference analysis: `docs/TUCANO_ARCHITECTURE_RESEARCH.md`.
+
+**Hard invariant:** 100% of agent inference and intelligence must run on locally configured models. No cloud LLM, external inference API, hosted gateway, subscription-backed harness or remote model fallback. MCP may integrate explicitly authorized tools, but must never become an inference route.
+
+This section records future work only. It does not mark unimplemented capabilities as complete and does not authorize implementation by itself.
+
+### M2 — finish reliable single-task lifecycle first
+- [ ] Independent reviewer phase with structured findings.
+- [ ] Reviewer-to-executor feedback and bounded repair within approved scope.
+- [ ] Final verification of every acceptance criterion.
+- [ ] Evidence-backed final report.
+- [ ] Regression suite for repeated inspection/tool calls, failed validation, replanning and model-switch loops.
+
+### M3 — coordinated specialist agents
+- [ ] Define one canonical shared task-context contract derived from existing task, plan, event and subtask records.
+- [ ] Define typed delegation records linked to parent task and approved plan steps.
+- [ ] Add explicit role responsibilities, deliverable schemas and workflow permissions.
+- [ ] Implement bounded handoff/return lifecycle with requester identity, depth limits, cycle prevention and cancellation propagation.
+- [ ] Route failures to eligible specialists without expanding approved scope.
+- [ ] Share evidence and context by stable references; avoid duplicated mutable task state.
+- [ ] Add unified parent/child/agent trace correlation.
+- [ ] Enable parallelism only after dependency, disjoint-scope and measured local-resource checks.
+
+### M4 — scoped persistent memory
+- [ ] Agent-private memory scope.
+- [ ] Task-shared memory/context scope.
+- [ ] Project-shared architecture and decision memory.
+- [ ] Evidence provenance, confidence/status, supersession and deletion semantics.
+- [ ] Retrieval budgets and cross-project/privacy isolation tests.
+- [ ] Keep task state and execution journal as the source of truth; memory is derived knowledge, not a duplicate task database.
+
+### M9 — unified security, permissions and isolation
+- [ ] Central effective-permission evaluation at tool/process execution time.
+- [ ] Per-agent/per-tool read, write, sensitive and high-risk grants.
+- [ ] Exact-call approval receipt bound to server, tool, schema and canonical arguments.
+- [ ] Approval expiry, revocation, audit and revalidation on any material call change.
+- [ ] Prove delegated agents cannot gain authority beyond parent/user grants.
+- [ ] Process lifecycle, cancellation, environment filtering and resource ceilings.
+- [ ] Evaluate disposable local sandbox/container execution with explicit mounts and network policy.
+- [ ] Security tests for tool metadata injection, stale approvals, schema changes, path escapes and cross-scope access.
+
+### MCP tool integration — after the policy contract
+- [ ] Define a transport-independent internal tool contract before choosing an MCP implementation.
+- [ ] Prototype local stdio MCP behind a Core adapter.
+- [ ] Add server/tool inventory, schema validation and lifecycle management.
+- [ ] Expose only approved tools to each agent/session.
+- [ ] Route all calls through the single KardecAgent permission and approval engine.
+- [ ] Treat remote MCP as opt-in network tool integration, not inference; clearly disclose data/network requirements.
+- [ ] Test offline mode and prove all model calls remain local.
+
+### M5/M6 — coordinated-agent Studio and resource awareness
+- [ ] Agent roster, roles, delegation tree and handoff visualization.
+- [ ] Approval queue with exact operation, arguments and impact.
+- [ ] Unified timeline for agent/model/tool/approval/review events.
+- [ ] Per-agent measured token, duration, RAM/VRAM/CPU and tool metrics; mark unavailable metrics honestly.
+- [ ] Global pause and per-task/per-agent cancellation.
+- [ ] Resource-aware concurrency based on actual local hardware headroom.
+
+### Architectural decision
+- [x] Tucano is a reference for patterns and design study only; no Tucano subsystem/framework is adopted.
+- [x] Preserve KardecAgent Core, IDE, task model, Skills, model client and single-source-of-truth architecture.
+- [x] Local-only inference is a hard invariant for planning, routing, delegation, coding, review, memory and summarization.
+- [x] Roles, Skills, MCP metadata and tool outputs cannot grant permissions or override policy.
+
