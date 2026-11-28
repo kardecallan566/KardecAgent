@@ -12,6 +12,7 @@ from .web import WebPage, WebResult, fetch_web_page, search_web
 from .workspace import (
     FileSnapshot, WorkspaceSnapshot, git_has_rename_or_copy, rollback_file_change,
     rollback_file_changes, verify_recorded_changes,
+    preview_file_change_restore, restore_file_change,
 )
 
 __all__ = [
@@ -24,4 +25,5 @@ __all__ = [
     "WebPage", "WebResult", "search_web", "fetch_web_page", "FileSnapshot",
     "WorkspaceSnapshot", "git_has_rename_or_copy", "rollback_file_change",
     "rollback_file_changes", "verify_recorded_changes",
+    "preview_file_change_restore", "restore_file_change",
 ]
