@@ -702,3 +702,51 @@ def test_write_file_does_not_overwrite_changes_since_agent_read(tmp_path: Path):
         event.event_type == "tool_error" and "changed concurrently" in event.message
         for event in result.events
     )
+
+
+def test_agent_executes_full_existing_file_replacement_and_reads_back(tmp_path: Path):
+    """Regression for the user-visible failure: explain/edit guidance is not a file mutation."""
+    original = "a = 5 + 5\\nprint(a)\\n"
+    calculator = (
+        "def calculadora(num1, num2, operacao):\\n"
+        "    if operacao == '+':\\n"
+        "        return num1 + num2\\n"
+        "    elif operacao == '-':\\n"
+        "        return num1 - num2\\n"
+        "    elif operacao == '*':\\n"
+        "        return num1 * num2\\n"
+        "    elif operacao == '/':\\n"
+        "        if num2 == 0:\\n"
+        "            return \"Erro: Divisão por zero\"\\n"
+        "        return num1 / num2\\n"
+        "    return \"Erro: Operação inválida\"\\n"
+        "\\n"
+        "num1 = float(input(\"Digite o primeiro número: \"))\\n"
+        "num2 = float(input(\"Digite o segundo número: \"))\\n"
+        "operacao = input(\"Digite a operação (+, -, *, /): \")\\n"
+        "print(\"O resultado é:\", calculadora(num1, num2, operacao))\\n"
+    )
+    target = tmp_path / "loucura.py"
+    target.write_text(original, encoding="utf-8")
+    llm = FakeLLM([
+        '{"tool":"read_file","arguments":{"path":"loucura.py"}}',
+        '{"tool":"write_file","arguments":{"path":"loucura.py","content":' + __import__("json").dumps(calculator, ensure_ascii=False) + '},"plan_step":1}',
+        '{"tool":"read_file","arguments":{"path":"loucura.py"}}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Read-back exactly matches the requested calculator implementation."},"plan_step":1}',
+        '{"tool":"finish","arguments":{"reason":"File replacement completed and verified","criteria_evidence":[{"criterion":"loucura.py contains the calculator implementation","evidence":"The file was re-read from disk and matches the requested content."}]}}',
+    ])
+    loop = AgentLoop(llm, Settings(max_iterations=5))
+    plan = ExecutionPlan(
+        "Replace loucura.py with a simple two-number calculator",
+        ["Inspect and replace loucura.py with the calculator, then read it back"],
+        ["Read back loucura.py and verify the saved content"],
+        [],
+        ["loucura.py contains the calculator implementation"],
+    )
+
+    result = loop.execute_approved_plan(tmp_path, "Replace the code in loucura.py with the calculator", plan, make_state(tmp_path))
+
+    assert result.status is TaskStatus.COMPLETED
+    assert target.read_text(encoding="utf-8") == calculator
+    assert any(event.event_type == "tool_result" and event.data.get("tool") == "write_file" for event in result.events)
+    assert any(event.event_type == "tool_result" and event.data.get("tool") == "read_file" for event in result.events)
