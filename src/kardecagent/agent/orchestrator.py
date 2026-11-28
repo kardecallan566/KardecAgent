@@ -68,9 +68,11 @@ class Orchestrator:
         clients = list(getattr(self.llm, "clients", [self.llm]))
         return ModelCapabilityCatalog.from_clients(clients)
 
-    def model_recommendations(self, subtasks: list[Subtask]) -> list[dict]:
-        """Return advisory model assignments; execution remains on the configured client."""
-        catalog = self.model_catalog()
+    def model_recommendations(
+        self, subtasks: list[Subtask], *, catalog: ModelCapabilityCatalog | None = None
+    ) -> list[dict]:
+        """Return deterministic model assignments from the current capability catalog."""
+        catalog = catalog or self.model_catalog()
         return [
             {"subtask_id": subtask.id, **catalog.recommend(
                 objective=subtask.objective, role=getattr(subtask, "role", "general")
@@ -375,13 +377,16 @@ class Orchestrator:
                 configured_parallelism=max(1, min(4, self.settings.max_parallel_subtasks)),
             )
 
-        model_recommendations = self.model_recommendations(list(board.subtasks.values()))
+        model_catalog = self.model_catalog()
+        model_recommendations = self.model_recommendations(
+            list(board.subtasks.values()), catalog=model_catalog
+        )
         if parent_state is not None:
             parent_state.record(
                 "multi_model_recommendations",
                 "Model capabilities were evaluated for each subtask; specialist execution is gated by explicit approval.",
                 recommendations=model_recommendations,
-                model_inventory=self.model_catalog().inventory(),
+                model_inventory=model_catalog.inventory(),
                 execution_model=str(getattr(self.llm, "model", "unknown")),
                 automatic_switch=False,
                 approval_required_for_switch=True,
