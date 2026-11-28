@@ -524,7 +524,7 @@ function App() {
       }
       if (message.type === "files.restore.apply.response") {
         setRestoreBusyPath(null);
-        const result = message.payload as { available?: boolean; restored?: boolean; path?: string; undo_id?: string; message?: string } | undefined;
+        const result = message.payload as { available?: boolean; restored?: boolean; path?: string; undo_id?: string; exists_after?: boolean; message?: string } | undefined;
         if (!result?.available || !result.restored || !result.undo_id || !result.path) {
           setRestoreNotice(result?.message || "A restauração não foi aplicada.");
           return;
