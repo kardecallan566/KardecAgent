@@ -130,6 +130,8 @@ def test_project_index_builds_hierarchy_and_reuses_unchanged_fingerprints(tmp_pa
 
 
 def test_project_index_removes_deleted_files_and_recovers_corrupt_cache(tmp_path):
+    import json
+
     _write(tmp_path, "src/keep.py", "KEEP = 1")
     _write(tmp_path, "src/remove.py", "REMOVE = 1")
     first = project_index(tmp_path)
@@ -141,7 +143,9 @@ def test_project_index_removes_deleted_files_and_recovers_corrupt_cache(tmp_path
     assert "src/remove.py" not in second["files"]
 
     cache_path = tmp_path / ".kardecagent" / "project-index.json"
-    cache_path.write_text("{broken", encoding="utf-8")
+    cache_payload = json.loads(cache_path.read_text(encoding="utf-8"))
+    cache_payload["files"]["src/keep.py"]["sha256"] = "0" * 64
+    cache_path.write_text(json.dumps(cache_payload), encoding="utf-8")
     rebuilt = project_index(tmp_path)
     assert rebuilt["cache"]["hashed_files"] == 1
     assert rebuilt["cache"]["persisted"] is True
