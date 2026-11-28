@@ -298,7 +298,8 @@ class AgentLoop:
                         if skill_preparation is not None else ()
                     ),
                     skill_catalog=SkillCatalog(root),
-                    skill_approval_callback=skill_approval_callback)
+                    skill_approval_callback=skill_approval_callback,
+                    model_switch_approval_callback=model_switch_approval_callback)
                 state.record("subtask_execution_finished", "Logical subtask execution finished.",
                              board=board.as_dict())
                 if not board.completed:
