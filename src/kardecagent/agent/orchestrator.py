@@ -11,7 +11,7 @@ from typing import Callable
 from ..config import Settings
 from ..llm.router import ChatClient, EscalatingLLMClient, ModelSwitchRequest
 from ..llm.cleaner import extract_json_payload
-from ..project import project_snapshot
+from ..project import project_inventory, project_snapshot
 from .diagnostics import diagnose_failure
 from .adaptive_intelligence import AdaptiveIntelligenceEngine
 from .skills import SkillCatalog, SkillError
@@ -91,9 +91,13 @@ class Orchestrator:
 
     def decompose(self, plan: ExecutionPlan, project_root: Path) -> TaskBoard:
         manager = SubtaskManager(project_root)
+        inventory = project_inventory(project_root, limit=120)
         context = {
             "approved_plan": plan.as_dict(),
-            "project_files": project_snapshot(project_root, limit=500),
+            "project_files": inventory["files"],
+            "project_map": {
+                key: value for key, value in inventory.items() if key != "files"
+            },
             "constraints": {"max_subtasks": manager.max_subtasks, "max_depth": manager.max_depth},
         }
         messages = [
