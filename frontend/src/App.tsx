@@ -45,6 +45,18 @@ type GitFileChange = { path: string; status: string; staged: boolean; unstaged: 
 type GitStatus = { is_repo: boolean; branch: string; ahead: number; behind: number; files: GitFileChange[]; truncated: boolean };
 type GitDiff = { staged: string; working: string };
 type RuntimeEventItem = { id: string; type: string; message: string; timestamp?: string; data?: Record<string, unknown> };
+type RuntimeFileChange = {
+  path: string; operation: string; status: string; change_kind: string;
+  added_lines: number; removed_lines: number; diff: string | null;
+  diff_available: boolean; diff_truncated: boolean; sha256_before?: string | null;
+  sha256_after?: string | null; plan_step?: number; subtask_id?: string | null;
+};
+function runtimeFileChanges(event: RuntimeEventItem): RuntimeFileChange[] {
+  if (event.type !== "file_change" || !event.data || !Array.isArray(event.data.files)) return [];
+  return event.data.files.filter((item): item is RuntimeFileChange =>
+    Boolean(item && typeof item === "object" && typeof (item as RuntimeFileChange).path === "string")
+  );
+}
 
 function runtimeEventDetails(data?: Record<string, unknown>): string[] {
   if (!data) return [];
@@ -2033,6 +2045,27 @@ function App() {
                   </article>)}
                 </div> : <div className="runtime-graph-empty"><Workflow size={22}/><strong>Aguardando o plano do gestor</strong><p>Assim que o core gerar o plano aprovado, as etapas aparecerão aqui. Se houver decomposição, o mapa muda para o grafo real de subtarefas e dependências.</p></div>}
               </section>
+              {runtimeEvents.some(event => runtimeFileChanges(event).length > 0) && <section className="task-file-changes">
+                <div className="process-section-title"><strong><FileCode2 size={15}/> Alterações nos arquivos</strong><span>{runtimeEvents.reduce((total, event) => total + runtimeFileChanges(event).length, 0)} arquivo(s) registrado(s)</span></div>
+                <p className="task-file-changes-intro">Mudanças realizadas pelo agente, com status de verificação e comparação antes/depois. Abra cada item para revisar o diff.</p>
+                {runtimeEvents.slice().reverse().filter(event => runtimeFileChanges(event).length > 0).slice(0, 30).map(event => <div className="task-file-change-group" key={event.id}>
+                  <div className="task-file-change-event-meta"><span>{event.timestamp ? new Date(event.timestamp).toLocaleString("pt-BR") : "Evento recente"}</span><span>{event.message}</span></div>
+                  {runtimeFileChanges(event).map((change, index) => <article className="task-file-change-card" key={change.path + index}>
+                    <div className="task-file-change-heading">
+                      <FileCode2 size={15}/>
+                      <strong title={change.path}>{change.path}</strong>
+                      <span className={"task-file-change-kind kind-" + change.change_kind}>{change.change_kind === "created" ? "CRIADO" : change.change_kind === "deleted" ? "REMOVIDO" : "MODIFICADO"}</span>
+                      <span className="task-file-change-verified"><CheckCircle2 size={12}/>{change.status === "verified" ? "VERIFICADO" : change.status.toUpperCase()}</span>
+                    </div>
+                    <div className="task-file-change-stats"><span className="diff-added">+{change.added_lines} linhas</span><span className="diff-removed">−{change.removed_lines} linhas</span><span>{change.operation}</span>{change.plan_step ? <span>Etapa {change.plan_step}</span> : null}{change.subtask_id ? <span>Subtarefa {change.subtask_id}</span> : null}</div>
+                    {change.diff_available && typeof change.diff === "string" ? <details className="task-file-diff">
+                      <summary>Revisar alterações <span>{change.diff_truncated ? "· diff limitado" : "· diff completo"}</span></summary>
+                      <pre>{change.diff.split("\n").map((line, lineIndex) => <span className={line.startsWith("+++") || line.startsWith("---") ? "diff-header" : line.startsWith("+") ? "diff-line-added" : line.startsWith("-") ? "diff-line-removed" : line.startsWith("@@") ? "diff-hunk" : ""} key={lineIndex}>{line || " "}{ "\n" }</span>)}</pre>
+                    </details> : <div className="task-file-diff-unavailable">O conteúdo do snapshot não está disponível para gerar o diff. Os fingerprints continuam registrados.</div>}
+                    <details className="task-file-fingerprints"><summary>Fingerprints SHA-256</summary><code>Antes: {change.sha256_before || "arquivo inexistente"}</code><code>Depois: {change.sha256_after || "arquivo inexistente"}</code></details>
+                  </article>)}
+                </div>)}
+              </section>}
               <section className="agent-team">
                 <div className="process-section-title"><strong>Executor do runtime</strong><span>Estado real · sem agentes simulados</span></div>
                 <div className="runtime-executor-card">
