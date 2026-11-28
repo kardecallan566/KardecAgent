@@ -46,7 +46,8 @@ def test_openai_compatible_native_tool_call_is_normalized(monkeypatch):
     calls = []
     def fake_post(url, *, json, headers=None, timeout=None):
         calls.append(json)
-        return FakeResponse({"choices": [{"message": {"tool_calls": [{"function": {"name": "read_file", "arguments": "{\\"path\\":\\"loucura.py\\"}"}}]}}]})
+        arguments = __import__("json").dumps({"path": "loucura.py"})
+        return FakeResponse({"choices": [{"message": {"tool_calls": [{"function": {"name": "read_file", "arguments": arguments}}]}}]})
     monkeypatch.setattr("kardecagent.llm.client.httpx.post", fake_post)
     response = LocalLLMClient("http://localhost:1234", "test-model").chat_with_tools([], tool_definitions())
     assert calls[0]["tool_choice"] == "auto"
