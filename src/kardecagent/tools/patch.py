@@ -242,11 +242,13 @@ def apply_unified_patch(root: Path, patch: str) -> PatchResult:
         try:
             for path, content in prepared.items():
                 expected_before = original_digests[path]
+                # Register before mutation: a low-level write may fail after
+                # replacement, and still needs to participate in rollback.
+                committed.append(path)
                 if content is None:
                     fs.delete_file(path, expected_sha256=expected_before)
                 else:
                     fs.write_file(path, content, expected_sha256=expected_before)
-                committed.append(path)
         except Exception as commit_error:
             rollback_errors: list[str] = []
             for path in reversed(committed):
