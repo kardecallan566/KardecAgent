@@ -401,3 +401,5 @@ def test_ollama_prepare_context_applies_source_budgets_and_reports_trimming(monk
     assert reports["project_files"]["removed_items"] == 2
     assert reports["conversation_history"]["removed_items"] == 2
     assert reports["conversation_history"]["policy"] == "oldest_first"
+    assert reports["project_files"]["input_limit_share"] == 0.25
+    assert reports["conversation_history"]["input_limit_share"] == 0.20
