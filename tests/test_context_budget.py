@@ -112,3 +112,87 @@ def test_output_reserve_is_capped_for_tiny_context_windows():
 def test_working_limit_never_exceeds_very_small_declared_context():
     budget = ContextBudgetManager().budget(context_window=256, parameter_billions=3)
     assert budget.working_limit <= 256
+
+
+def test_structured_context_uses_source_budgets_and_preserves_canonical_memory():
+    import json
+
+    project_files = ["src/core.py", "src/agent.py", "tests/test_agent.py", "README.md"]
+    history = [
+        {"role": "user", "content": "old request " * 20},
+        {"role": "assistant", "content": "old response " * 20},
+        {"role": "user", "content": "latest request"},
+    ]
+    skills = [
+        {"id": "python", "description": "Python implementation guidance"},
+        {"id": "testing", "description": "Testing guidance"},
+        {"id": "architecture", "description": "Architecture guidance"},
+    ]
+    memory = {"requirements": [{"text": "Preserve approved behavior " * 5}]}
+    brief = {"delivery_requirements": ["Keep existing stack"]}
+    project_map = {"total_files": 1200, "truncated": True}
+    editor = {"path": "src/main.py", "selection": "def main(): pass"}
+    payload = {
+        "task": "Improve the local agent",
+        "project_files": project_files,
+        "conversation_history": history,
+        "available_skills": skills,
+        "project_memory": memory,
+        "project_brief": brief,
+        "project_map": project_map,
+        "active_editor": editor,
+    }
+
+    def tokens(value):
+        return ContextBudgetManager.estimate_tokens(
+            json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        )
+
+    manager = ContextBudgetManager(source_budgets={
+        "project_files": tokens(project_files[:2]),
+        "conversation_history": tokens(history[-1:]),
+        "available_skills": tokens(skills[:1]),
+        "project_memory": 1,
+        "project_brief": 1,
+        "project_map": 1,
+        "active_editor": 1,
+    })
+    messages, reports = manager.trim_structured_context([
+        {"role": "system", "content": "Preserve policy."},
+        {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+    ])
+
+    trimmed = json.loads(messages[1]["content"])
+    source_report = reports[0]["sources"]
+    assert trimmed["project_files"] == project_files[:2]
+    assert trimmed["conversation_history"] == history[-1:]
+    assert trimmed["available_skills"] == skills[:1]
+    assert trimmed["project_memory"] == memory
+    assert trimmed["project_brief"] == brief
+    assert trimmed["project_map"] == project_map
+    assert trimmed["active_editor"] == editor
+    assert trimmed["task"] == payload["task"]
+    assert source_report["project_files"]["removed_items"] == 2
+    assert source_report["conversation_history"]["policy"] == "oldest_first"
+    assert source_report["available_skills"]["removed_items"] == 2
+    assert source_report["project_memory"]["overflow_tokens"] > 0
+    assert source_report["project_brief"]["overflow_tokens"] > 0
+
+
+def test_structured_context_leaves_non_project_json_and_non_json_messages_untouched():
+    manager = ContextBudgetManager(source_budgets={"project_files": 1})
+    messages = [
+        {"role": "user", "content": '{"tool":"read_file","arguments":{"path":"src/main.py"}}'},
+        {"role": "assistant", "content": "plain text response"},
+    ]
+    prepared, reports = manager.trim_structured_context(messages)
+    assert prepared == messages
+    assert reports == []
+
+
+def test_structured_context_rejects_invalid_source_budget():
+    manager = ContextBudgetManager(source_budgets={"project_files": True})
+    with pytest.raises(ValueError, match="source budget"):
+        manager.trim_structured_context([
+            {"role": "user", "content": '{"project_files":["src/main.py"]}'}
+        ])
