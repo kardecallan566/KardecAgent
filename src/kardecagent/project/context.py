@@ -97,20 +97,20 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _load_index_cache(path: Path, root: Path) -> dict:
+def _load_index_cache(path: Path, root: Path) -> dict | None:
     import json
 
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return {}
+        return None
     if (
         not isinstance(payload, dict)
         or payload.get("version") != _INDEX_VERSION
         or payload.get("root") != str(root)
         or not isinstance(payload.get("files"), dict)
     ):
-        return {}
+        return None
     return payload["files"]
 
 
@@ -152,7 +152,9 @@ def project_index(root: Path, *, force: bool = False) -> dict:
     """
     root = root.resolve()
     cache_path = root / ".kardecagent" / _INDEX_FILENAME
-    previous = {} if force else _load_index_cache(cache_path, root)
+    cached_files = None if force else _load_index_cache(cache_path, root)
+    previous = cached_files or {}
+    cache_valid = cached_files is not None
     files: dict[str, dict] = {}
     extensions = Counter()
     directories: dict[str, dict] = {}
@@ -222,7 +224,8 @@ def project_index(root: Path, *, force: bool = False) -> dict:
                 node["sample_files"].append(relative)
 
     removed_files = max(0, len(previous) - len(files))
-    persisted = _persist_index_cache(cache_path, root, files)
+    cache_hit = cache_valid and not force and hashed_files == 0 and removed_files == 0 and unreadable_files == 0
+    persisted = cache_hit or _persist_index_cache(cache_path, root, files)
     directory_map = []
     for node in sorted(
         directories.values(), key=lambda item: (-item["file_count"], item["path"])
@@ -250,6 +253,7 @@ def project_index(root: Path, *, force: bool = False) -> dict:
         ),
         "directory_map": directory_map,
         "cache": {
+            "cache_hit": cache_hit,
             "reused_files": reused_files,
             "hashed_files": hashed_files,
             "removed_files": removed_files,
