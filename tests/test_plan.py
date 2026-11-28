@@ -12,6 +12,11 @@ def test_parse_plan():
     assert plan.summary == "Create a site"
     assert plan.steps == ["Create HTML", "Create CSS"]
     assert plan.completion_criteria == ["result is correct"]
+    assert [item["intent"] for item in plan.as_dict()["step_semantics"]] == [
+        "implementation", "implementation"
+    ]
+    assert "[IMPLEMENTATION]" in plan.format_for_review()
+    assert "Evidência esperada:" in plan.format_for_review()
 
 
 def test_invalid_plan():
