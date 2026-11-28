@@ -375,3 +375,20 @@ def test_read_only_calls_are_not_subject_to_side_effect_guard(tmp_path: Path):
     state.record("tool_result", "read completed", tool="read_file")
 
     assert not loop.executor._is_repeated_side_effect(state, action)
+
+
+def test_project_index_metrics_are_recorded_in_task_events(tmp_path, monkeypatch):
+    loop = AgentLoop(FakeLLM([]), Settings())
+    plan = ExecutionPlan("Approved", ["Inspect project"], [], [], ["Inventory captured"])
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.py").write_text("print('ok')", encoding="utf-8")
+    monkeypatch.setattr(loop, "_create_plan", lambda *args, **kwargs: plan)
+
+    state = loop.run(tmp_path, "Inspect the project", approval_callback=lambda _plan: False)
+
+    event = next(item for item in state.events if item.event_type == "project_index_updated")
+    assert event.data["total_files"] == 1
+    assert event.data["included_files"] == 1
+    assert event.data["directory_count"] == 1
+    assert event.data["hashed_files"] == 1
+    assert event.data["persisted"] is True
