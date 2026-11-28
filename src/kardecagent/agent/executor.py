@@ -30,6 +30,7 @@ from .security_review import (
     SecurityReviewError, parse_security_review, security_review_instructions,
 )
 from .state import TaskState, TaskStatus
+from .telemetry import extract_model_usage, process_metrics
 from .tools_schema import GIT_MUTATING_TOOLS, ToolCallError, parse_tool_call, tool_definitions, tool_instructions
 from .verification import evaluate_completion_evidence, summarize_check_results
 
@@ -767,6 +768,7 @@ class AgentExecutor:
                 return False
             return no_progress_count >= no_progress_limit
 
+        task_cpu_started = time.process_time()
         for iteration in range(1, limit + 1):
             state.iteration = iteration
             state.record("iteration_started", f"Starting iteration {iteration}.")
@@ -801,6 +803,7 @@ class AgentExecutor:
                     duration_seconds=duration,
                     timeout_seconds=request_timeout,
                     error=error,
+                    **process_metrics(task_cpu_started),
                 )
                 state.transition(
                     TaskStatus.FAILED,
@@ -811,16 +814,22 @@ class AgentExecutor:
                     persistence_callback(state, plan)
                 return state
             duration = round(time.monotonic() - model_started, 3)
+            raw_response = getattr(response, "raw", {}) or {}
+            raw_response = raw_response if isinstance(raw_response, dict) else {}
+            usage_metrics = extract_model_usage(raw_response)
+            actual_model = raw_response.get("model")
             state.record(
                 "model_response_received",
                 "The model provider returned a response.",
                 iteration=iteration,
                 plan_step=state.active_plan_step,
-                model=model_name,
+                model=actual_model if isinstance(actual_model, str) and actual_model else model_name,
                 duration_seconds=duration,
                 response_chars=len(response.content),
+                **usage_metrics,
+                **process_metrics(task_cpu_started),
             )
-            escalation = (getattr(response, "raw", {}) or {}).get("_kardecagent_escalation")
+            escalation = raw_response.get("_kardecagent_escalation")
             if isinstance(escalation, dict):
                 state.record("model_escalated", "The model changed after explicit user approval.",
                              **escalation)
@@ -1232,6 +1241,8 @@ class AgentExecutor:
                 for key in ("path", "branch", "base", "remote", "number", "title", "kind", "message", "paths", "prune", "set_upstream", "draft", "method")
                 if key in action.arguments
             }
+            tool_started_at = time.monotonic()
+            tool_cpu_started = time.process_time()
             state.record("tool_started", f"Starting {action.tool}.", tool=action.tool,
                          plan_step=action.plan_step, details=safe_action_details)
             try:
@@ -1249,7 +1260,11 @@ class AgentExecutor:
                 )
                 state.record("tool_result", f"{action.tool} executed.", tool=action.tool, result=result,
                              path=action.arguments.get("path"),
-                             action_signature=self._action_signature(action), no_op=no_op)
+                             action_signature=self._action_signature(action), no_op=no_op,
+                             duration_seconds=round(time.monotonic() - tool_started_at, 3),
+                             output_bytes=len(result.encode("utf-8")) if isinstance(result, str) else None,
+                             tool_cpu_seconds=round(max(0.0, time.process_time() - tool_cpu_started), 3),
+                             **process_metrics(task_cpu_started))
                 if no_op:
                     if register_no_progress("tool completed without changing or advancing the workspace",
                                             tool=action.tool):
@@ -1269,7 +1284,10 @@ class AgentExecutor:
                              }, ensure_ascii=False)}]
             except Exception as exc:
                 state.record("tool_error", f"{action.tool} failed: {exc}",
-                             tool=action.tool, error=str(exc))
+                             tool=action.tool, error=str(exc),
+                             duration_seconds=round(time.monotonic() - tool_started_at, 3),
+                             tool_cpu_seconds=round(max(0.0, time.process_time() - tool_cpu_started), 3),
+                             **process_metrics(task_cpu_started))
                 if register_no_progress("tool execution failed", tool=action.tool):
                     return stop_stalled_execution("The model repeatedly selected actions that failed.",
                         tool=action.tool, requested_step=action.plan_step)
