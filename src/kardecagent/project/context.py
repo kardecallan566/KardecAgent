@@ -77,6 +77,7 @@ def _project_file_score(path: str, task_terms: set[str]) -> int:
 
 _INDEX_VERSION = 1
 _INDEX_FILENAME = "project-index.json"
+MAX_INDEX_HASH_BYTES = 2 * 1024 * 1024
 
 
 def _file_signature(stat_result) -> tuple[int, int, int]:
@@ -140,7 +141,10 @@ def _persist_index_cache(path: Path, root: Path, files: dict[str, dict]) -> bool
         return False
     finally:
         if temp_name and os.path.exists(temp_name):
-            os.unlink(temp_name)
+            try:
+                os.unlink(temp_name)
+            except OSError:
+                pass
     return True
 
 def project_index(root: Path, *, force: bool = False) -> dict:
@@ -162,6 +166,8 @@ def project_index(root: Path, *, force: bool = False) -> dict:
     hashed_files = 0
     unreadable_files = 0
     symlink_files = 0
+    stat_only_files = 0
+    unstable_files = 0
 
     for file_path in iter_project_files(root):
         relative = file_path.relative_to(root).as_posix()
@@ -180,24 +186,41 @@ def project_index(root: Path, *, force: bool = False) -> dict:
             and isinstance(old, dict)
             and old.get("signature") == list(signature)
             and (
-                (is_symlink and old.get("symlink") is True)
-                or (not is_symlink and isinstance(old.get("sha256"), str))
+                (is_symlink and old.get("fingerprint_status") == "symlink")
+                or (
+                    not is_symlink
+                    and (
+                        isinstance(old.get("sha256"), str)
+                        or old.get("fingerprint_status") == "stat_only"
+                    )
+                )
             )
         ):
             sha256 = old.get("sha256")
+            fingerprint_status = old.get("fingerprint_status", "sha256" if sha256 else "stat_only")
             reused_files += 1
         elif is_symlink:
+            fingerprint_status = "symlink"
             symlink_files += 1
+        elif signature[0] is not None and signature[0] > MAX_INDEX_HASH_BYTES:
+            fingerprint_status = "stat_only"
+            stat_only_files += 1
         elif signature[0] is not None:
             try:
                 sha256 = _sha256_file(file_path)
                 stat_after = file_path.lstat()
                 if _file_signature(stat_after) != signature:
                     sha256 = None
+                    fingerprint_status = "unstable"
+                    unstable_files += 1
+                else:
+                    fingerprint_status = "sha256"
                 hashed_files += 1
             except OSError:
+                fingerprint_status = "unreadable"
                 unreadable_files += 1
         else:
+            fingerprint_status = "unreadable"
             unreadable_files += 1
 
         files[relative] = {
@@ -205,6 +228,7 @@ def project_index(root: Path, *, force: bool = False) -> dict:
             "size": signature[0],
             "sha256": sha256,
             "symlink": is_symlink,
+            "fingerprint_status": fingerprint_status,
         }
         extension = Path(relative).suffix.casefold() or "[no extension]"
         extensions[extension] += 1
@@ -230,7 +254,8 @@ def project_index(root: Path, *, force: bool = False) -> dict:
     removed_files = max(0, len(previous) - len(files))
     cache_hit = (
         cache_valid and not force and hashed_files == 0
-        and removed_files == 0 and unreadable_files == 0 and symlink_files == 0
+        and removed_files == 0 and unreadable_files == 0
+        and symlink_files == 0 and stat_only_files == 0 and unstable_files == 0
     )
     persisted = cache_hit or _persist_index_cache(cache_path, root, files)
     directory_map = []
@@ -266,6 +291,8 @@ def project_index(root: Path, *, force: bool = False) -> dict:
             "removed_files": removed_files,
             "unreadable_files": unreadable_files,
             "symlink_files": symlink_files,
+            "stat_only_files": stat_only_files,
+            "unstable_files": unstable_files,
             "persisted": persisted,
         },
     }
