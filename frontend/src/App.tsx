@@ -383,7 +383,7 @@ function App() {
   const [runtimeActivity, setRuntimeActivity] = useState("");
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [runtimeEvents, setRuntimeEvents] = useState<RuntimeEventItem[]>([]);
-  const [restorePreview, setRestorePreview] = useState<{ preview_id: string; path: string; conflict: boolean; can_restore: boolean; diff_available: boolean; diff: string | null; current_exists: boolean; restore_exists: boolean; actual_current_sha256: string | null; restore_sha256: string | null } | null>(null);
+  const [restorePreview, setRestorePreview] = useState<{ preview_id: string; path: string; conflict: boolean; can_restore: boolean; diff_available: boolean; diff_truncated?: boolean; diff: string | null; current_exists: boolean; restore_exists: boolean; actual_current_sha256: string | null; restore_sha256: string | null } | null>(null);
   const [restoreBusyPath, setRestoreBusyPath] = useState<string | null>(null);
   const [restoreNotice, setRestoreNotice] = useState<string | null>(null);
   const [restoreUndo, setRestoreUndo] = useState<{ undo_id: string; path: string } | null>(null);
