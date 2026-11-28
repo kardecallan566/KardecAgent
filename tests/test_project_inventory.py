@@ -195,3 +195,20 @@ def test_project_index_cache_write_failure_does_not_block_inventory(tmp_path, mo
     assert index["total_files"] == 1
     assert index["files"]["src/main.py"]["fingerprint_status"] == "sha256"
     assert index["cache"]["persisted"] is False
+
+
+def test_project_file_walk_is_sorted_and_does_not_follow_symlink_directories(tmp_path):
+    from kardecagent.project.context import iter_project_files
+
+    _write(tmp_path, "src/z.py")
+    _write(tmp_path, "src/a.py")
+    external = tmp_path.parent / (tmp_path.name + "-external")
+    _write(external, "outside.py")
+    link = tmp_path / "linked"
+    try:
+        link.symlink_to(external, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("directory symlinks are unavailable in this environment")
+
+    paths = [path.relative_to(tmp_path).as_posix() for path in iter_project_files(tmp_path)]
+    assert paths == ["src/a.py", "src/z.py"]
