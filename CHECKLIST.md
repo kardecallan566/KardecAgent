@@ -244,16 +244,15 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 
 ## M6 / Small-model context efficiency
 
-- [~] P1 foundation: explicit context budget, output reserve, safety margin and exact/estimated token-count distinction.
-- [~] P1 foundation: safe trimming primitive restricted to explicitly ephemeral messages.
-- [ ] P1 integration: Ollama model metadata, request assembly and task telemetry.
-- [ ] P1 integration: source-specific budgets and bounded history compaction.
+- [x] P1 foundation: explicit context budget, output reserve, safety margin and exact/estimated token-count distinction.
+- [x] P1 foundation: safe trimming primitive restricted to explicitly ephemeral messages.
+- [x] P1 integration: Ollama model metadata, request assembly and task telemetry.
+- [x] P1 integration: source-specific budgets for ranked project paths, conversation history and skill metadata.
+- [ ] P1 integration: token-aware execution-history compaction with canonical evidence preservation.
 - [ ] P1 verification: regression and synthetic large-context benchmarks.
-
 
 - [x] P1 integration: Ollama `/api/show` context and parameter metadata with unknown-state fallback.
 - [x] P1 integration: per-request context measurement and bounded `num_ctx`/`num_predict` when metadata is authoritative.
-- [x] P1 telemetry: planning and execution context-budget events.
-- [x] P1 safety: only explicitly ephemeral, non-tool messages may be trimmed.
-- [ ] P1 integration: source-specific budgets and bounded history compaction.
+- [x] P1 telemetry: planning and execution context-budget events, including per-source trim/overflow reports.
+- [x] P1 safety: only explicitly ephemeral, non-tool messages may be trimmed; approved project memory and active context are preserved.
 - [ ] P1 verification: regression and synthetic large-context benchmarks.
