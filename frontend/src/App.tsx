@@ -397,6 +397,33 @@ function App() {
 
   const [eventSearch, setEventSearch] = useState("");
   const filteredEvents = runtimeEvents.filter(event => (event.type + " " + event.message + " " + runtimeEventDetails(event.data).join(" ")).toLowerCase().includes(eventSearch.trim().toLowerCase()));
+  const modelResponseEvents = runtimeEvents.filter(event => event.type === "model_response_received");
+  const toolFinishedEvents = runtimeEvents.filter(event => event.type === "tool_result" || event.type === "tool_error");
+  const sumTelemetry = (events: RuntimeEventItem[], key: string): number | null => {
+    const values = events.map(event => event.data?.[key]).filter((value): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0);
+    return values.length ? values.reduce((total, value) => total + value, 0) : null;
+  };
+  const modelInputTokens = sumTelemetry(modelResponseEvents, "input_tokens");
+  const modelOutputTokens = sumTelemetry(modelResponseEvents, "output_tokens");
+  const modelLatencySeconds = sumTelemetry(modelResponseEvents, "duration_seconds");
+  const toolLatencySeconds = sumTelemetry(toolFinishedEvents, "duration_seconds");
+  const toolOutputBytes = sumTelemetry(toolFinishedEvents, "output_bytes");
+  const latestProcessEvent = [...runtimeEvents].reverse().find(event => typeof event.data?.process_cpu_seconds === "number");
+  const latestMemoryEvent = [...runtimeEvents].reverse().find(event => typeof event.data?.process_memory_bytes === "number");
+  const processCpuSeconds = typeof latestProcessEvent?.data?.process_cpu_seconds === "number" ? latestProcessEvent.data.process_cpu_seconds : null;
+  const processMemoryBytes = typeof latestMemoryEvent?.data?.process_memory_bytes === "number" ? latestMemoryEvent.data.process_memory_bytes : null;
+  const processMemoryKind = typeof latestMemoryEvent?.data?.process_memory_kind === "string" ? latestMemoryEvent.data.process_memory_kind : null;
+  const modelTelemetry = Object.values(modelResponseEvents.reduce<Record<string, { model: string; calls: number; inputTokens: number; outputTokens: number; knownInput: number; knownOutput: number }>>((groups, event) => {
+    const model = typeof event.data?.model === "string" ? event.data.model : "modelo não identificado";
+    const group = groups[model] || (groups[model] = { model, calls: 0, inputTokens: 0, outputTokens: 0, knownInput: 0, knownOutput: 0 });
+    group.calls += 1;
+    if (typeof event.data?.input_tokens === "number") { group.inputTokens += event.data.input_tokens; group.knownInput += 1; }
+    if (typeof event.data?.output_tokens === "number") { group.outputTokens += event.data.output_tokens; group.knownOutput += 1; }
+    return groups;
+  }, {}));
+  const formatTelemetryDuration = (value: number | null): string => value === null ? "—" : value < 1 ? Math.round(value * 1000) + " ms" : value.toFixed(2) + " s";
+  const formatTelemetryBytes = (value: number | null): string => value === null ? "—" : value >= 1024 * 1024 * 1024 ? (value / (1024 * 1024 * 1024)).toFixed(2) + " GB" : (value / (1024 * 1024)).toFixed(1) + " MB";
+  const formatTelemetryCount = (value: number | null): string => value === null ? "—" : value.toLocaleString("pt-BR");
   const liveEditorDiagnostics = openedPath ? getLiveEditorDiagnostics(fileContent, openedPath.split(".").pop() || "", openedPath) : [];
   const editorDiagnostics = [...liveEditorDiagnostics, ...toolEditorDiagnostics];
   const [runtimeTasks, setRuntimeTasks] = useState<Array<{ id: string; executionId: string; title: string; status: string; recoverable?: boolean }>>([]);
@@ -2192,7 +2219,23 @@ function App() {
             <div className="process-dashboard">
               <div className="process-toolbar"><div><span className="eyebrow">ORQUESTRAÇÃO</span><h2>Fluxo de execução</h2><p>Mapa de dependências e estados recebido por eventos do core Python</p></div><button className="process-filter"><Circle size={9}/> Todas as etapas <ChevronDown size={13}/></button></div>
               <div className="process-summary"><div><span>ESTADO DO CORE</span><strong>{runtimeStatus === "online" ? "Online" : runtimeStatus === "connecting" ? "Conectando" : "Offline"}</strong><small>{runtimeBusy ? "Uma tarefa está em execução" : "Aguardando instrução"}</small></div><div><span>TAREFAS RECEBIDAS</span><strong>{String(runtimeTasks.length).padStart(2, "0")}</strong><small>Histórico recente nesta sessão</small></div><div><span>EVENTOS</span><strong>{String(runtimeEvents.length).padStart(2, "0")}</strong><small>Buffer limitado a 250 eventos</small></div></div>
-              <div className="task-resource-grid"><article><span><Activity size={13}/> ATIVIDADE</span><strong>{runtimeBusy ? "Em andamento" : "Em espera"}</strong><small>{runtimeActivity || "Nenhuma operação ativa"}</small></article><article><span><Zap size={13}/> CHAMADAS LLM</span><strong>{runtimeEvents.filter(event => event.type === "model_request_started").length}</strong><small>Solicitações nesta sessão</small></article><article><span><Workflow size={13}/> FERRAMENTAS</span><strong>{runtimeEvents.filter(event => event.type === "tool_started").length}</strong><small>Operações iniciadas</small></article><article><span><Bot size={13}/> RECURSOS DO PROCESSO</span><strong>Não medido</strong><small>CPU, RAM e energia serão exibidos quando a coleta nativa estiver disponível</small></article></div>
+              <section className="task-telemetry-panel">
+                <div className="process-section-title"><strong><Activity size={15}/> Telemetria real da execução</strong><span>{runtimeEvents.length} eventos recentes · buffer da sessão</span></div>
+                <p className="task-telemetry-intro">Métricas calculadas a partir das respostas dos provedores e das operações reais do Core. Tokens só são contabilizados quando o provedor informa o uso; valores ausentes não são estimados.</p>
+                <div className="task-telemetry-grid">
+                  <article><span>CHAMADAS AO MODELO</span><strong>{runtimeEvents.filter(event => event.type === "model_request_started").length}</strong><small>{modelResponseEvents.length} respostas recebidas</small></article>
+                  <article><span>TOKENS DE ENTRADA</span><strong>{formatTelemetryCount(modelInputTokens)}</strong><small>Saída: {formatTelemetryCount(modelOutputTokens)} tokens</small></article>
+                  <article><span>TEMPO DE RESPOSTA LLM</span><strong>{formatTelemetryDuration(modelLatencySeconds)}</strong><small>Soma das latências medidas</small></article>
+                  <article><span>FERRAMENTAS EXECUTADAS</span><strong>{toolFinishedEvents.length}</strong><small>{formatTelemetryDuration(toolLatencySeconds)} · {formatTelemetryBytes(toolOutputBytes)} de saída</small></article>
+                  <article><span>TEMPO DE CPU DO PROCESSO</span><strong>{formatTelemetryDuration(processCpuSeconds)}</strong><small>CPU acumulada desde o início da tarefa</small></article>
+                  <article><span>MEMÓRIA DO PROCESSO</span><strong>{formatTelemetryBytes(processMemoryBytes)}</strong><small>{processMemoryKind === "peak_rss" ? "Pico RSS do processo" : processMemoryKind === "working_set" ? "Working set atual" : "Medição indisponível nesta plataforma"}</small></article>
+                  <article><span>ENERGIA / CUSTO</span><strong>Não estimado</strong><small>Sem medição de energia ou preço confiável configurado</small></article>
+                </div>
+                {modelTelemetry.length > 0 && <div className="task-telemetry-breakdown">
+                  <strong>Uso por modelo</strong>
+                  {modelTelemetry.map(item => <div key={item.model}><span>{item.model}</span><small>{item.calls} chamadas · entrada {item.knownInput ? item.inputTokens.toLocaleString("pt-BR") : "—"} · saída {item.knownOutput ? item.outputTokens.toLocaleString("pt-BR") : "—"}</small></div>)}
+                </div>}
+              </section>
               {runtimePlanSteps.length > 0 && <section className="runtime-progress-overview">
                 <div className="runtime-progress-heading"><strong>Progresso do plano aprovado</strong><span>{runtimeCompletedSteps}/{runtimePlanSteps.length} etapas · {runtimeProgressPercent}%</span></div>
                 <div className="runtime-progress-track"><i style={{ width: runtimeProgressPercent + "%" }}/></div>
