@@ -281,7 +281,7 @@ def test_prepare_context_measures_and_trims_only_marked_ephemeral_messages(monke
         {"role": "system", "content": "Preserve this policy."},
         {"role": "user", "content": "Current request."},
         {"role": "assistant", "content": "old optional history " * 100, "kardecagent_ephemeral": True},
-        {"role": "tool", "content": "tool evidence " * 100, "kardecagent_ephemeral": True},
+        {"role": "tool", "content": "tool evidence " * 400, "kardecagent_ephemeral": True},
     ]
 
     prepared, info = client.prepare_context(messages)
