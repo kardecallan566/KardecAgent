@@ -21,7 +21,7 @@ class ProjectFilesystem:
         self.root = root.resolve()
 
     def safe_path(self, relative_path: str) -> Path:
-        if not isinstance(relative_path, str) or not relative_path or "\\x00" in relative_path:
+        if not isinstance(relative_path, str) or not relative_path or chr(0) in relative_path:
             raise ValueError("Path must be a non-empty relative path.")
         # Tool paths are workspace-relative POSIX paths on every platform.
         normalized = relative_path.replace(chr(92), "/")
