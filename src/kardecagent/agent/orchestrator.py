@@ -62,6 +62,9 @@ class Orchestrator:
         self._progress_lock = RLock()
 
     def model_catalog(self) -> ModelCapabilityCatalog:
+        refresh = getattr(self.llm, "refresh_inventory", None)
+        if callable(refresh):
+            refresh()
         clients = list(getattr(self.llm, "clients", [self.llm]))
         return ModelCapabilityCatalog.from_clients(clients)
 
