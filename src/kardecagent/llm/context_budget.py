@@ -43,7 +43,7 @@ class ContextBudgetManager:
         "available_skills": 400,
         "project_memory": 1000,
         "project_brief": 1000,
-        "project_map": 500,
+        "project_map": 900,
         "active_editor": 1200,
     })
     _last_measurement: ContextMeasurement | None = field(default=None, init=False)
