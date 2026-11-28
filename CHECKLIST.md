@@ -267,3 +267,17 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [ ] P2 L2 symbol index: definitions, references, imports and module relationships.
 - [ ] P2 semantic dependency graph and task-aware symbol retrieval.
 - [ ] P2 verification: synthetic repositories with 1k/10k/50k files and incremental update benchmarks.
+
+
+## Studio reliability follow-up
+
+- [x] Ground chat identity in the KardecAgent runtime and configured local Ollama model.
+- [x] Answer installed local-model questions from the live Ollama model list.
+- [x] Confirm task-history deletion in the Core before removing the UI record.
+- [x] Delete task snapshots by stable ID, independent of the bounded recent-history listing.
+- [x] Implement memory list/forget protocol responses for profile preferences and project knowledge.
+- [x] Migrate project memory reads from legacy .kardecagent/project-memory.json to .kardecagent/memory.json without discarding the legacy source.
+- [x] Add bounded memory-request timeout and explicit error state in Studio.
+- [x] Add category filters and alert/file/approval counters to the Activity Center.
+- [x] Set qwen3.5:4b as the new default while preserving custom model selections.
+- [ ] Add explicit user-preference capture/approval workflow; listing and forgetting are implemented, but automatic memory extraction remains disabled.
