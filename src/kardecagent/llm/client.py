@@ -14,9 +14,17 @@ class LocalLLMClient:
         self.base_url, self.model, self.api_key, self.timeout = base_url.rstrip("/"), model, api_key, timeout
 
     def chat(self, messages: list[dict[str, Any]], *, temperature: float = 0.2) -> LLMResponse:
+        payload = {"model": self.model, "messages": messages, "temperature": temperature}
+        if any(
+            isinstance(message, dict)
+            and message.get("role") == "system"
+            and "KARDECAGENT_TOOL_JSON" in str(message.get("content", ""))
+            for message in messages
+        ):
+            payload["response_format"] = {"type": "json_object"}
         response = httpx.post(
             f"{self.base_url}/chat/completions",
-            json={"model": self.model, "messages": messages, "temperature": temperature},
+            json=payload,
             headers={"Authorization": f"Bearer {self.api_key}"}, timeout=self.timeout,
         )
         response.raise_for_status()
