@@ -589,46 +589,76 @@ class AgentExecutor:
 
     @staticmethod
     def _bound_messages(messages: list[dict], state: TaskState, tracker: PlanTracker) -> list[dict]:
-        """Keep the initial task contract and recent turns while summarizing older tool evidence."""
+        """Compact old tool evidence and mark only plain conversational turns as optional."""
         max_messages = 26
         recent_messages = 18
-        if len(messages) <= max_messages:
-            return messages
+        if len(messages) > max_messages:
+            omitted_count = len(messages) - 2 - recent_messages
+            evidence_lines = []
+            for event in reversed(state.events):
+                if event.event_type not in {"tool_result", "tool_error", "verification_failed", "plan_step_completed"}:
+                    continue
+                data = event.data or {}
+                if event.event_type == "tool_result":
+                    detail = str(data.get("result", ""))
+                elif event.event_type == "tool_error":
+                    detail = str(data.get("error", ""))
+                elif event.event_type == "verification_failed":
+                    detail = json.dumps(data.get("verification", {}), ensure_ascii=False)
+                else:
+                    detail = str(data.get("evidence", ""))
+                detail = " ".join(detail.split())
+                if len(detail) > 900:
+                    detail = detail[:900] + "…"
+                evidence_lines.append(f"- {event.event_type} ({data.get('tool', 'agent')}): {detail}")
+                if len(evidence_lines) == 10:
+                    break
+            evidence_lines.reverse()
+            summary = {
+                "notice": "Earlier conversation turns were compacted to keep the working context bounded.",
+                "omitted_message_count": omitted_count,
+                "approved_plan_progress": tracker.as_dict(),
+                "recent_evidence": evidence_lines,
+                "instruction": "Continue the approved plan. Re-read project files when exact older contents are needed; do not assume omitted details.",
+            }
+            summary_text = json.dumps(summary, ensure_ascii=False)
+            if len(summary_text) > 10000:
+                summary_text = summary_text[:10000] + "…"
+            bounded = [dict(message) for message in messages[:2]] + [
+                {"role": "user", "content": summary_text}
+            ] + [dict(message) for message in messages[-recent_messages:]]
+        else:
+            bounded = [dict(message) for message in messages]
 
-        omitted_count = len(messages) - 2 - recent_messages
-        evidence_lines = []
-        for event in reversed(state.events):
-            if event.event_type not in {"tool_result", "tool_error", "verification_failed", "plan_step_completed"}:
-                continue
-            data = event.data or {}
-            if event.event_type == "tool_result":
-                detail = str(data.get("result", ""))
-            elif event.event_type == "tool_error":
-                detail = str(data.get("error", ""))
-            elif event.event_type == "verification_failed":
-                detail = json.dumps(data.get("verification", {}), ensure_ascii=False)
-            else:
-                detail = str(data.get("evidence", ""))
-            detail = " ".join(detail.split())
-            if len(detail) > 900:
-                detail = detail[:900] + "…"
-            evidence_lines.append(f"- {event.event_type} ({data.get('tool', 'agent')}): {detail}")
-            if len(evidence_lines) == 10:
-                break
-        evidence_lines.reverse()
-        summary = {
-            "notice": "Earlier conversation turns were compacted to keep the working context bounded.",
-            "omitted_message_count": omitted_count,
-            "approved_plan_progress": tracker.as_dict(),
-            "recent_evidence": evidence_lines,
-            "instruction": "Continue the approved plan. Re-read project files when exact older contents are needed; do not assume omitted details.",
+        latest_user = next(
+            (index for index in range(len(bounded) - 1, -1, -1)
+             if bounded[index].get("role") == "user"),
+            None,
+        )
+        structured_keys = {
+            "tool", "result", "plan_progress", "active_step", "verification",
+            "error", "completion_criteria", "context_budget", "tool_result",
         }
-        summary_text = json.dumps(summary, ensure_ascii=False)
-        if len(summary_text) > 10000:
-            summary_text = summary_text[:10000] + "…"
-        return messages[:2] + [
-            {"role": "user", "content": summary_text}
-        ] + messages[-recent_messages:]
+        for index, message in enumerate(bounded):
+            role = message.get("role")
+            if (
+                index < 2
+                or index == latest_user
+                or role not in {"assistant", "user"}
+                or message.get("tool_calls")
+                or message.get("kardecagent_canonical")
+                or not isinstance(message.get("content"), str)
+            ):
+                continue
+            try:
+                structured = json.loads(message["content"])
+            except (TypeError, ValueError):
+                structured = None
+            if isinstance(structured, dict) and structured_keys.intersection(structured):
+                continue
+            message["kardecagent_ephemeral"] = True
+            message["kardecagent_context_source"] = "execution_history"
+        return bounded
 
     def execute(
         self, root: Path, task: str, plan: ExecutionPlan, state: TaskState,
