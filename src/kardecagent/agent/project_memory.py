@@ -22,7 +22,8 @@ class ProjectMemoryStore:
 
     VERSION = 1
     DIRECTORY = ".kardecagent"
-    FILENAME = "project-memory.json"
+    FILENAME = "memory.json"
+    LEGACY_FILENAME = "project-memory.json"
 
     def __init__(self, project_root: Path) -> None:
         self.root = project_root.resolve()
@@ -54,10 +55,15 @@ class ProjectMemoryStore:
         }
 
     def load(self) -> dict[str, Any]:
-        if not self.path.exists():
-            return self.empty()
+        source = self.path
+        if not source.exists():
+            legacy = self.directory / self.LEGACY_FILENAME
+            if legacy.exists():
+                source = legacy
+            else:
+                return self.empty()
         try:
-            payload = json.loads(self.path.read_text(encoding="utf-8"))
+            payload = json.loads(source.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ProjectMemoryError("project memory cannot be read") from exc
         if not isinstance(payload, dict) or payload.get("version") != self.VERSION:
