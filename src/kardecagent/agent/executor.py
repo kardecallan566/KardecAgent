@@ -30,7 +30,7 @@ from .security_review import (
     SecurityReviewError, parse_security_review, security_review_instructions,
 )
 from .state import TaskState, TaskStatus
-from .tools_schema import GIT_MUTATING_TOOLS, ToolCallError, parse_tool_call, tool_instructions
+from .tools_schema import GIT_MUTATING_TOOLS, ToolCallError, parse_tool_call, tool_definitions, tool_instructions
 from .verification import evaluate_completion_evidence, summarize_check_results
 
 CHECK_KINDS = ("test", "typecheck", "lint", "build", "validate")
