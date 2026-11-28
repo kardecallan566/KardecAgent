@@ -53,9 +53,19 @@ type RuntimeFileChange = {
 };
 function runtimeFileChanges(event: RuntimeEventItem): RuntimeFileChange[] {
   if (event.type !== "file_change" || !event.data || !Array.isArray(event.data.files)) return [];
-  return event.data.files.filter((item): item is RuntimeFileChange =>
-    Boolean(item && typeof item === "object" && typeof (item as RuntimeFileChange).path === "string")
-  );
+  return event.data.files.filter((item): item is RuntimeFileChange => {
+    if (!item || typeof item !== "object") return false;
+    const change = item as Record<string, unknown>;
+    return typeof change.path === "string"
+      && typeof change.operation === "string"
+      && typeof change.status === "string"
+      && typeof change.change_kind === "string"
+      && typeof change.added_lines === "number"
+      && typeof change.removed_lines === "number"
+      && typeof change.diff_available === "boolean"
+      && typeof change.diff_truncated === "boolean"
+      && (change.diff === null || typeof change.diff === "string");
+  });
 }
 
 function runtimeEventDetails(data?: Record<string, unknown>): string[] {
