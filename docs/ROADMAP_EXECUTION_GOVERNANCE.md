@@ -208,6 +208,10 @@ Implementation sequence:
 - Isolation claims match tested enforcement; workspace separation alone is not described as a sandbox.
 - Security events are auditable and recovery is tested.
 
+### Small-model output headroom follow-up (incremental)
+
+The Ollama request path now derives an effective `num_predict` from measured prompt usage, the conservative working limit and the safety margin. This prevents a fixed 1024-token output reservation from exceeding the remaining safe context on longer prompts. Requests with fewer than 64 safe output tokens fail before inference with a diagnostic instead of knowingly issuing a request likely to terminate empty. This is a bounded budget correction, not a claim that the LFM3 empty-response issue is fully resolved; actual model behavior still requires local validation and regression CI.
+
 ## Cross-cutting work that must not disappear from the roadmap
 
 - **M0/M1 exit criteria:** real local-model end-to-end workflow, inspect/modify/test/fix loop, configurable iteration stop and final report; post-task checkpoint and process cancellation/resource limits remain tracked until verified.
