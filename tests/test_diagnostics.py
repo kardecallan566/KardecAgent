@@ -180,4 +180,4 @@ def test_diagnose_generation_limit_in_portuguese_is_classified():
         event("model_error", "A resposta continuou atingindo o limite de geração.")
     ], "failed")
     assert result.category is FailureCategory.MODEL_OUTPUT_TRUNCATED
-    assert "divida a saída" in result.recovery_guidance
+    assert "divida a etapa" in result.recovery_guidance
