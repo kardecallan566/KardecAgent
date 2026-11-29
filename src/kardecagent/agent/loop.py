@@ -53,7 +53,7 @@ def _deterministic_simple_file_plan(task: str) -> ExecutionPlan | None:
     if len(matched) != 1:
         return None
     match, action = matched[0]
-    path = match.group(1).strip().strip("`'\\"")
+    path = match.group(1).strip()
     if not path or path in {".", ".."}:
         return None
     operation = "Criar" if action == "create" else "Atualizar"
