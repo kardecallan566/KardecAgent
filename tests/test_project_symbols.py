@@ -154,3 +154,25 @@ def test_symbol_index_does_not_misclassify_nested_functions_as_methods(tmp_path)
     assert kinds["outer.inner"] == "function"
     assert kinds["Service.method"] == "method"
     assert kinds["Service.method.helper"] == "function"
+
+
+def test_symbol_index_does_not_read_oversized_python_source(tmp_path, monkeypatch):
+    import pathlib
+    import kardecagent.project.symbols as symbols_module
+
+    large = tmp_path / "large.py"
+    _write(tmp_path, "large.py", "x" * 100)
+    monkeypatch.setattr(symbols_module, "MAX_SYMBOL_SOURCE_BYTES", 10)
+    original = pathlib.Path.read_bytes
+
+    def guarded_read_bytes(path):
+        if path == large:
+            raise AssertionError("oversized source should not be read")
+        return original(path)
+
+    monkeypatch.setattr(pathlib.Path, "read_bytes", guarded_read_bytes)
+
+    result = build_symbol_index(tmp_path)
+
+    assert result["skipped_files"] == 1
+    assert result["symbols"] == []
