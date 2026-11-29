@@ -91,6 +91,8 @@ class RetryPolicy:
             )
         if diagnostic.category is FailureCategory.MODEL_PROVIDER and not diagnostic.retryable:
             return deny("model provider failure is not transient; automatic retry was skipped")
+        if diagnostic.category is FailureCategory.MODEL_PROTOCOL and not diagnostic.retryable:
+            return deny("model protocol failure is deterministic; repeating the same request was skipped")
         if diagnostic.tool == "run_command" and not diagnostic.retryable:
             return deny("non-transient command failures are not retried because commands may have external side effects")
         recovered_progress = bool(getattr(recovery, "rolled_back_events", ())) or (
