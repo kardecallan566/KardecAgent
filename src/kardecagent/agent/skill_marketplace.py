@@ -170,7 +170,9 @@ def _validate_local_dependencies(project_root: Path, manifest: SkillManifest) ->
     if metadata_root.is_symlink():
         raise SkillMarketplaceError("A pasta .kardecagent não pode ser um link simbólico.")
     catalog = SkillCatalog(project_root)
-    existing = {item.id: item for item in catalog.discover()} if catalog.root.exists() else {}
+    existing = {item.id: item for item in catalog.discover()}
+    if manifest.id in existing and existing[manifest.id].source == "builtin":
+        raise SkillMarketplaceError("O identificador pertence a uma Skill nativa e é reservado.")
     candidate = dict(existing)
     candidate[manifest.id] = manifest
     missing = set(manifest.dependencies) - set(candidate)
@@ -230,7 +232,10 @@ def install_github_skill(
         raise SkillMarketplaceError("O conteúdo remoto mudou desde a prévia. Gere uma nova prévia.")
     root = Path(project_root).resolve()
     catalog = _validate_local_dependencies(root, manifest)
-    existing = {item.id for item in catalog.discover()}
+    existing_manifests = {item.id: item for item in catalog.discover()}
+    if manifest.id in existing_manifests and existing_manifests[manifest.id].source == "builtin":
+        raise SkillMarketplaceError("O identificador pertence a uma Skill nativa e não pode ser substituído.")
+    existing = set(existing_manifests)
     if manifest.id in existing and not replace_existing:
         raise SkillMarketplaceError("A Skill já existe. Confirme explicitamente a substituição.")
     if catalog.root.is_symlink():
