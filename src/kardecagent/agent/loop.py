@@ -28,15 +28,15 @@ from ..harness import load_registry
 from ..harness.registry import compose_system_prompt
 
 _SIMPLE_FILE_CREATE = re.compile(
-    r"\b(?:crie|criar|cria|create|add|write)\s+(?:(?:um|uma|o|a)\s+)?"
-    r"(?:(?:novo|nova)\s+)?arquivo(?:\s+chamado|\s+com\s+nome)?\s+"
-    r"[`\\"]?((?:[\w.-]+/)*[\w.-]+\.[A-Za-z0-9]{1,8})",
+    r"\b(?:crie|criar|cria|create|add|write)\s+(?:(?:um|uma|o|a)\s+)?
+    r"(?:(?:novo|nova)\s+)?arquivo(?:\s+chamado|\s+com\s+nome)?\s+
+    r"`?((?:[\w.-]+/)*[\w.-]+\.[A-Za-z0-9]{1,8})",
     re.IGNORECASE,
 )
 _SIMPLE_FILE_EDIT = re.compile(
-    r"\b(?:altere|alterar|modifique|modificar|substitua|substituir|edite|editar|"
-    r"update|modify|replace)\s+(?:o\s+)?(?:conte[uú]do\s+)?(?:do\s+)?"
-    r"arquivo\s+[`\\"]?((?:[\w.-]+/)*[\w.-]+\.[A-Za-z0-9]{1,8})",
+    r"\b(?:altere|alterar|modifique|modificar|substitua|substituir|edite|editar|
+    r"update|modify|replace)\s+(?:o\s+)?(?:conte[uú]do\s+)?(?:do\s+)?
+    r"arquivo\s+`?((?:[\w.-]+/)*[\w.-]+\.[A-Za-z0-9]{1,8})",
     re.IGNORECASE,
 )
 
