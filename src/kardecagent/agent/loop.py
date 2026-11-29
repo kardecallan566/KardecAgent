@@ -1075,16 +1075,18 @@ class AgentLoop:
             filesystem = ProjectFilesystem(project_root)
             before_fingerprint = filesystem.file_fingerprint(path)
             before = filesystem.read_file(path)
-            if before_fingerprint["sha256"] != expected_sha256:
+            already_present = line in before.splitlines()
+            if before_fingerprint["sha256"] != expected_sha256 and not already_present:
                 raise RuntimeError(
                     f"file changed after plan approval; refusing to append to {path}"
                 )
-            expected_append = (
-                line + "\n" if not before or before.endswith("\n")
-                else "\n" + line + "\n"
-            )
-            if append_text != expected_append:
-                raise ValueError("approved append payload does not match the inspected file state")
+            if not already_present:
+                expected_append = (
+                    line + "\n" if not before or before.endswith("\n")
+                    else "\n" + line + "\n"
+                )
+                if append_text != expected_append:
+                    raise ValueError("approved append payload does not match the inspected file state")
 
             if state.status is TaskStatus.RESUMING:
                 state.transition(TaskStatus.RUNNING, reason="Resuming the persisted deterministic file microtask.")
@@ -1112,7 +1114,8 @@ class AgentLoop:
                 "Applying the exact approved line and verifying it by reading the file back.",
                 step=2, description=plan.steps[1], path=path,
             )
-            already_present = line in before.splitlines()
+            if persistence_callback is not None:
+                persistence_callback(state, plan)
             if not already_present:
                 filesystem.append_file(
                     path, append_text, expected_sha256=expected_sha256
@@ -1138,6 +1141,13 @@ class AgentLoop:
                     }, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
                 ).hexdigest(),
             )
+            if already_present and before_fingerprint["sha256"] != expected_sha256:
+                state.record(
+                    "deterministic_microtask_reconciled",
+                    "The requested literal line was already present after the file changed; no write was performed.",
+                    path=path, line=line, changed=False,
+                    readback_verified=True, external_change_detected=True,
+                )
             if not already_present:
                 state.record(
                     "integrity_change",
@@ -1152,6 +1162,8 @@ class AgentLoop:
                         "subtask_id": None,
                     }],
                 )
+            if persistence_callback is not None:
+                persistence_callback(state, plan)
             state.record(
                 "plan_step_completed",
                 "The approved line is present and the final file content was verified by read-back.",
