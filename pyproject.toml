@@ -26,3 +26,6 @@ where = ["src"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "-ra"
+
+[tool.setuptools.package-data]
+kardecagent = ["native_skills/*/manifest.json", "native_skills/*/SKILL.md"]
