@@ -151,6 +151,51 @@ def _deterministic_simple_file_plan(
         ],
     )
 
+def _validate_specialist_reassignment(state: TaskState, board, payload: dict | None) -> dict | None:
+    """Validate a user-approved role change against the persisted latest recommendation."""
+    if payload is None:
+        return None
+    if not isinstance(payload, dict) or payload.get("approved") is not True:
+        raise PersistenceError("specialist reassignment requires an explicit user approval.")
+    subtask_id = payload.get("subtask_id")
+    requested_role = payload.get("role")
+    if not isinstance(subtask_id, str) or not subtask_id.strip():
+        raise PersistenceError("specialist reassignment requires a subtask_id.")
+    if requested_role not in SPECIALIST_ROLES:
+        raise PersistenceError("specialist reassignment requested an unsupported role.")
+    if board is None or subtask_id not in board.subtasks:
+        raise PersistenceError("specialist reassignment does not match a persisted subtask.")
+    subtask = board.get(subtask_id)
+    if subtask.status.value != "failed":
+        raise PersistenceError("only a failed subtask can be reassigned.")
+    recommendation_event = next((
+        event for event in reversed(state.events)
+        if event.event_type == "specialist_failure_route_recommended"
+        and event.data.get("subtask_id") == subtask_id
+    ), None)
+    recommendation = (
+        recommendation_event.data.get("recommendation")
+        if recommendation_event is not None else None
+    )
+    if not isinstance(recommendation, dict):
+        raise PersistenceError("no persisted specialist recommendation exists for this subtask.")
+    if (
+        recommendation.get("requires_user_approval") is not True
+        or recommendation.get("automatic_reassignment") is not False
+        or recommendation.get("current_role") != subtask.role
+        or recommendation.get("suggested_role") != requested_role
+    ):
+        raise PersistenceError("specialist reassignment does not match the latest approved recommendation.")
+    return {
+        "subtask_id": subtask_id,
+        "previous_role": subtask.role,
+        "new_role": requested_role,
+        "recommendation_sequence": recommendation_event.sequence,
+    }
+
+
+
+
 SYSTEM_PROMPT = (
     "You are KardecAgent, a local software engineering agent. "
     "Work only inside the configured project. Never claim completion before verification. "
@@ -790,47 +835,9 @@ class AgentLoop:
                     self._record_execution_report(state, plan, board)
                     store.save(state, plan=plan, board=board, approved=True)
                     return state
-                state.transition(TaskStatus.VERIFIED, reason="Parent verification after subtask execution passed.")
-                state.transition(TaskStatus.COMPLETED, reason="Task completed through logical subtasks, verified, and independently reviewed.")
-                state.record("completed", "Task completed through logical subtasks and verified.",
-                             subtask_board=board.as_dict(), verification=verification)
-                record_skill_outcome(state, success=True, board=board)
-                self._record_execution_report(state, plan, board)
-                store.save(state, plan=plan, board=board, approved=True)
-                return state
-            except OrchestrationError as exc:
-                state.record("subtask_decomposition_failed", str(exc))
-                state.record("subtask_fallback", "Falling back to the single approved-plan executor.")
-
-        result = self.execute_approved_plan(root, task, plan, state, context=context,
-                                          approval_callback=approval_callback,
-                                          high_risk_approval_callback=high_risk_approval_callback,
-                                          persistence_callback=lambda s, p: store.save(s, plan=p, approved=True))
-        record_skill_outcome(
-            result,
-            success=result.status in {TaskStatus.VERIFIED, TaskStatus.COMPLETED},
-        )
-        self._record_execution_report(result, plan)
-        store.save(result, plan=plan, approved=True)
-        return result
-
-    def resume(self, project_root: Path, task: str, *, event_callback=None,
-               model_switch_approval_callback=None, specialist_reassignment: dict | None = None) -> TaskState:
-        """Resume an approved persisted task without creating a new plan or approval gate."""
-        root = project_root.resolve()
-        setter = getattr(self.llm, "set_approval_callback", None)
-        if callable(setter):
-            setter(model_switch_approval_callback)
-        store = TaskStore(root)
-        state, plan, board = store.load(task)
-        state.event_callback = event_callback
-        if state.status is TaskStatus.COMPLETED:
-            return state
-
-        reassignment = None
-        if specialist_reassignment is not None:
-            if not isinstance(specialist_reassignment, dict) or specialist_reassignment.get("approved") is not True:
-                raise PersistenceError("specialist reassignment requires an explicit user approval.")
+                state.transition(TaskStatus.VERIFI        reassignment = _validate_specialist_reassignment(
+            state, board, specialist_reassignment
+        )      raise PersistenceError("specialist reassignment requires an explicit user approval.")
             subtask_id = specialist_reassignment.get("subtask_id")
             requested_role = specialist_reassignment.get("role")
             if not isinstance(subtask_id, str) or not subtask_id.strip():
