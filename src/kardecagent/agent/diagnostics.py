@@ -123,7 +123,7 @@ def diagnose_failure(
         recovery_strategy = "compact_optional_context"
     elif any(marker in normalized for marker in (
         "returned an empty response", "empty assistant response", "empty model response",
-        "returned an empty message",
+        "returned an empty message", "resposta vazia",
     )):
         category = FailureCategory.MODEL_EMPTY_RESPONSE
         recovery_strategy = "stop_and_report_empty_model_output"
@@ -134,7 +134,7 @@ def diagnose_failure(
     )):
         category = FailureCategory.MODEL_OUTPUT_TRUNCATED
         recovery_strategy = "reduce_response_scope_without_model_switch"
-    elif category is FailureCategory.MODEL_PROTOCOL and any(marker in normalized for marker in (
+    elif any(marker in normalized for marker in (
         "exactly one action", "invalid tool call", "tool-call envelope", "tool call schema",
     )):
         category = FailureCategory.TOOL_PROTOCOL
