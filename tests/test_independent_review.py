@@ -66,8 +66,10 @@ class _ReviewLLM:
     def __init__(self, response: str) -> None:
         self.response = response
         self.model = "qwen3.5:4b"
+        self.calls = []
 
     def chat(self, messages):
+        self.calls.append(messages)
         return LLMResponse(self.response, {})
 
 
@@ -90,6 +92,13 @@ def test_executor_independent_review_uses_approved_plan_and_workspace_evidence(t
 
     assert result["status"] == "pass"
     assert result["findings"] == []
+    payload = __import__("json").loads(llm.calls[0][1]["content"])
+    shared = payload["shared_task_context"]
+    assert shared["recipient_role"] == "reviewer"
+    assert shared["approved_plan"]["summary"] == plan.summary
+    assert result["role_handoff"]["context_id"] == shared["context_id"]
+    assert result["role_handoff"]["outcome"] == "pass"
+    assert len(result["role_handoff"]["output_sha256"]) == 64
 
 
 def test_executor_review_marks_out_of_scope_finding_without_expanding_scope(tmp_path: Path):
