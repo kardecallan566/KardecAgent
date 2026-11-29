@@ -203,13 +203,24 @@ def _module_candidates(files: dict[str, dict]) -> dict[str, str]:
 
 def _attach_dependencies(files: dict[str, dict]) -> None:
     modules = _module_candidates(files)
-    for record in files.values():
+    for relative, record in files.items():
         dependencies = set()
+        source_path = Path(relative)
+        package_parts = list(source_path.parent.parts)
+        if source_path.name == "__init__.py":
+            package_parts = list(source_path.parent.parts)
         for imported in record.get("imports", []):
-            module = imported["module"].lstrip(".")
+            raw_module = imported["module"]
+            if raw_module.startswith("."):
+                level = len(raw_module) - len(raw_module.lstrip("."))
+                suffix = raw_module[level:]
+                base = package_parts[: max(0, len(package_parts) - level + 1)]
+                module = ".".join([*base, *([suffix] if suffix else [])]).strip(".")
+            else:
+                module = raw_module
             while module:
                 target = modules.get(module)
-                if target:
+                if target and target != relative:
                     dependencies.add(target)
                     break
                 module = module.rpartition(".")[0]
@@ -316,6 +327,7 @@ def build_symbol_index(
     else:
         symbols.sort(key=lambda item: (item["path"], item["line"], item["qualified_name"]))
 
+    symbol_count = len(symbols)
     selected_symbols = symbols[:limit]
     selected_names = {item["name"] for item in selected_symbols}
     references = []
@@ -339,8 +351,8 @@ def build_symbol_index(
         "skipped_files": skipped,
         "unreadable_files": unreadable,
         "persisted": persisted,
+        "symbol_count": symbol_count,
         "symbols": selected_symbols,
         "references": references[: max(0, limit * 4)],
-        "truncated": len(symbols) > len(selected_symbols),
-        "files": files,
+        "truncated": symbol_count > len(selected_symbols),
     }
