@@ -130,7 +130,7 @@ def test_build_llm_discovers_installed_models_and_creates_escalation_pool(monkey
     assert [item.model for item in client.clients[1:]] == ["llama:8b", "qwen-coder:14b"]
 
 
-def test_build_llm_automatically_selects_installed_model_when_configured_model_is_missing(monkeypatch):
+def test_build_llm_never_silently_replaces_missing_configured_primary(monkeypatch):
     from kardecagent.llm.router import EscalatingLLMClient
 
     monkeypatch.setattr(
@@ -145,8 +145,10 @@ def test_build_llm_automatically_selects_installed_model_when_configured_model_i
     client = _build_llm(Settings(llm_model="not-installed:latest"))
 
     assert isinstance(client, EscalatingLLMClient)
-    assert client.model == "qwen-coder:4b"
-    assert [item.model for item in client.clients[1:]] == ["qwen-coder:14b"]
+    assert client.model == "not-installed:latest"
+    assert [item.model for item in client.clients[1:]] == [
+        "general:2b", "qwen-coder:4b", "qwen-coder:14b"
+    ]
 
 
 def test_build_llm_uses_smallest_installed_model_as_fast_route_when_enabled(monkeypatch):
