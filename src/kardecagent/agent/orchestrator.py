@@ -223,7 +223,23 @@ class Orchestrator:
         parallelism_limit: int | None = None,
         model_switch_approval_callback: Callable[[ModelSwitchRequest], bool] | None = None,
     ) -> TaskBoard:
-        effective_parallelism = max(1, min(4, int(parallelism_limit or self.settings.max_parallel_subtasks)))
+        if parallelism_limit is not None and (
+            type(parallelism_limit) is not int or parallelism_limit < 1
+        ):
+            raise OrchestrationError("parallelism_limit must be a positive integer")
+        if type(resume_step) is not int or resume_step < 1:
+            raise OrchestrationError("resume_step must be a positive integer")
+        if resume_subtask_id is not None and resume_subtask_id not in board.subtasks:
+            raise OrchestrationError(
+                f"cannot resume unknown subtask {resume_subtask_id!r}"
+            )
+        configured_parallelism = self.settings.max_parallel_subtasks
+        if type(configured_parallelism) is not int or configured_parallelism < 1:
+            configured_parallelism = 1
+        requested_parallelism = (
+            parallelism_limit if parallelism_limit is not None else configured_parallelism
+        )
+        effective_parallelism = max(1, min(4, requested_parallelism))
         while not board.completed:
             ready = board.ready()
             if not ready:
@@ -240,7 +256,18 @@ class Orchestrator:
                 break
 
             if resume_subtask_id is not None:
-                batch = [next((item for item in ready if item.id == resume_subtask_id), ready[0])]
+                resume_target = next(
+                    (item for item in ready if item.id == resume_subtask_id),
+                    None,
+                )
+                if resume_target is None:
+                    target = board.get(resume_subtask_id)
+                    raise OrchestrationError(
+                        f"cannot resume subtask {resume_subtask_id!r}: "
+                        f"status={target.status.value}; dependencies must be completed "
+                        "and the subtask must be pending"
+                    )
+                batch = [resume_target]
             else:
                 batch = self._parallel_batch(
                     ready, limit=effective_parallelism
@@ -266,13 +293,43 @@ class Orchestrator:
                         resume_step if subtask.id == resume_subtask_id
                         else max(1, int(subtask.current_step))
                     )
-                    if requested_step > 1:
-                        return executor(subtask, requested_step)
-                    return executor(subtask)
+                    raw_result = (
+                        executor(subtask, requested_step)
+                        if requested_step > 1
+                        else executor(subtask)
+                    )
+                    if not isinstance(raw_result, SubtaskExecutionResult):
+                        raise OrchestrationError(
+                            "subtask executor must return SubtaskExecutionResult"
+                        )
+                    if raw_result.subtask_id != subtask.id:
+                        raise OrchestrationError(
+                            f"executor returned result for subtask {raw_result.subtask_id!r}; "
+                            f"expected {subtask.id!r}"
+                        )
+                    if not isinstance(raw_result.status, str) or not raw_result.status.strip():
+                        raise OrchestrationError("subtask result status must be non-empty text")
+                    if not isinstance(raw_result.summary, str) or not raw_result.summary.strip():
+                        raise OrchestrationError("subtask result summary must be non-empty text")
+                    if not isinstance(raw_result.evidence, list) or any(
+                        not isinstance(item, str) or not item.strip()
+                        for item in raw_result.evidence
+                    ):
+                        raise OrchestrationError("subtask result evidence must be a list of non-empty strings")
+                    if raw_result.status == "completed" and not raw_result.evidence:
+                        raise OrchestrationError(
+                            "completed subtask result requires at least one evidence item"
+                        )
+                    return raw_result
                 except Exception as exc:
                     return SubtaskExecutionResult(
                         subtask.id, "failed",
-                        f"Subtask executor raised {type(exc).__name__}: {exc}", [],
+                        f"Subtask executor contract failed: {type(exc).__name__}: {exc}", [],
+                        diagnostic={
+                            "category": "orchestration_contract",
+                            "message": str(exc),
+                            "exception": type(exc).__name__,
+                        },
                     )
 
             if len(batch) == 1:
