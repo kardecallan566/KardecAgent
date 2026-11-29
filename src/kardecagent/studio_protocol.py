@@ -112,6 +112,36 @@ def _is_date_question(message: str) -> bool:
     return bool(re.search(r"\b(?:que dia [eé] hoje|qual [eé] a data de hoje|data de hoje|dia de hoje|que data [eé] hoje)\b", normalized))
 
 
+def _bounded_chat_history(
+    history: list,
+    *,
+    max_messages: int = 8,
+    max_total_chars: int = 6000,
+    max_message_chars: int = 1500,
+) -> list[dict[str, str]]:
+    """Keep only recent, valid turns within a strict character budget."""
+    if not isinstance(history, list):
+        return []
+    selected: list[dict[str, str]] = []
+    remaining = max_total_chars
+    for item in reversed(history):
+        if len(selected) >= max_messages or remaining <= 0:
+            break
+        if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"}:
+            continue
+        content = item.get("content")
+        if not isinstance(content, str) or not content.strip():
+            continue
+        bounded = content[-max_message_chars:] if len(content) > max_message_chars else content
+        bounded = bounded[-remaining:]
+        if not bounded.strip():
+            continue
+        selected.append({"role": item["role"], "content": bounded})
+        remaining -= len(bounded)
+    selected.reverse()
+    return selected
+
+
 def _requires_workspace_context(message: str) -> bool:
     """Only inspect and attach the project when the user asks about workspace data."""
     normalized = " ".join(message.casefold().split())
@@ -722,9 +752,10 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
             if len(seen_command_ids) > MAX_SEEN_COMMAND_IDS:
                 del seen_command_ids[next(iter(seen_command_ids))]
             history = payload.get("history", [])
-            if not isinstance(history, list):
-                history = []
-            safe_history = [{"role": item["role"], "content": item["content"][:4000]} for item in history[-16:] if isinstance(item, dict) and item.get("role") in {"user", "assistant"} and isinstance(item.get("content"), str)]
+            # Studio may resend the whole visible conversation on every turn.
+            # Bound it here as well as in Ollama's token budget: otherwise long
+            # sessions can exhaust small models before they produce a greeting.
+            safe_history = _bounded_chat_history(history)
             raw_editor = payload.get("active_editor")
             active_editor = None
             if isinstance(raw_editor, dict):
@@ -752,7 +783,7 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 fs = ProjectFilesystem(root) if needs_workspace_context else None
                 # Greetings and ordinary conversation must not serialize the
                 # project tree into the prompt or exhaust the model context.
-                project_files = project_snapshot(root, limit=120) if needs_workspace_context else []
+                project_files = project_snapshot(root, limit=60) if needs_workspace_context else []
                 if _is_date_question(text):
                     answer = "Hoje é " + _local_date_context()["date_pt_br"] + "."
                     _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": answer}})
