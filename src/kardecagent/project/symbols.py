@@ -85,6 +85,7 @@ def _persist_cache(path: Path, root: Path, files: dict[str, dict]) -> bool:
 class _PythonSymbolVisitor(ast.NodeVisitor):
     def __init__(self) -> None:
         self.scope: list[str] = []
+        self.scope_kinds: list[str] = []
         self.definitions: list[dict] = []
         self.imports: list[dict] = []
         self.references: list[dict] = []
@@ -110,18 +111,22 @@ class _PythonSymbolVisitor(ast.NodeVisitor):
             "signature": signature,
         })
         self.scope.append(name)
+        self.scope_kinds.append(kind)
         for child in node.body:
             self.visit(child)
+        self.scope_kinds.pop()
         self.scope.pop()
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         self._definition(node, "class", node.name)
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-        self._definition(node, "function" if not self.scope else "method", node.name)
+        kind = "method" if self.scope_kinds and self.scope_kinds[-1] == "class" else "function"
+        self._definition(node, kind, node.name)
 
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
-        self._definition(node, "async_function" if not self.scope else "async_method", node.name)
+        kind = "async_method" if self.scope_kinds and self.scope_kinds[-1] == "class" else "async_function"
+        self._definition(node, kind, node.name)
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
