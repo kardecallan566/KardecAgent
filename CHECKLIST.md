@@ -323,3 +323,12 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Bloquear conclusão quando o board e o journal divergem ou não possuem evidência correspondente.
 - [x] Reabrir o relatório final pelo journal validado após reconstruir o TaskStore.
 - [ ] Validar restauração de relatório com execução real e reinicialização do Studio/Core.
+
+
+## M3 — handoffs tipados entre especialistas
+- [x] Definir envelope imutável de handoff com papel, objetivo, etapas aprovadas, escopo declarado e evidências de dependências concluídas.
+- [x] Definir contrato tipado de retorno vinculado ao mesmo handoff e à mesma subtarefa; conclusão exige evidência.
+- [x] Registrar criação e retorno dos handoffs no journal da tarefa pai.
+- [x] Expandir papéis para revisão de segurança, documentação e planejamento, sem conceder permissões adicionais.
+- [ ] Integrar visualização de handoffs e resultados no Activity Center/Studio.
+- [ ] Validar handoffs e roteamento de falhas em execução local real com Ollama.
