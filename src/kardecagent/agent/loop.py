@@ -51,6 +51,42 @@ class AgentLoop:
         self.recovery = RecoveryManager()
         self.retry_policy = RetryPolicy()
 
+    def _review_subtask_integration(
+        self, root: Path, task: str, plan: ExecutionPlan, state: TaskState,
+        verification: dict, board,
+    ) -> bool:
+        """Require a fresh parent-level review before completing a decomposed task."""
+        scopes = tuple(dict.fromkeys(
+            scope
+            for subtask in board.subtasks.values()
+            for scope in subtask.scope
+        ))
+        review = self.executor._independent_review(
+            root, task, plan, state, verification, scopes or None
+        )
+        passed = review.get("status") == "pass" and not review.get("findings")
+        state.record(
+            "independent_review",
+            "Final integrated implementation review completed after parent verification.",
+            review=review,
+            review_stage="subtask_integration",
+            reviewer_model=getattr(self.llm, "model", None),
+        )
+        if not passed:
+            state.record(
+                "independent_review_findings",
+                "Integrated implementation review did not pass; task completion is blocked.",
+                review=review,
+                review_stage="subtask_integration",
+            )
+            state.transition(
+                TaskStatus.FAILED,
+                reason="Independent review of the integrated subtask result did not pass.",
+                failure_source="independent_review_unresolved",
+            )
+            return False
+        return True
+
     def _build_context(self, root: Path, task: str, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None, project_inventory_data: dict | None = None, project_symbol_data: dict | None = None) -> dict:
         profile = detect_project(root)
         inventory = (
@@ -387,8 +423,12 @@ class AgentLoop:
                     state.record("verification_failed", "Parent verification failed after subtask integration.")
                     record_skill_outcome(state, success=False, board=board)
                     return state
+                if not self._review_subtask_integration(root, task, plan, state, verification, board):
+                    record_skill_outcome(state, success=False, board=board)
+                    store.save(state, plan=plan, board=board, approved=True)
+                    return state
                 state.transition(TaskStatus.VERIFIED, reason="Parent verification after subtask execution passed.")
-                state.transition(TaskStatus.COMPLETED, reason="Task completed through logical subtasks and verified.")
+                state.transition(TaskStatus.COMPLETED, reason="Task completed through logical subtasks, verified, and independently reviewed.")
                 state.record("completed", "Task completed through logical subtasks and verified.",
                              subtask_board=board.as_dict(), verification=verification)
                 record_skill_outcome(state, success=True, board=board)
@@ -480,8 +520,9 @@ class AgentLoop:
                 state.record("verification", "Parent task verification executed after resume.",
                              verification=verification)
                 if verification["verified"]:
-                    state.transition(TaskStatus.VERIFIED, reason="Parent verification after resume passed.")
-                    state.transition(TaskStatus.COMPLETED, reason="Persisted task resume completed.")
+                    if self._review_subtask_integration(root, task, plan, state, verification, board):
+                        state.transition(TaskStatus.VERIFIED, reason="Parent verification and independent review after resume passed.")
+                        state.transition(TaskStatus.COMPLETED, reason="Persisted task resume completed after independent review.")
                 else:
                     state.transition(TaskStatus.FAILED, reason="Parent verification after resume failed.")
             else:
