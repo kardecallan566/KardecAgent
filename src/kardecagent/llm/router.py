@@ -251,7 +251,7 @@ class ModelRouter:
             for message in messages
             if message.get("role") == "system"
         ).lower()
-        if "planning phase" in system_text or "implementation phase" in system_text:
+        if "kardecagent_planning" in system_text or "planning phase" in system_text or "implementation phase" in system_text:
             return RoutingDecision("primary", self.primary_model, "agent execution phase requires the primary model")
 
         protocol_markers = ("list_files", "read_file", "search_files", "complete_step", "write_file", "apply_patch", "run_command", "criteria_evidence")
