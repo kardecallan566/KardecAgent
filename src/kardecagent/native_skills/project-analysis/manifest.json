@@ -1,0 +1,18 @@
+{
+  "id": "project-analysis",
+  "name": "Análise de projeto",
+  "description": "Mapeia estrutura, arquitetura, fluxos e dependências antes de propor mudanças.",
+  "version": "1.0.0",
+  "tags": [
+    "projeto",
+    "project",
+    "arquitetura",
+    "architecture",
+    "mapa",
+    "análise",
+    "analysis",
+    "workspace",
+    "codebase"
+  ],
+  "dependencies": []
+}
