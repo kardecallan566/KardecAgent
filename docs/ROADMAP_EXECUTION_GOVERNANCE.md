@@ -264,3 +264,8 @@ Remaining M2 work: reconcile journal file-change claims against a fresh workspac
 Execution reports now optionally receive the task workspace root and compare every journaled file change against its latest integrity fingerprint on disk. Missing fingerprints, mismatched content, path escapes and symlink traversal are reported as blockers for completed tasks. This is a read-only final snapshot check; it does not repair, overwrite or roll back workspace files. The report preserves per-file expected and observed SHA-256 values when safely measurable.
 
 Five additional native instruction-only Skills cover backend/API engineering, database engineering, DevOps/CI, performance profiling and technical documentation. They reuse existing foundational Skill dependencies and do not add tools, permissions, network access or automatic execution. Packaging/Studio validation and local runtime tests remain open.
+
+
+### M2/M3 subtask evidence and report recovery
+
+The parent execution report now aggregates completed-subtask evidence from the parent task's append-only journal and cross-checks it against the persisted task board. A completed board entry without a matching durable completion event and non-empty identical evidence blocks a completed parent report. TaskStore exposes a read-only report-reopen operation that reconstructs the task from its integrity-checked snapshot and hash-chained journal, then returns the latest supported report without allowing caller mutation to alter persisted state. Unit coverage validates both positive and negative reconciliation and reopening after constructing a fresh store instance. Studio/Core restart integration and real local-model validation remain open; this increment does not claim the M2/M3 exit gates are complete.
