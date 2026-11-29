@@ -2,6 +2,8 @@
 
 Source of truth for implementation progress.
 
+Roadmap sequencing, dependencies, exit gates and implementation governance: [`docs/ROADMAP_EXECUTION_GOVERNANCE.md`](docs/ROADMAP_EXECUTION_GOVERNANCE.md). This checklist remains the item-level source of truth; a milestone is not complete until its documented exit gate is satisfied.
+
 Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 
 ## M0 — Foundation
