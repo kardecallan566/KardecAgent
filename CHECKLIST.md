@@ -264,8 +264,9 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] P2 L1 directory hierarchy: parent relationships, recursive/direct counts, extension summaries and bounded file samples.
 - [x] Incremental file fingerprints with stat-based invalidation, SHA-256 for small files, stat-only handling for large assets, deleted-file removal and atomic cache persistence.
 - [x] Reuse the same bounded project inventory between planning and execution.
-- [ ] P2 L2 symbol index: definitions, references, imports and module relationships.
-- [ ] P2 semantic dependency graph and task-aware symbol retrieval.
+- [x] P2 L2 initial Python symbol index: class/function/method definitions, source lines, imports, lexical references and package-local module dependency candidates.
+- [x] P2 task-aware bounded symbol summary shared with planning and execution; parse failures degrade to L0/L1 context.
+- [~] P2 semantic dependency graph and cross-language symbol retrieval (Python-only initial coverage; lexical references are not resolved call graphs).
 - [ ] P2 verification: synthetic repositories with 1k/10k/50k files and incremental update benchmarks.
 
 
