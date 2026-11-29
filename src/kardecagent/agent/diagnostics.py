@@ -8,6 +8,10 @@ from typing import Any, Iterable
 class FailureCategory(str, Enum):
     MODEL_PROTOCOL = "model_protocol"
     MODEL_PROVIDER = "model_provider"
+    MODEL_CONTEXT_EXHAUSTED = "model_context_exhausted"
+    MODEL_EMPTY_RESPONSE = "model_empty_response"
+    MODEL_OUTPUT_TRUNCATED = "model_output_truncated"
+    TOOL_PROTOCOL = "tool_protocol"
     TOOL_EXECUTION = "tool_execution"
     VERIFICATION = "verification"
     RECOVERY_CONFLICT = "recovery_conflict"
@@ -29,6 +33,7 @@ class FailureDiagnostic:
     iteration: int | None = None
     plan_step: int | None = None
     details: dict[str, Any] = field(default_factory=dict)
+    recovery_strategy: str = "manual_review"
 
     def as_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -108,6 +113,42 @@ def diagnose_failure(
     error = data.get("error")
     message = str(error or getattr(selected, "message", "") or fallback_message or
                   f"Execution ended with status: {status}.")
+    normalized = message.casefold()
+    if any(marker in normalized for marker in (
+        "insufficient safe output-token headroom", "no safe output-token headroom",
+        "context length", "prompt is too large", "context window exceeded",
+    )):
+        category = FailureCategory.MODEL_CONTEXT_EXHAUSTED
+        recovery_strategy = "compact_optional_context"
+    elif any(marker in normalized for marker in (
+        "returned an empty response", "empty assistant response", "empty model response",
+        "returned an empty message",
+    )):
+        category = FailureCategory.MODEL_EMPTY_RESPONSE
+        recovery_strategy = "stop_and_report_empty_model_output"
+    elif any(marker in normalized for marker in (
+        "done_reason=length", "maximum generation length", "output was truncated",
+        "max_tokens limit", "reached the token limit",
+    )):
+        category = FailureCategory.MODEL_OUTPUT_TRUNCATED
+        recovery_strategy = "reduce_response_scope_without_model_switch"
+    elif category is FailureCategory.MODEL_PROTOCOL and any(marker in normalized for marker in (
+        "exactly one action", "invalid tool call", "tool-call envelope", "tool call schema",
+    )):
+        category = FailureCategory.TOOL_PROTOCOL
+        recovery_strategy = "inspect_tool_contract_once"
+    elif category is FailureCategory.MODEL_PROVIDER and _is_transient(str(error or message)):
+        recovery_strategy = "retry_same_provider_once"
+    elif category is FailureCategory.TOOL_EXECUTION and _is_transient(str(error or message)):
+        recovery_strategy = "retry_idempotent_tool_once"
+    elif category is FailureCategory.VERIFICATION:
+        recovery_strategy = "inspect_failed_check_and_apply_scoped_fix"
+    elif category is FailureCategory.ITERATION_LIMIT:
+        recovery_strategy = "resume_approved_plan_from_last_verified_step"
+    elif category is FailureCategory.RECOVERY_CONFLICT:
+        recovery_strategy = "stop_and_request_workspace_conflict_resolution"
+    else:
+        recovery_strategy = "manual_review"
     details: dict[str, Any] = {}
     for key in ("repeated_count", "conflict_paths", "recovery_id", "limit", "resume_step"):
         if key in data:
@@ -132,4 +173,5 @@ def diagnose_failure(
         iteration=getattr(selected, "iteration", None),
         plan_step=data.get("plan_step") if isinstance(data.get("plan_step"), int) else None,
         details=details,
+        recovery_strategy=recovery_strategy,
     )
