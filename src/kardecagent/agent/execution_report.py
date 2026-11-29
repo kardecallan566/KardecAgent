@@ -45,7 +45,7 @@ def build_execution_report(
             "subtask_id": event.data.get("subtask_id"),
         }
         for event in state.events
-        if event.event_type == "plan_step_completed"
+        if event.event_type in {"plan_step_completed", "review_correction_plan_step_completed"}
     ]
     criteria_evidence = []
     for event in state.events:

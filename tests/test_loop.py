@@ -455,3 +455,132 @@ def test_integrated_subtask_review_accepts_pass_and_uses_aggregate_scope(tmp_pat
     assert captured["scope"] == ("src/feature", "tests/feature")
     event = next(e for e in state.events if e.event_type == "independent_review")
     assert event.data["review_stage"] == "subtask_integration"
+
+
+def test_integrated_review_runs_one_bounded_correction_then_rechecks(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+
+    loop = AgentLoop(FakeLLM([]), Settings(max_iterations=8))
+    plan = ExecutionPlan("Implement feature", ["Implement feature"], ["pytest"], [], ["feature works"])
+    state = TaskState("integrated task", str(tmp_path))
+    state.transition(TaskStatus.RUNNING)
+    state.transition(TaskStatus.VERIFYING)
+    board = SimpleNamespace(subtasks={
+        "one": SimpleNamespace(scope=("src/feature",)),
+        "two": SimpleNamespace(scope=("tests/feature",)),
+    })
+    finding = {
+        "severity": "high",
+        "category": "correctness",
+        "message": "Integration behavior is missing.",
+        "evidence": "The integrated diff omits the required call.",
+        "rationale": "The approved behavior is incomplete.",
+        "recommendation": "Add the missing call in the approved implementation scope.",
+        "path": "src/feature/service.py",
+        "line": 12,
+    }
+    reviews = iter([
+        {"status": "findings", "summary": "One actionable issue.", "findings": [finding]},
+        {"status": "pass", "summary": "Correction is complete.", "findings": []},
+    ])
+    review_scopes = []
+
+    def review(root, task, approved_plan, current_state, verification, allowed_scope):
+        review_scopes.append(allowed_scope)
+        return next(reviews)
+
+    correction = {}
+
+    def execute_correction(root, task, correction_plan, correction_state, **kwargs):
+        correction["task"] = task
+        correction["plan"] = correction_plan
+        correction["kwargs"] = kwargs
+        correction_state.record(
+            "plan_step_completed",
+            "Completed the bounded correction step.",
+            step=1,
+            evidence="Correction was applied and read back.",
+        )
+        correction_state.record(
+            "file_change",
+            "Corrected integrated behavior.",
+            files=[{"path": "src/feature/service.py", "change_kind": "modified"}],
+        )
+        correction_state.transition(TaskStatus.VERIFYING)
+        correction_state.transition(TaskStatus.VERIFIED)
+        correction_state.transition(TaskStatus.COMPLETED)
+        return correction_state
+
+    monkeypatch.setattr(loop.executor, "_independent_review", review)
+    monkeypatch.setattr(loop, "execute_approved_plan", execute_correction)
+    monkeypatch.setattr(loop.executor, "verify", lambda *args, **kwargs: {
+        "verified": True, "checks": [{"kind": "test", "passed": True}],
+    })
+
+    passed = loop._review_subtask_integration(
+        tmp_path, "integrated task", plan, state,
+        {"verified": True, "checks": []}, board,
+    )
+
+    assert passed is True
+    assert state.status is TaskStatus.VERIFYING
+    assert len(review_scopes) == 2
+    assert review_scopes == [("src/feature", "tests/feature")] * 2
+    assert len(correction["plan"].steps) == 1
+    assert correction["kwargs"]["allowed_scope"] == ("src/feature", "tests/feature")
+    assert correction["kwargs"]["allow_plan_changes"] is False
+    assert any(event.event_type == "integrated_review_correction" for event in state.events)
+    assert any(
+        event.event_type == "review_correction_plan_step_completed"
+        and event.data.get("correction_attempt") == 1
+        for event in state.events
+    )
+    assert state.active_plan_step == 1
+    assert any(
+        event.event_type == "file_change"
+        and event.data.get("correction_attempt") == 1
+        for event in state.events
+    )
+
+
+def test_integrated_review_does_not_correct_scope_expansion_findings(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+
+    loop = AgentLoop(FakeLLM([]), Settings())
+    plan = ExecutionPlan("Implement feature", ["Implement feature"], ["pytest"], [], ["feature works"])
+    state = TaskState("integrated task", str(tmp_path))
+    state.transition(TaskStatus.RUNNING)
+    state.transition(TaskStatus.VERIFYING)
+    board = SimpleNamespace(subtasks={
+        "one": SimpleNamespace(scope=("src/feature",)),
+    })
+    review = {
+        "status": "findings",
+        "summary": "The finding requires an out-of-scope change.",
+        "findings": [{
+            "severity": "high",
+            "category": "scope_boundary",
+            "message": "A separate module must be changed.",
+            "evidence": "The finding points outside the approved paths.",
+            "rationale": "The requested path was not approved.",
+            "recommendation": "Request user approval for a scope change.",
+            "path": "src/unapproved.py",
+            "line": 1,
+        }],
+    }
+    monkeypatch.setattr(loop.executor, "_independent_review", lambda *args: review)
+    correction_calls = []
+    monkeypatch.setattr(
+        loop, "execute_approved_plan",
+        lambda *args, **kwargs: correction_calls.append(True),
+    )
+
+    passed = loop._review_subtask_integration(
+        tmp_path, "integrated task", plan, state,
+        {"verified": True, "checks": []}, board,
+    )
+
+    assert passed is False
+    assert state.status is TaskStatus.FAILED
+    assert correction_calls == []
+    assert any(event.event_type == "integrated_review_correction_blocked" for event in state.events)

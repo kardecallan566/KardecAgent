@@ -219,7 +219,7 @@ class AgentExecutor:
                             "sha256_after": item.get("sha256_after"),
                         })
             if event.event_type in {
-                "plan_step_completed", "tool_result", "verification", "verification_failed"
+                "plan_step_completed", "review_correction_plan_step_completed", "tool_result", "verification", "verification_failed"
             }:
                 evidence_events.append({
                     "type": event.event_type,

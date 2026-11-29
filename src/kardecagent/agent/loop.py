@@ -55,37 +55,161 @@ class AgentLoop:
         self, root: Path, task: str, plan: ExecutionPlan, state: TaskState,
         verification: dict, board,
     ) -> bool:
-        """Require a fresh parent-level review before completing a decomposed task."""
+        """Review the integrated result and allow one evidence-driven correction round."""
         scopes = tuple(dict.fromkeys(
             scope
             for subtask in board.subtasks.values()
             for scope in subtask.scope
         ))
-        review = self.executor._independent_review(
-            root, task, plan, state, verification, scopes or None
-        )
-        passed = review.get("status") == "pass" and not review.get("findings")
-        state.record(
-            "independent_review",
-            "Final integrated implementation review completed after parent verification.",
-            review=review,
-            review_stage="subtask_integration",
-            reviewer_model=getattr(self.llm, "model", None),
-        )
-        if not passed:
+        current_verification = verification
+        max_review_attempts = 2
+
+        for attempt in range(1, max_review_attempts + 1):
+            review = self.executor._independent_review(
+                root, task, plan, state, current_verification, scopes or None
+            )
+            passed = review.get("status") == "pass" and not review.get("findings")
             state.record(
-                "independent_review_findings",
-                "Integrated implementation review did not pass; task completion is blocked.",
+                "independent_review",
+                "Final integrated implementation review completed after parent verification.",
                 review=review,
                 review_stage="subtask_integration",
+                attempt=attempt,
+                reviewer_model=getattr(self.llm, "model", None),
             )
+            if passed:
+                return True
+
+            findings = review.get("findings", [])
+            state.record(
+                "independent_review_findings",
+                "Integrated implementation review found issues; completion remains blocked.",
+                review=review,
+                review_stage="subtask_integration",
+                attempt=attempt,
+            )
+            if attempt >= max_review_attempts:
+                break
+            if not scopes or len(findings) > 4 or any(
+                finding.get("category") == "scope_boundary"
+                for finding in findings if isinstance(finding, dict)
+            ):
+                state.record(
+                    "integrated_review_correction_blocked",
+                    "Findings cannot be corrected safely within the bounded approved scope.",
+                    reason=(
+                        "no_approved_scope" if not scopes
+                        else "too_many_findings" if len(findings) > 4
+                        else "scope_expansion_required"
+                    ),
+                    finding_count=len(findings),
+                    review_attempt=attempt,
+                )
+                break
+
+            correction_steps = [
+                (
+                    f"Resolve finding {index}: {finding.get('message', 'Review finding')}. "
+                    f"Evidence: {finding.get('evidence', 'See independent review')}. "
+                    f"Recommended in-scope correction: {finding.get('recommendation', 'Inspect and fix the cited issue')}."
+                )
+                for index, finding in enumerate(findings, 1)
+                if isinstance(finding, dict)
+            ]
+            if not correction_steps:
+                break
+
             state.transition(
-                TaskStatus.FAILED,
-                reason="Independent review of the integrated subtask result did not pass.",
-                failure_source="independent_review_unresolved",
+                TaskStatus.RUNNING,
+                reason="Starting the single bounded correction round for integrated review findings.",
+                review_attempt=attempt,
             )
-            return False
-        return True
+            correction_task = f"{task} — integrated review correction"
+            correction_plan = ExecutionPlan(
+                summary="Resolve actionable integrated-review findings without changing the approved project scope.",
+                steps=correction_steps,
+                validation=list(plan.validation) or ["Run the relevant project verification checks."],
+                risks=list(plan.risks),
+                completion_criteria=[
+                    f"Resolve integrated review finding {index}: {finding.get('message', 'Review finding')}"
+                    for index, finding in enumerate(findings, 1)
+                    if isinstance(finding, dict)
+                ],
+                security_level=plan.security_level,
+                security_requirements=list(plan.security_requirements),
+            )
+            correction_state = TaskState(correction_task, str(root))
+            correction_state.transition(TaskStatus.RUNNING, reason="Integrated review correction execution started.")
+            correction_result = self.execute_approved_plan(
+                root,
+                correction_task,
+                correction_plan,
+                correction_state,
+                context={
+                    "review_correction": True,
+                    "parent_task": task,
+                    "review_attempt": attempt,
+                    "findings": findings,
+                },
+                allowed_scope=scopes,
+                max_iterations=max(1, min(self.settings.max_iterations, 6)),
+                allow_plan_changes=False,
+            )
+            for event in correction_result.events:
+                if event.event_type == "status_changed":
+                    continue
+                state.record(
+                    event.event_type if event.event_type in {
+                        "file_change", "integrity_change", "tool_result", "tool_error",
+                        "model_request_started",
+                        "model_response_received", "model_request_failed",
+                    } else "review_correction_" + event.event_type,
+                    event.message,
+                    **{**event.data, "correction_attempt": attempt},
+                )
+            state.record(
+                "integrated_review_correction",
+                "Bounded integrated-review correction execution finished.",
+                status=correction_result.status.value,
+                review_attempt=attempt,
+                correction_task=correction_task,
+            )
+            if correction_result.status is not TaskStatus.COMPLETED:
+                state.transition(
+                    TaskStatus.FAILED,
+                    reason="Integrated review correction did not complete successfully.",
+                    failure_source="integrated_review_correction_failed",
+                )
+                return False
+
+            state.transition(
+                TaskStatus.VERIFYING,
+                reason="Re-running parent verification after integrated-review correction.",
+            )
+            current_verification = self.executor.verify(
+                root,
+                security_required=plan.security_level in {"sensitive", "high_risk"},
+            )
+            state.record(
+                "verification",
+                "Parent task verification executed after integrated-review correction.",
+                verification=current_verification,
+                review_correction_attempt=attempt,
+            )
+            if not current_verification.get("verified"):
+                state.transition(
+                    TaskStatus.FAILED,
+                    reason="Parent verification failed after integrated-review correction.",
+                    failure_source="integrated_review_correction_verification_failed",
+                )
+                return False
+
+        state.transition(
+            TaskStatus.FAILED,
+            reason="Independent review findings remained after the bounded integrated correction cycle.",
+            failure_source="independent_review_unresolved",
+        )
+        return False
 
     def _record_execution_report(self, state: TaskState, plan: ExecutionPlan, board=None) -> dict:
         from .execution_report import build_execution_report
