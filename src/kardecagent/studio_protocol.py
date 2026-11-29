@@ -559,6 +559,67 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
     )
     heartbeat_thread.start()
 
+    def check_model_availability() -> None:
+        """Check Ollama reachability and model installation without running inference."""
+        configured_model = (
+            getattr(agent.llm, "model", None)
+            or getattr(agent.settings, "llm_model", None)
+            or ""
+        )
+        try:
+            model_lister = getattr(agent.llm, "list_models", None)
+            if not callable(model_lister):
+                from .llm.ollama import OllamaClient
+                model_lister = OllamaClient(
+                    base_url=getattr(agent.settings, "ollama_base_url", "http://127.0.0.1:11434"),
+                    model=str(configured_model or "unknown"),
+                    timeout=min(8.0, float(getattr(agent.settings, "llm_timeout_seconds", 30.0))),
+                ).list_models
+            available_models = model_lister()
+            names = [
+                item.get("name") or item.get("model")
+                for item in available_models
+                if isinstance(item, dict)
+            ]
+            installed = any(
+                isinstance(name, str) and name.casefold() == str(configured_model).casefold()
+                for name in names
+            )
+            status = "available" if installed else "unavailable"
+            detail = (
+                "Ollama acessível e modelo configurado encontrado."
+                if installed else
+                f"Ollama acessível, mas o modelo configurado {configured_model!r} não foi encontrado."
+            )
+            _write({
+                "type": "runtime.model_status",
+                "schema_version": 1,
+                "status": status,
+                "server_available": True,
+                "model_available": installed,
+                "model": str(configured_model),
+                "message": detail,
+            })
+        except Exception as exc:
+            if heartbeat_stop.is_set():
+                return
+            _write({
+                "type": "runtime.model_status",
+                "schema_version": 1,
+                "status": "unavailable",
+                "server_available": False,
+                "model_available": False,
+                "model": str(configured_model),
+                "message": f"Não foi possível verificar o Ollama: {str(exc)[:400]}",
+            })
+
+    model_check_thread = threading.Thread(
+        target=check_model_availability,
+        name="kardecagent-ollama-readiness",
+        daemon=True,
+    )
+    model_check_thread.start()
+
     # Restore a bounded view of persisted work before accepting new commands.
     # Restored executions are historical UI records; they are never resumed
     # automatically and therefore cannot unexpectedly modify project files.
