@@ -50,6 +50,11 @@ Initial native packages:
 - `testing-debugging`: hypothesis-driven debugging and loop prevention.
 - `git-workflow`: small, auditable Git changes and review workflow.
 - `security-review`: trust boundaries, filesystem, command and permission review.
+- `backend-api-engineering`: API contracts, backend validation, idempotency and failure handling.
+- `database-engineering`: schema integrity, safe migrations, query correctness and SQL security.
+- `devops-ci-engineering`: CI/CD, reproducible builds, artifact provenance and release safety.
+- `performance-profiling`: measured CPU, memory, I/O and latency analysis without invented metrics.
+- `technical-documentation`: implementation-grounded architecture, ADRs, runbooks and technical guides.
 
 Native packages are marked with `source=builtin` and `editable=false` in the
 Studio catalog. They cannot be shadowed, overwritten, or deleted by workspace
@@ -111,3 +116,6 @@ Studio's **Analisar uso** action displays the measured metrics and proposals.
 editor; the user must review and explicitly save it. Saving changed content
 invalidates its previous SHA-256 activation consent. No model is called and no
 automatic self-modification occurs in this first learning iteration.
+
+
+The native catalog now contains twelve domain Skills. The five specialist additions are instruction-only, depend on existing foundational Skills, and inherit the same session approval, dependency fingerprint, read-only and no-permission-grant rules. Their presence does not imply that a runtime capability, external integration or domain-specific tool is installed.
