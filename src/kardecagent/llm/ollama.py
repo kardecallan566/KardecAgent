@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from .context_budget import ContextBudgetManager
+from .cleaner import extract_json_payload
 
 
 @dataclass
@@ -152,11 +153,59 @@ class OllamaClient:
             content = message.get("content", "")
             if not isinstance(content, str):
                 raise RuntimeError("Ollama returned non-text content.")
-            if not content.strip():
-                # A model may accept the tools payload but fail to emit a
-                # native tool call. Retry through the agent's JSON action
-                # protocol instead of handing an empty response to the loop.
-                return self.chat(messages, temperature=temperature)
+            # Some models accept the native tools payload but answer in prose
+            # instead of emitting tool_calls. Retry once using KardecAgent's
+            # provider-neutral JSON action protocol on the same model.
+            action_payload = None
+            if content.strip():
+                try:
+                    action_payload = extract_json_payload(content)
+                except Exception:
+                    action_payload = None
+            valid_action_envelope = (
+                isinstance(action_payload, dict)
+                and isinstance(action_payload.get("tool"), str)
+                and bool(action_payload.get("tool").strip())
+                and isinstance(action_payload.get("arguments", {}), dict)
+            )
+            if not valid_action_envelope:
+                retry_messages = list(messages) + [
+                    {"role": "assistant", "content": content},
+                    {
+                        "role": "user",
+                        "content": (
+                            "Your previous response did not contain an executable tool action. "
+                            "Continue the current approved plan step. Return ONLY one JSON object "
+                            "with fields tool, arguments, and plan_step. Use a supported tool, "
+                            "put named parameters inside arguments, and do not include prose or Markdown. "
+                            "Do not claim that an action was executed."
+                        ),
+                    },
+                ]
+                fallback = self.chat(retry_messages, temperature=temperature)
+                try:
+                    fallback_payload = extract_json_payload(fallback.content)
+                except Exception as exc:
+                    raise RuntimeError(
+                        f"Ollama model {self.model!r} did not produce a valid JSON tool action "
+                        "after native tool calling and one protocol fallback."
+                    ) from exc
+                if (
+                    not isinstance(fallback_payload, dict)
+                    or not isinstance(fallback_payload.get("tool"), str)
+                    or not fallback_payload.get("tool", "").strip()
+                    or not isinstance(fallback_payload.get("arguments", {}), dict)
+                ):
+                    raise RuntimeError(
+                        f"Ollama model {self.model!r} did not produce a valid JSON tool action "
+                        "after native tool calling and one protocol fallback."
+                    )
+                fallback.raw["_kardecagent_context_budget"] = budget_info
+                fallback.raw["_kardecagent_tool_fallback"] = {
+                    "reason": "native_tool_call_missing_or_non_executable_content",
+                    "attempts": 1,
+                }
+                return fallback
         data["_kardecagent_context_budget"] = budget_info
         return OllamaResponse(content=content, raw=data)
 
