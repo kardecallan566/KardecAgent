@@ -1,0 +1,20 @@
+{
+  "id": "python-engineering",
+  "name": "Engenharia Python",
+  "description": "Aplica boas práticas Python com tipagem, modularidade, compatibilidade e testes focados.",
+  "version": "1.0.0",
+  "tags": [
+    "python",
+    "pytest",
+    "pip",
+    "typing",
+    "backend",
+    "fastapi",
+    "async",
+    "pyproject",
+    "requirements"
+  ],
+  "dependencies": [
+    "safe-file-editing"
+  ]
+}
