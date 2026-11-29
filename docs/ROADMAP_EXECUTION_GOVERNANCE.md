@@ -79,6 +79,8 @@ Implementation sequence:
 5. Context/execution tracing per role, including local model identity and measured usage when available.
 6. Safe parallelism only for dependency-independent workspaces/outputs, with conflict detection and a deterministic integration gate.
 
+**Implementation update (incremental, not milestone-complete):** the first typed handoff slice is now being added to the independent reviewer path. It builds a bounded immutable context snapshot from the approved plan, approved scope and task-journal evidence; the reviewer receives that envelope and its result is bound to the originating context with an output digest and evidence sequence references. This establishes a reusable contract, but planner/implementer/tester/security-reviewer adoption, role-specific prompts, failure routing and resumable handoffs remain open.
+
 **Exit gate:**
 - All specialists use local models only.
 - Parent approved plan remains the source of truth.
