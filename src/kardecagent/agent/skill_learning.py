@@ -106,7 +106,8 @@ class SkillLearningEngine:
             if attempts < self.min_samples or failures < 2 or failures / attempts < 0.5:
                 continue
             manifest = manifests.get(skill_id)
-            if manifest is None:
+            if manifest is None or manifest.source == "builtin":
+                # Native packages ship with the IDE and are intentionally read-only.
                 continue
             try:
                 instructions_path = catalog._safe_file(
