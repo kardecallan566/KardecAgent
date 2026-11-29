@@ -26,7 +26,6 @@ def test_symbol_index_extracts_definitions_imports_and_references(tmp_path):
     names = {item["qualified_name"] for item in result["symbols"]}
     assert "AccountService" in names
     assert "AccountService.load_user" in names
-    service = result["files"] if "files" in result else None
     assert result["indexed_files"] == 2
     assert result["symbol_count"] == 4
     assert any(item["path"] == "app/services.py" and item["name"] == "User" for item in result["references"])
@@ -114,3 +113,20 @@ def test_symbol_index_skips_large_python_files(tmp_path, monkeypatch):
 
     assert result["skipped_files"] == 1
     assert result["symbols"] == []
+
+
+def test_agent_context_receives_bounded_symbol_summary(tmp_path):
+    from kardecagent.agent.loop import AgentLoop
+    from kardecagent.config import Settings
+
+    _write(tmp_path, "src/service.py", "def create_invoice():\\n    return True\\n")
+    summary = build_symbol_index(tmp_path, query="invoice", limit=5)
+
+    context = AgentLoop(object(), Settings())._build_context(
+        tmp_path,
+        "inspect invoice creation",
+        project_symbol_data=summary,
+    )
+
+    assert context["project_symbols"]["symbols"][0]["name"] == "create_invoice"
+    assert context["project_symbols"]["total_python_files"] == 1
