@@ -30,6 +30,9 @@ from .security import assess_security, security_requirements_for
 from .security_review import (
     SecurityReviewError, parse_security_review, security_review_instructions,
 )
+from .independent_review import (
+    IndependentReviewError, independent_review_instructions, parse_independent_review,
+)
 from .state import TaskState, TaskStatus
 from .telemetry import extract_model_usage, process_metrics
 from .tools_schema import GIT_MUTATING_TOOLS, ToolCallError, parse_tool_call, tool_definitions, tool_instructions
@@ -188,6 +191,91 @@ class AgentExecutor:
                 "uncommitted_changes": git_has_uncommitted_changes(root),
             }
         return result
+
+    def _independent_review(
+        self, root: Path, task: str, plan: ExecutionPlan, state: TaskState,
+        verification: dict, allowed_scope: tuple[str, ...] | None,
+    ) -> dict:
+        """Review approved requirements against fresh workspace and check evidence."""
+        diff = git_diff(root).stdout if git_is_repo(root) else ""
+        changed_files: dict[str, dict] = {}
+        evidence_events = []
+        for event in state.events:
+            if event.event_type == "file_change":
+                for item in event.data.get("changes", []):
+                    if isinstance(item, dict) and isinstance(item.get("path"), str):
+                        changed_files[item["path"]] = {
+                            key: item.get(key) for key in (
+                                "path", "change_kind", "sha256_before", "sha256_after",
+                                "added_lines", "removed_lines", "diff", "diff_truncated",
+                            ) if key in item
+                        }
+            elif event.event_type == "integrity_change":
+                for item in event.data.get("changes", []):
+                    if isinstance(item, dict) and isinstance(item.get("path"), str):
+                        changed_files.setdefault(item["path"], {
+                            "path": item["path"],
+                            "sha256_before": item.get("sha256_before"),
+                            "sha256_after": item.get("sha256_after"),
+                        })
+            if event.event_type in {
+                "plan_step_completed", "tool_result", "verification", "verification_failed"
+            }:
+                evidence_events.append({
+                    "type": event.event_type,
+                    "message": event.message[:500],
+                    "iteration": event.iteration,
+                })
+        payload = {
+            "task": task,
+            "approved_plan": plan.as_dict(),
+            "changed_files": list(changed_files.values()),
+            "workspace_diff": diff[:40000],
+            "workspace_diff_truncated": len(diff) > 40000,
+            "validation_results": verification.get("checks", []),
+            "verification_summary": verification.get("summary", {}),
+            "completion_evidence_events": evidence_events[-80:],
+            "approved_scope": list(allowed_scope) if allowed_scope is not None else None,
+        }
+        messages = [
+            {"role": "system", "content": independent_review_instructions()},
+            {"role": "user", "content": json.dumps(payload, ensure_ascii=False, default=str)},
+        ]
+        for _ in range(2):
+            response = self.llm.chat(messages)
+            try:
+                review = parse_independent_review(response.content).as_dict()
+                if allowed_scope is not None:
+                    for finding in review["findings"]:
+                        path = finding.get("path")
+                        if path and not self._scope_allows(root, path, allowed_scope):
+                            finding["severity"] = "high"
+                            finding["category"] = "scope_boundary"
+                            finding["message"] = "Review finding requires a path outside the approved scope."
+                            finding["recommendation"] = (
+                                "Do not modify this path. Request user approval for a plan/scope change."
+                            )
+                return review
+            except IndependentReviewError as exc:
+                messages += [
+                    {"role": "assistant", "content": response.content},
+                    {"role": "user", "content": "Invalid review contract: " + str(exc) +
+                     ". Return a valid structured review JSON only."},
+                ]
+        return {
+            "status": "findings",
+            "summary": "Independent review integrity failure; completion is blocked.",
+            "findings": [{
+                "severity": "high",
+                "category": "review_integrity",
+                "message": "The reviewer did not produce a valid structured result.",
+                "evidence": "Two review responses failed schema validation.",
+                "rationale": "An unvalidated review cannot authorize task completion.",
+                "recommendation": "Retry the review in a later approved execution; do not claim completion.",
+                "path": None,
+                "line": None,
+            }],
+        }
 
     def _security_review(self, root: Path, task: str, plan: ExecutionPlan) -> dict:
         diff = git_diff(root).stdout if git_is_repo(root) else ""
@@ -752,6 +840,7 @@ class AgentExecutor:
         no_progress_count = 0
         no_progress_limit = 3
         verification_failure_count = 0
+        independent_review_attempts = 0
         verification_repair_mode = False
         protocol_escalation_attempted = False
 
@@ -1242,6 +1331,51 @@ class AgentExecutor:
                         "verification_failure",
                     ):
                         verification_failure_count = 0
+                    continue
+                independent_review_attempts += 1
+                independent_review = self._independent_review(
+                    root, task, plan, state, verification, allowed_scope
+                )
+                state.record(
+                    "independent_review",
+                    "Independent implementation review completed.",
+                    review=independent_review,
+                    attempt=independent_review_attempts,
+                    reviewer_model=getattr(self.llm, "model", None),
+                )
+                if independent_review.get("status") != "pass":
+                    verification_repair_mode = True
+                    state.record(
+                        "independent_review_findings",
+                        "Independent review found issues that must be addressed within the approved scope.",
+                        review=independent_review,
+                        attempt=independent_review_attempts,
+                    )
+                    if independent_review_attempts >= 2:
+                        state.transition(
+                            TaskStatus.FAILED,
+                            reason="Independent review findings remained after the bounded correction cycle.",
+                            failure_source="independent_review_unresolved",
+                        )
+                        if persistence_callback is not None:
+                            persistence_callback(state, plan)
+                        return state
+                    state.transition(
+                        TaskStatus.RUNNING,
+                        reason="Independent review found actionable issues; returning bounded feedback to implementation.",
+                    )
+                    messages += [
+                        {"role": "assistant", "content": response.content},
+                        {"role": "user", "content": json.dumps({
+                            "independent_review": independent_review,
+                            "instruction": (
+                                "Address only actionable findings that fit the approved plan and scope. "
+                                "Do not expand scope or change permissions. Use the cited evidence, make the "
+                                "smallest correction, then rerun relevant checks and request completion again. "
+                                "If a finding requires scope expansion, stop and ask the user for approval."
+                            ),
+                        }, ensure_ascii=False)},
+                    ]
                     continue
                 if security_required:
                     review = self._security_review(root, task, plan)
