@@ -503,3 +503,99 @@ def test_rejected_specialist_model_keeps_primary_for_subtask(tmp_path: Path, mon
 
     assert result.completed
     assert seen_models == ["primary"]
+
+
+def test_resume_rejects_unknown_subtask_instead_of_running_another(tmp_path):
+    orchestrator = Orchestrator(FakeLLM("{}"), Settings())
+    board = TaskBoard()
+    board.add(Subtask("available", "Available", "Work", scope=("src",), plan_steps=(1,)))
+    calls = []
+
+    with pytest.raises(OrchestrationError, match="unknown subtask"):
+        orchestrator.execute_sequentially(
+            board,
+            lambda subtask: calls.append(subtask.id),
+            resume_subtask_id="missing",
+        )
+    assert calls == []
+    assert board.get("available").status is SubtaskStatus.PENDING
+
+
+def test_resume_rejects_target_with_unfinished_dependencies(tmp_path):
+    orchestrator = Orchestrator(FakeLLM("{}"), Settings())
+    board = TaskBoard()
+    board.add(Subtask("dependency", "Dependency", "Work", scope=("src",), plan_steps=(1,)))
+    board.add(Subtask(
+        "target", "Target", "Work", scope=("tests",),
+        dependencies=("dependency",), plan_steps=(2,),
+    ))
+    calls = []
+
+    with pytest.raises(OrchestrationError, match="dependencies must be completed"):
+        orchestrator.execute_sequentially(
+            board,
+            lambda subtask: calls.append(subtask.id),
+            resume_subtask_id="target",
+        )
+    assert calls == []
+    assert board.get("dependency").status is SubtaskStatus.PENDING
+
+
+def test_executor_result_for_wrong_subtask_is_rejected(tmp_path):
+    orchestrator = Orchestrator(FakeLLM("{}"), Settings())
+    board = TaskBoard()
+    board.add(Subtask("expected", "Expected", "Work", scope=("src",), plan_steps=(1,)))
+
+    result = orchestrator.execute_sequentially(
+        board,
+        lambda subtask: SubtaskExecutionResult(
+            "different", "completed", "wrong result", ["some evidence"]
+        ),
+    )
+
+    assert not result.completed
+    assert result.get("expected").status is SubtaskStatus.FAILED
+    assert "expected 'expected'" in result.get("expected").result
+
+
+def test_completed_executor_result_requires_nonempty_evidence(tmp_path):
+    orchestrator = Orchestrator(FakeLLM("{}"), Settings())
+    board = TaskBoard()
+    board.add(Subtask("1", "Work", "Work", scope=("src",), plan_steps=(1,)))
+
+    result = orchestrator.execute_sequentially(
+        board,
+        lambda subtask: SubtaskExecutionResult(subtask.id, "completed", "done", []),
+    )
+
+    assert not result.completed
+    assert result.get("1").status is SubtaskStatus.FAILED
+    assert "requires at least one evidence item" in result.get("1").result
+
+
+@pytest.mark.parametrize("value", [0, -1, True, "2"])
+def test_parallelism_limit_requires_positive_integer(tmp_path, value):
+    orchestrator = Orchestrator(FakeLLM("{}"), Settings())
+    board = TaskBoard()
+    board.add(Subtask("1", "Work", "Work", scope=("src",), plan_steps=(1,)))
+
+    with pytest.raises(OrchestrationError, match="parallelism_limit"):
+        orchestrator.execute_sequentially(
+            board,
+            lambda subtask: SubtaskExecutionResult(subtask.id, "completed", "done", ["verified"]),
+            parallelism_limit=value,
+        )
+
+
+@pytest.mark.parametrize("value", [0, -1, True, "2"])
+def test_resume_step_requires_positive_integer(tmp_path, value):
+    orchestrator = Orchestrator(FakeLLM("{}"), Settings())
+    board = TaskBoard()
+    board.add(Subtask("1", "Work", "Work", scope=("src",), plan_steps=(1,)))
+
+    with pytest.raises(OrchestrationError, match="resume_step"):
+        orchestrator.execute_sequentially(
+            board,
+            lambda subtask: SubtaskExecutionResult(subtask.id, "completed", "done", ["verified"]),
+            resume_step=value,
+        )
