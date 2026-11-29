@@ -61,7 +61,7 @@ def test_rejected_approval_does_not_load_skill(tmp_path):
 def test_outcome_is_auditable(tmp_path):
     add_skill(tmp_path, "python-tests", name="Python testing", tags=["python", "testing"])
     result = SkillOrchestrator(SkillCatalog(tmp_path)).prepare(
-        "python testing", approval_callback=lambda _: True
+        "python testing", approval_callback=lambda ids: ids == ("python-tests",)
     )
     assert SkillOrchestrator.outcome(result, success=True) == {
         "skill_ids": ["python-tests"], "success": True,
