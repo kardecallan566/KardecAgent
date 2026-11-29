@@ -354,5 +354,7 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Exibir handoffs tipados registrados pelo Core com papel, objetivo, escopo declarado e status.
 - [x] Exibir retorno do especialista com resumo e evidências associadas.
 - [x] Exibir recomendação de roteamento de falha, categoria e razão sem permitir reatribuição automática.
-- [ ] Adicionar aprovação explícita e retomada segura de subtarefa no Studio, com persistência do estado e prevenção de repetição de etapas concluídas.
+- [x] Adicionar ação explícita de aprovação de reatribuição no Studio, validada contra a recomendação mais recente persistida para a subtarefa.
+- [x] Retomar somente subtarefa em falha, preservando cursor e dependências concluídas; limpar resultado/evidências da tentativa anterior para não mascarar a nova execução.
+- [ ] Validar fluxo ponta a ponta com reinicialização do Core, recuperação de workspace e modelos Ollama reais.
 - [ ] Validar a experiência com execução real usando Ollama e modelos locais pequenos.
