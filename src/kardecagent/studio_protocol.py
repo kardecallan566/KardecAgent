@@ -519,25 +519,6 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
     restore_previews: dict[str, dict] = {}
     restore_undo_records: dict[str, dict] = {}
     parallel_limit = max(1, min(4, int(getattr(agent.settings, "max_parallel_subtasks", 1))))
-    _write({
-        "type": "runtime.ready",
-        "schema_version": 1,
-        "project_root": str(root),
-        "limits": {
-            "max_concurrent_tasks": 1,
-            "max_subtasks": 6,
-            "max_concurrent_subtasks": parallel_limit,
-            "max_llm_iterations": agent.settings.max_iterations,
-            "max_command_output_chars": agent.settings.max_command_output_chars,
-            "max_project_snapshot_files": 500,
-            "max_llm_timeout_seconds": agent.settings.llm_timeout_seconds,
-            "max_command_timeout_seconds": agent.settings.command_timeout_seconds,
-            "max_instruction_chars": MAX_INSTRUCTION_LENGTH,
-            "max_event_bytes": MAX_EVENT_BYTES,
-            "execution_mode": "bounded_parallel" if parallel_limit > 1 else "sequential",
-        },
-    })
-
     heartbeat_stop = threading.Event()
 
     def emit_heartbeats() -> None:
@@ -624,6 +605,88 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                     "restored": True,
                 },
             })
+
+    parallel_limit = max(1, min(4, int(getattr(agent.settings, "max_parallel_subtasks", 1))))
+    _write({
+        "type": "runtime.ready",
+        "schema_version": 1,
+        "project_root": str(root),
+        "limits": {
+            "max_concurrent_tasks": 1,
+            "max_subtasks": 6,
+            "max_concurrent_subtasks": parallel_limit,
+            "max_llm_iterations": agent.settings.max_iterations,
+            "max_command_output_chars": agent.settings.max_command_output_chars,
+            "max_project_snapshot_files": 500,
+            "max_llm_timeout_seconds": agent.settings.llm_timeout_seconds,
+            "max_command_timeout_seconds": agent.settings.command_timeout_seconds,
+            "max_instruction_chars": MAX_INSTRUCTION_LENGTH,
+            "max_event_bytes": MAX_EVENT_BYTES,
+            "execution_mode": "bounded_parallel" if parallel_limit > 1 else "sequential",
+        },
+    })
+
+    def check_model_availability() -> None:
+        """Check Ollama reachability and model installation without running inference."""
+        configured_model = (
+            getattr(agent.llm, "model", None)
+            or getattr(agent.settings, "llm_model", None)
+            or ""
+        )
+        try:
+            model_lister = getattr(agent.llm, "list_models", None)
+            if not callable(model_lister):
+                from .llm.ollama import OllamaClient
+                model_lister = OllamaClient(
+                    base_url=getattr(agent.settings, "ollama_base_url", "http://127.0.0.1:11434"),
+                    model=str(configured_model or "unknown"),
+                    timeout=min(8.0, float(getattr(agent.settings, "llm_timeout_seconds", 30.0))),
+                ).list_models
+            available_models = model_lister()
+            names = [
+                item.get("name") or item.get("model")
+                for item in available_models
+                if isinstance(item, dict)
+            ]
+            installed = any(
+                isinstance(name, str) and name.casefold() == str(configured_model).casefold()
+                for name in names
+            )
+            detail = (
+                "Ollama acessível e modelo configurado encontrado."
+                if installed else
+                f"Ollama acessível, mas o modelo configurado {configured_model!r} não foi encontrado."
+            )
+            if heartbeat_stop.is_set():
+                return
+            _write({
+                "type": "runtime.model_status",
+                "schema_version": 1,
+                "status": "available" if installed else "unavailable",
+                "server_available": True,
+                "model_available": installed,
+                "model": str(configured_model),
+                "message": detail,
+            })
+        except Exception as exc:
+            if heartbeat_stop.is_set():
+                return
+            _write({
+                "type": "runtime.model_status",
+                "schema_version": 1,
+                "status": "unavailable",
+                "server_available": False,
+                "model_available": False,
+                "model": str(configured_model),
+                "message": f"Não foi possível verificar o Ollama: {str(exc)[:400]}",
+            })
+
+    model_check_thread = threading.Thread(
+        target=check_model_availability,
+        name="kardecagent-ollama-readiness",
+        daemon=True,
+    )
+    model_check_thread.start()
 
     while True:
         try:
