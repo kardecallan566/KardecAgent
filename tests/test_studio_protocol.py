@@ -864,3 +864,48 @@ def test_run_stdio_lists_and_forgets_persistent_memory(monkeypatch, tmp_path):
     assert any(item["id"] == project_item["id"] for item in snapshot["payload"]["items"])
     assert updated["command_id"] == "memory-forget"
     assert all(item["id"] != project_item["id"] for item in updated["payload"]["items"])
+
+
+def test_workspace_context_classifier_skips_greetings_and_general_conversation():
+    assert studio_protocol._requires_workspace_context("oi") is False
+    assert studio_protocol._requires_workspace_context("tudo bem?") is False
+    assert studio_protocol._requires_workspace_context("me explique recursão") is False
+    assert studio_protocol._requires_workspace_context("leia loucura.py") is True
+    assert studio_protocol._requires_workspace_context("analise a estrutura do projeto") is True
+    assert studio_protocol._requires_workspace_context("substituir o conteúdo de app.py") is True
+
+
+def test_simple_chat_does_not_scan_or_attach_workspace_snapshot(monkeypatch, tmp_path):
+    command = {
+        "type": "chat.message", "schema_version": 1, "command_id": "small-chat",
+        "payload": {"message": "oi"},
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    def forbidden_snapshot(*args, **kwargs):
+        raise AssertionError("A conversa simples não deve percorrer o workspace.")
+
+    monkeypatch.setattr("kardecagent.project.context.project_snapshot", forbidden_snapshot)
+
+    class FakeLLM:
+        def chat(self, messages, **kwargs):
+            encoded = json.dumps(messages, ensure_ascii=False)
+            assert "project_files" not in encoded
+            assert "inspected_files" not in encoded
+            assert len(encoded) < 5000
+            return SimpleNamespace(content="Olá! Como posso ajudar?", raw={})
+
+    class FakeAgent:
+        settings = SimpleNamespace(
+            max_iterations=4, max_command_output_chars=1200,
+            llm_timeout_seconds=30.0, command_timeout_seconds=15.0,
+            llm_model="lfm3:latest",
+        )
+        llm = FakeLLM()
+
+    assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    answer = next(item for item in messages if item["type"] == "assistant.response")
+    assert answer["payload"]["message"] == "Olá! Como posso ajudar?"
