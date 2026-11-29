@@ -44,7 +44,7 @@ type TerminalDiagnostics = { running: boolean; pid: number | null; last_exit_cod
 type GitFileChange = { path: string; status: string; staged: boolean; unstaged: boolean; untracked: boolean };
 type GitStatus = { is_repo: boolean; branch: string; ahead: number; behind: number; files: GitFileChange[]; truncated: boolean };
 type GitDiff = { staged: string; working: string };
-type RuntimeEventItem = { id: string; type: string; message: string; timestamp?: string; data?: Record<string, unknown> };
+type RuntimeEventItem = { id: string; type: string; message: string; timestamp?: string; taskId?: string; data?: Record<string, unknown> };
 type RuntimeFailureDiagnostic = { category: string; strategy: string; guidance: string };
 const FAILURE_CATEGORY_LABELS: Record<string, string> = {
   model_context_exhausted: "Contexto insuficiente",
@@ -114,6 +114,7 @@ function runtimeRestoreRecord(events: RuntimeEventItem[], path: string, afterSha
 
 type SpecialistActivityItem = {
   subtaskId: string;
+  taskId?: string;
   role: string;
   objective: string;
   scope: string[];
@@ -135,9 +136,10 @@ function runtimeSpecialistActivity(events: RuntimeEventItem[]): SpecialistActivi
     const subtaskId = String(handoff?.subtask_id || outcome?.subtask_id || data.subtask_id || "");
     if (!subtaskId) continue;
     const current = items.get(subtaskId) || {
-      subtaskId, role: "Especialista", objective: "", scope: [], status: "Preparando",
+      subtaskId, taskId: event.taskId, role: "Especialista", objective: "", scope: [], status: "Preparando",
       summary: "", evidence: []
     };
+    if (event.taskId) current.taskId = event.taskId;
     if (handoff) {
       current.role = String(handoff.role || current.role);
       current.objective = String(handoff.objective || current.objective);
@@ -968,7 +970,7 @@ function App() {
         }
         setRuntimeEvents(items => [...items, {
           id: message.event_id, type: coreType, message: message.payload.message,
-          timestamp: message.timestamp || new Date().toISOString(), data: eventData
+          timestamp: message.timestamp || new Date().toISOString(), taskId: message.task_id, data: eventData
         }].slice(-250));
       } else if (message.type === "task.deleted") {
         pendingTaskDeleteCommands.current.delete(message.task_id);
@@ -2175,12 +2177,12 @@ function App() {
     }
   }
 
-  async function resumeTask(task: { id: string; title: string }) {
+  async function resumeTask(task: { id: string; title: string }, specialistReassignment?: { subtask_id: string; role: string; approved: true }) {
     if (!projectRoot || runtimeStatus !== "online" || runtimeBusy) return;
     try {
       await invoke("send_runtime_command", { message: {
         type: "task.resume", schema_version: 1, command_id: crypto.randomUUID(),
-        payload: { task_id: task.id, project_root: projectRoot }
+        payload: { task_id: task.id, project_root: projectRoot, ...(specialistReassignment ? { specialist_reassignment: specialistReassignment } : {}) }
       }});
       setRuntimeBusy(true);
       setRuntimeError(null);
@@ -2395,6 +2397,13 @@ function App() {
                     {item.summary && <p>{item.summary}</p>}
                     {item.evidence.length > 0 && <details><summary>Evidências ({item.evidence.length})</summary><ul>{item.evidence.map((evidence, index) => <li key={index}>{evidence}</li>)}</ul></details>}
                     {item.recommendation && <div className="specialist-recommendation"><strong>Especialista sugerido: {item.recommendation.suggested_role}</strong><small>Categoria: {item.recommendation.failure_category} · aprovação necessária: {item.recommendation.requires_user_approval ? "sim" : "não"}</small><p>{item.recommendation.reason}</p></div>}
+                    {item.recommendation && item.recommendation.requires_user_approval && item.taskId && runtimeTasks.some(task => task.id === item.taskId && task.recoverable) && <button className="specialist-reassign-button" disabled={runtimeBusy || runtimeStatus !== "online"} onClick={() => {
+                      const task = runtimeTasks.find(candidate => candidate.id === item.taskId);
+                      if (task) void resumeTask(
+                        { id: task.id, title: task.title },
+                        { subtask_id: item.subtaskId, role: item.recommendation!.suggested_role, approved: true }
+                      );
+                    }}>Aprovar reatribuição para {item.recommendation.suggested_role} e retomar</button>}
                     {item.timestamp && <time>{new Date(item.timestamp).toLocaleString("pt-BR")}</time>}
                   </article>)}
                 </div>
