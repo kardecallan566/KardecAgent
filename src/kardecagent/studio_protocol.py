@@ -628,21 +628,32 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
 
     def check_model_availability() -> None:
         """Check Ollama reachability and model installation without running inference."""
+        llm = getattr(agent, "llm", None)
         configured_model = (
-            getattr(agent.llm, "model", None)
+            getattr(llm, "model", None)
             or getattr(agent.settings, "llm_model", None)
             or ""
         )
+        if heartbeat_stop.is_set():
+            return
+        if not configured_model:
+            _write({
+                "type": "runtime.model_status",
+                "schema_version": 1,
+                "status": "unavailable",
+                "server_available": False,
+                "model_available": False,
+                "model": "",
+                "message": "Nenhum modelo local está configurado para este runtime.",
+            })
+            return
         try:
-            model_lister = getattr(agent.llm, "list_models", None)
-            if not callable(model_lister):
-                from .llm.ollama import OllamaClient
-                model_lister = OllamaClient(
-                    base_url=getattr(agent.settings, "ollama_base_url", "http://127.0.0.1:11434"),
-                    model=str(configured_model or "unknown"),
-                    timeout=min(8.0, float(getattr(agent.settings, "llm_timeout_seconds", 30.0))),
-                ).list_models
-            available_models = model_lister()
+            from .llm.ollama import OllamaClient
+            available_models = OllamaClient(
+                base_url=getattr(agent.settings, "ollama_base_url", "http://127.0.0.1:11434"),
+                model=str(configured_model),
+                timeout=min(8.0, float(getattr(agent.settings, "llm_timeout_seconds", 30.0))),
+            ).list_models()
             names = [
                 item.get("name") or item.get("model")
                 for item in available_models
