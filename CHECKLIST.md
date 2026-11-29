@@ -297,3 +297,8 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Bound correction/re-review to one correction cycle; unresolved findings or invalid review output block completion.
 - [ ] Independent reviewer identity/model separation; current phase is role-separated but uses the same configured local model to preserve local-only inference and avoid unapproved model switching.
 - [ ] Final report contract and final independent reconciliation.
+
+- [x] M6 incremental: classify model context exhaustion, empty responses, truncated output and malformed tool protocols with explicit recovery strategies; persist the diagnostic and avoid blind retries.
+- [x] M3/M6 incremental: bundle seven native, read-only skills with dependency-aware selection and explicit session approval.
+- [ ] Verify native skill resources are present in wheel/sdist and Windows Studio packaging; verify Studio displays native entries as read-only.
+- [ ] Validate failure-class recovery against real Ollama/LFM3 runs and ensure no model switch or unsafe tool retry occurs without approval.
