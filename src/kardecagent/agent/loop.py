@@ -1086,6 +1086,8 @@ class AgentLoop:
             if append_text != expected_append:
                 raise ValueError("approved append payload does not match the inspected file state")
 
+            if state.status is TaskStatus.RESUMING:
+                state.transition(TaskStatus.RUNNING, reason="Resuming the persisted deterministic file microtask.")
             state.record(
                 "deterministic_microtask_started",
                 "Executing the approved literal file operation without model inference.",
@@ -1159,8 +1161,6 @@ class AgentLoop:
                     "readback_verified": True, "changed": not already_present,
                 },
             )
-            if state.status is TaskStatus.RESUMING:
-                state.transition(TaskStatus.RUNNING, reason="Resuming the persisted deterministic file microtask.")
             state.transition(TaskStatus.VERIFYING, reason="Deterministic file read-back verification started.")
             verification = {
                 "verified": True,
