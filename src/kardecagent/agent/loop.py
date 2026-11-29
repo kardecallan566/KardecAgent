@@ -1053,6 +1053,163 @@ class AgentLoop:
         store.save(state, plan=plan, board=board, approved=True)
         return state
 
+    def _execute_deterministic_file_microtask(
+        self, project_root: Path, task: str, plan: ExecutionPlan, state: TaskState,
+        *, persistence_callback=None,
+    ) -> TaskState:
+        """Apply an approved literal one-line append without spending model tokens."""
+        operation = plan.deterministic_operation
+        try:
+            if not isinstance(operation, dict) or operation.get("kind") != "append_line":
+                raise ValueError("unsupported deterministic file microtask")
+            path = operation.get("path")
+            line = operation.get("line")
+            expected_sha256 = operation.get("expected_sha256")
+            append_text = operation.get("append_text")
+            if (
+                not isinstance(path, str) or not isinstance(line, str)
+                or not isinstance(expected_sha256, str) or not isinstance(append_text, str)
+                or not line or "\n" in line or "\r" in line
+            ):
+                raise ValueError("deterministic file microtask metadata is invalid")
+            filesystem = ProjectFilesystem(project_root)
+            before_fingerprint = filesystem.file_fingerprint(path)
+            before = filesystem.read_file(path)
+            if before_fingerprint["sha256"] != expected_sha256:
+                raise RuntimeError(
+                    f"file changed after plan approval; refusing to append to {path}"
+                )
+            expected_append = (
+                line + "\n" if not before or before.endswith("\n")
+                else "\n" + line + "\n"
+            )
+            if append_text != expected_append:
+                raise ValueError("approved append payload does not match the inspected file state")
+
+            state.record(
+                "deterministic_microtask_started",
+                "Executing the approved literal file operation without model inference.",
+                operation="append_line", path=path, line=line,
+                model_inference_required=False,
+            )
+            state.record(
+                "plan_step_started",
+                "Inspecting the approved target file and checking its preparation fingerprint.",
+                step=1, description=plan.steps[0], path=path,
+            )
+            state.record(
+                "plan_step_completed",
+                "Target file was inspected and its fingerprint still matches the approved plan.",
+                step=1, evidence={
+                    "path": path, "sha256": before_fingerprint["sha256"],
+                    "size_bytes": before_fingerprint["size_bytes"],
+                },
+            )
+            state.record(
+                "plan_step_started",
+                "Applying the exact approved line and verifying it by reading the file back.",
+                step=2, description=plan.steps[1], path=path,
+            )
+            already_present = line in before.splitlines()
+            if not already_present:
+                filesystem.append_file(
+                    path, append_text, expected_sha256=expected_sha256
+                )
+            after = filesystem.read_file(path)
+            expected_after = before if already_present else before + append_text
+            if after != expected_after or line not in after.splitlines():
+                raise IOError(f"read-back verification failed for {path}")
+            after_fingerprint = filesystem.file_fingerprint(path)
+            state.record(
+                "tool_result",
+                "append_file executed and its result was read back.",
+                tool="append_file", path=path, plan_step=2,
+                result=json.dumps({
+                    "ok": True, "path": path, "changed": not already_present,
+                    "readback_verified": True, "fingerprint": after_fingerprint,
+                }, ensure_ascii=False),
+                no_op=already_present,
+                action_signature=hashlib.sha256(
+                    json.dumps({
+                        "tool": "append_file",
+                        "arguments": {"path": path, "content": append_text},
+                    }, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                ).hexdigest(),
+            )
+            if not already_present:
+                state.record(
+                    "integrity_change",
+                    "The deterministic microtask changed one approved file.",
+                    changes=[{
+                        "path": path,
+                        "sha256_before": before_fingerprint["sha256"],
+                        "sha256_after": after_fingerprint["sha256"],
+                        "tool": "append_file",
+                        "plan_step": 2,
+                        "subtask": False,
+                        "subtask_id": None,
+                    }],
+                )
+            state.record(
+                "plan_step_completed",
+                "The approved line is present and the final file content was verified by read-back.",
+                step=2, evidence={
+                    "path": path, "line": line,
+                    "sha256_after": after_fingerprint["sha256"],
+                    "readback_verified": True, "changed": not already_present,
+                },
+            )
+            if state.status is TaskStatus.RESUMING:
+                state.transition(TaskStatus.RUNNING, reason="Resuming the persisted deterministic file microtask.")
+            state.transition(TaskStatus.VERIFYING, reason="Deterministic file read-back verification started.")
+            verification = {
+                "verified": True,
+                "summary": {
+                    "total": 1, "available": 1, "passed": 1, "failed": 0,
+                    "unavailable": 0, "verified": True,
+                },
+                "checks": [{
+                    "kind": "file_readback", "available": True, "passed": True,
+                    "status": "passed", "path": path,
+                    "summary": "The approved literal line exists in the reread file.",
+                }],
+                "git": None,
+            }
+            state.record(
+                "verification",
+                "Deterministic file microtask verified by exact UTF-8 read-back.",
+                verification=verification,
+            )
+            state.transition(TaskStatus.VERIFIED, reason="The exact approved file change was verified.")
+            state.transition(TaskStatus.COMPLETED, reason="The deterministic file microtask completed with read-back evidence.")
+            state.record(
+                "completed",
+                "The requested literal line is present in the target file.",
+                verification=verification, changed_paths=[] if already_present else [path],
+                readback_paths=[path], model_inference_used=False,
+            )
+            state.record(
+                "deterministic_microtask_completed",
+                "The one-file append completed without a model execution call.",
+                path=path, line=line, changed=not already_present,
+                readback_verified=True, model_inference_used=False,
+            )
+        except Exception as exc:
+            state.record(
+                "deterministic_microtask_failed",
+                "The deterministic file microtask stopped without claiming success.",
+                error_type=type(exc).__name__, error=str(exc)[:1000],
+                path=operation.get("path") if isinstance(operation, dict) else None,
+            )
+            if state.can_transition(TaskStatus.FAILED):
+                state.transition(
+                    TaskStatus.FAILED,
+                    reason="The deterministic file operation failed verification or its safety checks.",
+                )
+        if persistence_callback is not None:
+            persistence_callback(state, plan)
+        return state
+
     def execute_approved_plan(
         self, project_root: Path, task: str, plan: ExecutionPlan, state: TaskState,
         *, context: dict | None = None, allowed_scope: tuple[str, ...] | None = None,
@@ -1061,6 +1218,11 @@ class AgentLoop:
         resume_step: int = 1,
     ) -> TaskState:
         """Execute an already-approved plan without creating another plan or approval gate."""
+        if plan.deterministic_operation is not None:
+            return self._execute_deterministic_file_microtask(
+                project_root, task, plan, state,
+                persistence_callback=persistence_callback,
+            )
         recovery_start_index = len(state.events)
         result = self.executor.execute(
             project_root, task, plan, state, context=context,
