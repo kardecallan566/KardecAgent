@@ -108,6 +108,8 @@ class TaskBoard:
             )
         if not isinstance(role, str) or not role.strip():
             raise TaskBoardError("specialist role must be non-empty")
+        if role not in {"architect", "developer", "debugger", "tester", "reviewer", "security_reviewer", "documenter", "planner"}:
+            raise TaskBoardError(f"unsupported specialist role: {role!r}")
         subtask.role = role
         subtask.status = SubtaskStatus.PENDING
         subtask.result = None
