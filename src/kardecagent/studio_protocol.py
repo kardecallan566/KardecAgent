@@ -201,24 +201,29 @@ def _task_confirmation_reply(message: str, outcomes: list[dict]) -> str | None:
 
 def _task_outcome_from_state(instruction: str, state) -> dict:
     changed_paths: set[str] = set()
+    last_change_sequence: dict[str, int] = {}
     readback_paths: set[str] = set()
     for event in getattr(state, "events", []):
+        sequence = getattr(event, "sequence", 0)
         if event.event_type == "file_change":
             for item in event.data.get("files", []):
                 path = item.get("path") if isinstance(item, dict) else None
                 if isinstance(path, str) and path.strip():
-                    changed_paths.add(path.replace("\\", "/"))
+                    normalized_path = path.replace("\\", "/")
+                    changed_paths.add(normalized_path)
+                    last_change_sequence[normalized_path] = sequence
         elif event.event_type == "tool_result" and event.data.get("tool") == "read_file":
             path = event.data.get("path")
             if isinstance(path, str) and path.strip():
-                readback_paths.add(path.replace("\\", "/"))
+                normalized_path = path.replace("\\", "/")
+                if normalized_path in last_change_sequence and sequence > last_change_sequence[normalized_path]:
+                    readback_paths.add(normalized_path)
     return {
         "instruction": instruction[:180],
         "status": getattr(getattr(state, "status", None), "value", "unknown"),
         "changed_paths": sorted(changed_paths),
         "readback_paths": sorted(readback_paths),
     }
-
 
 def _requires_workspace_context(message: str) -> bool:
     """Only inspect and attach the project when the user asks about workspace data."""
