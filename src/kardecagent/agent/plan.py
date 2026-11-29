@@ -51,8 +51,8 @@ class PlanTracker:
 
     @classmethod
     def resume_from(cls, plan: ExecutionPlan, next_step: int) -> "PlanTracker":
-        if not 1 <= next_step <= len(plan.steps) + 1:
-            raise PlanError("resume step is outside the approved plan")
+        if type(next_step) is not int or not 1 <= next_step <= len(plan.steps) + 1:
+            raise PlanError("resume step must be an integer inside the approved plan")
         completed = list(range(1, next_step))
         return cls(
             plan=plan,
@@ -70,7 +70,7 @@ class PlanTracker:
         return len(self.completed_steps) == self.total_steps
 
     def can_start(self, step: int) -> bool:
-        return step == self.current_step and 1 <= step <= self.total_steps
+        return type(step) is int and step == self.current_step and 1 <= step <= self.total_steps
 
     def start(self, step: int) -> None:
         if not self.can_start(step):
@@ -79,7 +79,7 @@ class PlanTracker:
             self.started_steps.append(step)
 
     def complete(self, step: int) -> None:
-        if step != self.current_step:
+        if type(step) is not int or step != self.current_step:
             raise PlanError(f"step {step} is not the active plan step")
         if step not in self.completed_steps:
             self.completed_steps.append(step)
