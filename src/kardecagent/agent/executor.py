@@ -278,12 +278,6 @@ class AgentExecutor:
                 }
             try:
                 review = parse_independent_review(response.content).as_dict()
-                review["role_handoff"] = build_role_handoff(
-                    shared_context,
-                    from_role="reviewer",
-                    outcome=review["status"],
-                    output=review,
-                ).as_dict()
                 if allowed_scope is not None:
                     for finding in review["findings"]:
                         path = finding.get("path")
@@ -294,6 +288,12 @@ class AgentExecutor:
                             finding["recommendation"] = (
                                 "Do not modify this path. Request user approval for a plan/scope change."
                             )
+                review["role_handoff"] = build_role_handoff(
+                    shared_context,
+                    from_role="reviewer",
+                    outcome=review["status"],
+                    output=review,
+                ).as_dict()
                 return review
             except IndependentReviewError as exc:
                 messages += [
