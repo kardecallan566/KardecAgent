@@ -692,6 +692,38 @@ def test_single_file_edit_skips_model_planning_and_preserves_approval_gate(tmp_p
     assert not any(event.event_type == "plan_response" for event in state.events)
 
 
+def test_single_file_execution_uses_minimal_context_after_plan_approval(tmp_path: Path):
+    import json
+
+    (tmp_path / "loucura.py").write_text("print('antes')\\n", encoding="utf-8")
+
+    class ContextInspectingLLM:
+        model = "lfm3:latest"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            payload = json.loads(messages[1]["content"])
+            parent = payload["parent_context"]
+            assert set(parent) == {"task", "project", "project_files", "project_map"}
+            assert parent["project_files"] == ["loucura.py"]
+            assert parent["project_map"]["total_files"] >= 1
+            raise RuntimeError("stop after asserting the compact execution payload")
+
+    loop = AgentLoop(ContextInspectingLLM(), Settings(max_iterations=1))
+    state = loop.run(
+        tmp_path,
+        'eu quero que voce coloque dentro do arquivo loucura.py o seguinte comando print("kardec")',
+        approval_callback=lambda _plan: True,
+    )
+
+    compacted = [
+        event for event in state.events
+        if event.event_type == "small_model_context_compacted"
+    ]
+    assert len(compacted) == 1
+    assert compacted[0].data["mode"] == "single_file_minimal"
+    assert compacted[0].data["target_path"] == "loucura.py"
+
+
 def test_deterministic_single_file_plan_rejects_multiple_explicit_paths():
     assert _deterministic_simple_file_plan(
         "altere os arquivos app.py e tests/test_app.py"
