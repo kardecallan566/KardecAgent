@@ -804,6 +804,10 @@ function App() {
         return;
       }
       if (message.type === "runtime.ready") {
+        if (typeof message.project_root === "string" && message.project_root.trim()) {
+          // Use the canonical workspace path reported by the Core for memory and file commands.
+          setProjectRoot(message.project_root);
+        }
         lastRuntimeHeartbeatAt.current = Date.now();
         if (startupTimer.current) window.clearTimeout(startupTimer.current);
         startupTimer.current = null;
@@ -2529,8 +2533,19 @@ function App() {
                 <div className="settings-section">
                   <div className="settings-section-title"><Wifi size={16}/><strong>Conexão com Ollama</strong></div>
                   <label>Endereço do servidor<input value={settings.ollamaUrl} onChange={event => setSettings(current => ({ ...current, ollamaUrl: event.target.value }))} placeholder="http://127.0.0.1:11434"/></label>
-                  <label>Modelo local<input value={settings.model} onChange={event => setSettings(current => ({ ...current, model: event.target.value }))} placeholder="qwen3.5:4b"/></label>
-                  <label>Modelo rápido (opcional)<input value={settings.fastModel} onChange={event => setSettings(current => ({ ...current, fastModel: event.target.value }))} placeholder="qwen3.5:0.8b"/></label>
+                  <label>Modelo principal
+                    <select value={settings.model} onChange={event => setSettings(current => ({ ...current, model: event.target.value }))}>
+                      {!ollamaTest?.models?.includes(settings.model) && <option value={settings.model}>{settings.model} · configurado</option>}
+                      {(ollamaTest?.models || []).map(model => <option key={model} value={model}>{model}</option>)}
+                    </select>
+                  </label>
+                  <label>Modelo rápido (opcional)
+                    <select value={settings.fastModel} onChange={event => setSettings(current => ({ ...current, fastModel: event.target.value }))}>
+                      <option value="">Desativado</option>
+                      {(ollamaTest?.models || []).map(model => <option key={model} value={model}>{model}</option>)}
+                    </select>
+                  </label>
+                  <p className="settings-help">A lista é preenchida pela resposta real do Ollama ao testar a conexão. Se a lista ainda não estiver carregada, atualize os modelos antes de escolher.</p>
                   <label className="settings-toggle"><input type="checkbox" checked={settings.modelRoutingEnabled} onChange={event => setSettings(current => ({ ...current, modelRoutingEnabled: event.target.checked }))}/> Ativar roteamento adaptativo para perguntas simples</label>
                   <p className="settings-help">Quando ativado, perguntas curtas podem usar o modelo rápido. Planejamento, código e execução continuam no modelo principal. O modelo rápido precisa estar instalado; se falhar, o Core escala para o principal.</p>
                   {settings.modelRoutingEnabled && !settings.fastModel.trim() && <div className="ollama-test-result error"><AlertCircle size={15}/><div><strong>Modelo rápido obrigatório</strong><p>Informe um modelo rápido instalado antes de salvar o roteamento adaptativo.</p></div></div>}
