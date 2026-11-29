@@ -30,49 +30,117 @@ from ..harness.registry import compose_system_prompt
 _SIMPLE_FILE_CREATE = re.compile(
     r"\b(?:crie|criar|cria|create|add|write)\s+(?:(?:um|uma|o|a)\s+)?"
     r"(?:(?:novo|nova)\s+)?arquivo(?:\s+chamado|\s+com\s+nome)?\s+"
-    r"`?((?:[\w.-]+/)*[\w.-]+\.[A-Za-z0-9]{1,8})",
+    r"\x60?((?:[\w.-]+/)*[\w.-]+\.[A-Za-z0-9]{1,8})",
     re.IGNORECASE,
 )
 _SIMPLE_FILE_EDIT = re.compile(
     r"\b(?:altere|alterar|modifique|modificar|substitua|substituir|edite|editar|"
-    r"update|modify|replace)\s+(?:o\s+)?(?:conte[uú]do\s+)?(?:do\s+)?"
-    r"arquivo\s+`?((?:[\w.-]+/)*[\w.-]+\.[A-Za-z0-9]{1,8})",
+    r"update|modify|replace|coloque|colocar|insira|inserir|escreva|escrever|"
+    r"adicione|adicionar|grave|gravar)\b.*?"
+    r"(?:\b(?:arquivo|file)\s+|(?:\bno\s+arquivo\s+)|(?:\bdentro\s+do\s+arquivo\s+))"
+    r"\x60?((?:[\w.-]+[\\/])*[\w.-]+\.[A-Za-z0-9]{1,10})",
+    re.IGNORECASE | re.DOTALL,
+)
+_FILE_REFERENCE = re.compile(
+    r"(?<![\w./\\])((?:[\w.-]+[\\/])*[\w.-]+\.[A-Za-z0-9_-]{1,10})(?![\w])",
+    re.IGNORECASE,
+)
+_SIMPLE_FILE_EDIT_INTENT = re.compile(
+    r"\b(?:altere|alterar|modifique|modificar|substitua|substituir|edite|editar|"
+    r"atualize|atualizar|update|modify|replace|coloque|colocar|insira|inserir|"
+    r"escreva|escrever|adicione|adicionar|grave|gravar|reescreva|reescrever)\b",
     re.IGNORECASE,
 )
 
 
-def _deterministic_simple_file_plan(task: str) -> ExecutionPlan | None:
-    """Build a reviewable fallback plan only for an explicit single-file request."""
+def _safe_workspace_file_reference(value: str) -> str | None:
+    normalized = value.replace("\\", "/").strip().strip("\x60'\".,;:!?()[]{}")
+    path = Path(normalized)
+    if (
+        not normalized or path.is_absolute() or ":" in normalized
+        or any(part in {"", ".", ".."} for part in path.parts)
+        or not path.suffix or len(path.suffix) > 12
+    ):
+        return None
+    return path.as_posix()
+
+
+def _deterministic_simple_file_plan(
+    task: str,
+    conversation_history: list[dict] | None = None,
+    active_editor_context: dict | None = None,
+) -> ExecutionPlan | None:
+    """Build an approval-gated plan for a clearly bounded one-file request."""
     if not isinstance(task, str) or not task.strip():
         return None
-    matches = [
-        (_SIMPLE_FILE_CREATE.search(task), "create"),
-        (_SIMPLE_FILE_EDIT.search(task), "edit"),
-    ]
-    matched = [(match, action) for match, action in matches if match is not None]
-    if len(matched) != 1:
+
+    create_match = _SIMPLE_FILE_CREATE.search(task)
+    edit_match = _SIMPLE_FILE_EDIT.search(task)
+    action = "create" if create_match else "edit" if edit_match else None
+    target = None
+
+    if create_match:
+        target = _safe_workspace_file_reference(create_match.group(1))
+    elif edit_match:
+        target = _safe_workspace_file_reference(edit_match.group(1))
+    elif _SIMPLE_FILE_EDIT_INTENT.search(task):
+        current_references = [
+            _safe_workspace_file_reference(match.group(1))
+            for match in _FILE_REFERENCE.finditer(task)
+        ]
+        current_references = list(dict.fromkeys(item for item in current_references if item))
+        if len(current_references) == 1:
+            target = current_references[0]
+
+        referential_edit = re.search(
+            r"\b(?:esse|este|aquele|o\s+atual|aberto|aberta)\b|"
+            r"\b(?:no|dentro\s+do)\s+editor\b",
+            task,
+            re.IGNORECASE,
+        )
+        if target is None and referential_edit and isinstance(active_editor_context, dict):
+            editor_path = active_editor_context.get("path")
+            if isinstance(editor_path, str):
+                target = _safe_workspace_file_reference(editor_path)
+
+        if target is None:
+            for message in reversed(conversation_history or []):
+                if not isinstance(message, dict) or message.get("role") != "user":
+                    continue
+                previous_text = message.get("content")
+                if not isinstance(previous_text, str):
+                    continue
+                references = [
+                    _safe_workspace_file_reference(match.group(1))
+                    for match in _FILE_REFERENCE.finditer(previous_text)
+                ]
+                references = list(dict.fromkeys(item for item in references if item))
+                if len(references) == 1:
+                    target = references[0]
+                    break
+        action = "edit" if target else None
+
+    if action is None or target is None:
         return None
-    match, action = matched[0]
-    path = match.group(1).strip()
-    if not path or path in {".", ".."}:
-        return None
+
     operation = "Criar" if action == "create" else "Atualizar"
-    summary = f"{operation} o arquivo {path} conforme a solicitação do usuário."
+    summary = f"{operation} o arquivo {target} conforme a solicitação do usuário."
     steps = [
-        f"{operation} {path} com a implementação solicitada, sem alterar arquivos fora do escopo.",
-        f"Ler {path} novamente e conferir se o conteúdo gravado corresponde à solicitação.",
+        f"Inspecionar o conteúdo atual de {target} e confirmar o escopo da alteração solicitada.",
+        f"Aplicar a alteração solicitada em {target}, reler o arquivo e validar o conteúdo gravado.",
     ]
     return ExecutionPlan(
         summary=summary,
         steps=steps,
-        validation=[f"Confirmar a existência e o conteúdo de {path} por leitura após a gravação."],
-        risks=["Plano de contingência determinístico por indisponibilidade de resposta do modelo; requer aprovação do usuário antes da execução."],
+        validation=[f"Reler {target} após a gravação e comparar o conteúdo com a solicitação aprovada."],
+        risks=[
+            "Plano determinístico limitado a um único arquivo; nenhuma alteração ocorre antes da aprovação explícita do plano."
+        ],
         completion_criteria=[
-            f"{path} existe no workspace e foi alterado somente dentro do escopo aprovado.",
-            f"O conteúdo de {path} foi lido novamente e corresponde à implementação solicitada.",
+            f"A alteração solicitada foi aplicada somente em {target}.",
+            f"O conteúdo final de {target} foi relido e corresponde à alteração aprovada.",
         ],
     )
-
 
 SYSTEM_PROMPT = (
     "You are KardecAgent, a local software engineering agent. "
@@ -325,6 +393,39 @@ class AgentLoop:
             return []
 
     def _create_plan(self, root: Path, task: str, state: TaskState, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None, project_inventory_data: dict | None = None, project_symbol_data: dict | None = None) -> ExecutionPlan | None:
+        deterministic_plan = _deterministic_simple_file_plan(
+            task, conversation_history, active_editor_context
+        )
+        if deterministic_plan is not None:
+            assessment = assess_security(task)
+            if assessment.sensitive:
+                deterministic_plan = ExecutionPlan(
+                    deterministic_plan.summary,
+                    deterministic_plan.steps,
+                    deterministic_plan.validation,
+                    deterministic_plan.risks,
+                    deterministic_plan.completion_criteria,
+                    assessment.level,
+                    security_requirements_for(assessment.level),
+                )
+            state.record(
+                "plan_fallback_created",
+                "A bounded single-file plan was created without a model planning call.",
+                fallback_kind="single_file_operation",
+                target_path=deterministic_plan.steps[0].split()[4],
+                planning_mode="deterministic_single_file",
+                reason="A one-file edit has a fixed inspect-edit-readback workflow; model-generated planning is unnecessary.",
+                requires_user_approval=True,
+                model=getattr(self.llm, "model", None),
+            )
+            if assessment.sensitive:
+                state.record(
+                    "security_mode_enabled",
+                    "Security-sensitive execution controls enabled.",
+                    level=assessment.level,
+                    requirements=deterministic_plan.security_requirements,
+                )
+            return deterministic_plan
         context = self._build_context(
             root, task, conversation_history, active_editor_context,
             project_inventory_data=project_inventory_data,
