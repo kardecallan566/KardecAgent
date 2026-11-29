@@ -239,7 +239,7 @@ be overwritten by workspace packages.
 ## Current priority queue
 
 1. Review/validate the open stacked PRs #78, #79 and #80; no merge without authorization.
-2. Complete M2 reviewer → coder feedback → final verification/report lifecycle.
+2. Complete M2 reviewer → coder feedback → final verification/report lifecycle; strict report reconciliation is implemented incrementally, while workspace snapshot reconciliation and real runtime validation remain.
 3. Complete M3 local shared context and typed handoffs.
 4. Continue M4 controlled project memory.
 5. Advance M5 Activity Center and task observability.
@@ -248,3 +248,12 @@ be overwritten by workspace packages.
 8. Evolve M8 IDE integration and M9 security in dependency order.
 
 The priority queue is reviewed after each milestone based on test evidence, user feedback and architectural dependencies. It is not permission to skip approval gates or silently change the roadmap.
+
+
+### M2 final report and reconciliation (incremental)
+
+The execution report is now schema version 2 and is assembled from the durable task journal. It includes approved plan, completed step events, criterion/evidence pairs, changed-file records, verification checks, independent review, subtask board and measured model/context/resource events. Metrics remain absent unless recorded by the runtime.
+
+For tasks marked completed, reconciliation now blocks a consistent-success result when approved plan steps are missing completion events, completion criteria lack exactly one matching non-empty evidence item, evidence references unapproved criteria, verification did not pass, independent review did not pass, or a present subtask board is incomplete. Non-completed tasks retain diagnostic reports without being misrepresented as successful.
+
+Remaining M2 work: reconcile journal file-change claims against a fresh workspace snapshot and artifact fingerprints at report time; add subtask-parent evidence aggregation coverage; validate persisted reports after restart and exercise the contract with real local-model runs. This increment does not claim the M2 exit gate is complete.
