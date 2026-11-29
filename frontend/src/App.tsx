@@ -112,6 +112,59 @@ function runtimeRestoreRecord(events: RuntimeEventItem[], path: string, afterSha
   return null;
 }
 
+type SpecialistActivityItem = {
+  subtaskId: string;
+  role: string;
+  objective: string;
+  scope: string[];
+  status: string;
+  summary: string;
+  evidence: string[];
+  recommendation?: { suggested_role: string; reason: string; failure_category: string; requires_user_approval: boolean };
+  timestamp?: string;
+};
+
+function runtimeSpecialistActivity(events: RuntimeEventItem[]): SpecialistActivityItem[] {
+  const items = new Map<string, SpecialistActivityItem>();
+  for (const event of events) {
+    if (!["specialist_handoff_created", "specialist_handoff_returned", "specialist_failure_route_recommended"].includes(event.type)) continue;
+    const data = event.data || {};
+    const handoff = data.handoff && typeof data.handoff === "object" ? data.handoff as Record<string, unknown> : null;
+    const outcome = data.outcome && typeof data.outcome === "object" ? data.outcome as Record<string, unknown> : null;
+    const recommendation = data.recommendation && typeof data.recommendation === "object" ? data.recommendation as Record<string, unknown> : null;
+    const subtaskId = String(handoff?.subtask_id || outcome?.subtask_id || data.subtask_id || "");
+    if (!subtaskId) continue;
+    const current = items.get(subtaskId) || {
+      subtaskId, role: "Especialista", objective: "", scope: [], status: "Preparando",
+      summary: "", evidence: []
+    };
+    if (handoff) {
+      current.role = String(handoff.role || current.role);
+      current.objective = String(handoff.objective || current.objective);
+      current.scope = Array.isArray(handoff.allowed_paths) ? handoff.allowed_paths.filter((value): value is string => typeof value === "string") : current.scope;
+      current.status = "Handoff criado";
+    }
+    if (outcome) {
+      current.role = String(outcome.role || current.role);
+      current.status = String(outcome.status || current.status);
+      current.summary = String(outcome.summary || "");
+      current.evidence = Array.isArray(outcome.evidence) ? outcome.evidence.filter((value): value is string => typeof value === "string") : [];
+    }
+    if (recommendation) {
+      current.recommendation = {
+        suggested_role: String(recommendation.suggested_role || "reviewer"),
+        reason: String(recommendation.reason || ""),
+        failure_category: String(recommendation.failure_category || "unknown"),
+        requires_user_approval: recommendation.requires_user_approval === true
+      };
+      current.status = "Falha · aguardando decisão";
+    }
+    current.timestamp = event.timestamp || current.timestamp;
+    items.set(subtaskId, current);
+  }
+  return [...items.values()].reverse();
+}
+
 function runtimeEventDetails(data?: Record<string, unknown>): string[] {
   if (!data) return [];
   const visibleKeys = ["tool", "path", "changed_files", "changed_paths", "command", "kind", "step", "description", "evidence", "error", "returncode", "approved", "branch", "subtask_id", "resume_step", "from_status", "to_status", "summary", "reason", "iterations", "plan_steps", "scope", "details", "changes", "verification", "result", "model", "duration_seconds", "timeout_seconds", "plan_step", "iteration", "response_chars", "input_tokens", "output_tokens", "total_tokens", "provider_duration_seconds", "process_cpu_seconds", "process_memory_bytes", "process_memory_kind", "output_bytes", "tool_cpu_seconds"];
@@ -2330,6 +2383,22 @@ function App() {
             <div className="activity-dashboard">
               <div className="process-toolbar"><div><span className="eyebrow">MONITORAMENTO AO VIVO</span><h2>Central de atividade</h2><p>Acompanhe o que o KardecAgent está fazendo e veja as operações reais do Core.</p></div><span className={"activity-live-state " + (runtimeBusy ? "is-running" : "is-idle")}><i />{runtimeBusy ? "EXECUTANDO" : runtimeStatus === "online" ? "CORE OCIOSO" : "CORE OFFLINE"}</span></div>
               <section className="activity-hero"><div className={"activity-orb " + (runtimeBusy ? "is-running" : "")}><Activity size={27}/><span/></div><div className="activity-hero-copy"><span className="eyebrow">AÇÃO ATUAL</span><strong>{runtimeBusy ? (runtimeActivity || "Processando tarefa") : runtimeStatus === "online" ? "Aguardando uma nova instrução" : "Conecte o Core para iniciar"}</strong><small>{runtimeTasks.filter(task => ["Em execução","Validando","Retomando","Aguardando aprovação"].includes(task.status)).length} tarefa(s) ativa(s) · {runtimeEvents.length} eventos registrados nesta sessão</small></div></section>
+              {runtimeSpecialistActivity(runtimeEvents).length > 0 && <section className="specialist-activity-panel">
+                <div className="process-section-title"><strong><GitFork size={15}/> Equipe de especialistas</strong><span>{runtimeSpecialistActivity(runtimeEvents).length} handoff(s) observados · somente leitura</span></div>
+                <p className="task-telemetry-intro">Acompanhe os handoffs registrados pelo Core. Recomendações de reatribuição são consultivas e não alteram a execução automaticamente.</p>
+                <div className="specialist-activity-grid">
+                  {runtimeSpecialistActivity(runtimeEvents).map(item => <article className="specialist-activity-card" key={item.subtaskId}>
+                    <div className="specialist-activity-heading"><strong>{item.role.replaceAll("_", " ")}</strong><span>{item.status}</span></div>
+                    <small>Subtarefa {item.subtaskId}</small>
+                    {item.objective && <p>{item.objective}</p>}
+                    {item.scope.length > 0 && <div className="specialist-scope"><span>ESCOPO</span>{item.scope.map(path => <code key={path}>{path}</code>)}</div>}
+                    {item.summary && <p>{item.summary}</p>}
+                    {item.evidence.length > 0 && <details><summary>Evidências ({item.evidence.length})</summary><ul>{item.evidence.map((evidence, index) => <li key={index}>{evidence}</li>)}</ul></details>}
+                    {item.recommendation && <div className="specialist-recommendation"><strong>Especialista sugerido: {item.recommendation.suggested_role}</strong><small>Categoria: {item.recommendation.failure_category} · aprovação necessária: {item.recommendation.requires_user_approval ? "sim" : "não"}</small><p>{item.recommendation.reason}</p></div>}
+                    {item.timestamp && <time>{new Date(item.timestamp).toLocaleString("pt-BR")}</time>}
+                  </article>)}
+                </div>
+              </section>}
               <div className="activity-metric-grid"><article><span>CHAMADAS AO MODELO</span><strong>{runtimeEvents.filter(event => event.type === "model_request_started").length}</strong><small>{modelResponseEvents.length} respostas observadas</small></article><article><span>TOKENS (ENTRADA / SAÍDA)</span><strong>{formatTelemetryCount(modelInputTokens)} / {formatTelemetryCount(modelOutputTokens)}</strong><small>Entrada em {knownInputTokenResponses}/{modelResponseEvents.length} respostas · saída em {knownOutputTokenResponses}/{modelResponseEvents.length}</small></article><article><span>LATÊNCIA LLM</span><strong>{formatTelemetryDuration(modelLatencySeconds)}</strong><small>Tempo medido no executor</small></article><article><span>LATÊNCIA DO PROVEDOR</span><strong>{formatTelemetryDuration(providerLatencySeconds)}</strong><small>Informada pelo provedor</small></article><article><span>FERRAMENTAS</span><strong>{toolFinishedEvents.length}</strong><small>{formatTelemetryDuration(toolLatencySeconds)} de execução</small></article><article><span>CPU / MEMÓRIA</span><strong>{formatTelemetryDuration(processCpuSeconds)} / {formatTelemetryBytes(processMemoryBytes)}</strong><small>{processMemoryKind === "peak_rss" ? "Pico RSS do processo" : processMemoryKind === "working_set" ? "Working set atual" : "Memória indisponível"}</small></article><article><span>ETAPAS CONCLUÍDAS</span><strong>{runtimePlanSteps.filter(step => step.status === "completed").length}/{runtimePlanSteps.length}</strong><small>Plano atual</small></article><article><span>ALERTAS / FALHAS</span><strong>{activityFailureCount}</strong><small>Eventos de erro e bloqueio observados</small></article><article><span>EVENTOS DE ARQUIVOS</span><strong>{activityFileCount}</strong><small>Operações e alterações registradas</small></article><article><span>APROVAÇÕES</span><strong>{activityApprovalCount}</strong><small>Solicitações e decisões observadas</small></article></div>
               <section className="activity-timeline"><div className="process-section-title"><strong>Linha do tempo</strong><span>{activityFilteredEvents.length} de {runtimeEvents.length} eventos · mais recentes primeiro</span></div><input className="event-search" aria-label="Filtrar atividade" placeholder="Filtrar eventos, ferramentas ou mensagens..." value={eventSearch} onChange={event => setEventSearch(event.target.value)} />
                 <div className="activity-filter-bar" role="group" aria-label="Filtrar categoria de atividade">
