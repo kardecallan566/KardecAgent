@@ -298,3 +298,10 @@ The Studio Activity Center now derives a read-only specialist view from the exis
 ### M3 explicit specialist reassignment approval and resume (incremental)
 
 The Studio now offers an explicit action to approve a recommended specialist role and resume a recoverable failed task. The Core validates the submitted approval against the latest persisted failure-routing recommendation, current role, failed subtask state, and supported specialist role set. The board resets only that failed subtask to pending, preserves its resume cursor and completed dependencies, and clears the previous attempt's result/evidence so it cannot be mistaken for the new attempt. An append-only approval event is recorded before execution resumes. This action does not switch models, load Skills, grant permissions, widen declared scope, or retry unrelated subtasks. End-to-end persistence/restart and local Ollama validation remain required.
+
+
+### Wave 4 — Small-model execution efficiency (incremental update)
+
+**Implemented slice:** explicit one-file literal append requests can be represented as persisted deterministic microtasks. The Core prepares the exact operation and file fingerprint, requests the existing plan approval, performs the atomic append through the root-confined filesystem, and verifies the final UTF-8 content by read-back. This mechanical path uses no model inference after approval and records task-journal evidence. Optional context is compacted for the remaining deterministic single-file execution path.
+
+**Remaining work:** extend only through separately specified and tested operation contracts (exact replacement, bounded patches, safe creation); make context budgeting output-headroom-aware for all model calls; validate on real installed small models and the Studio runtime; and retain explicit approval for any model switch or expanded scope. This slice does not mark the broader small-model milestone complete.
