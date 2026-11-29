@@ -31,7 +31,7 @@ def test_allows_retry_after_safe_recovery():
         events=[],
         retry_event="resume_retry_started",
         status="failed",
-        diagnostic=diagnostic(FailureCategory.MODEL_PROTOCOL),
+        diagnostic=diagnostic(FailureCategory.MODEL_PROTOCOL, retryable=True),
         recovery=recovery(rolled_back=(1,)),
         base_iteration_limit=20,
     )
@@ -285,3 +285,16 @@ def test_model_failure_classes_with_manual_recovery_strategies_are_never_blindly
         )
         assert decision.allowed is False
         assert "not blindly retried" in decision.reason
+
+
+def test_denies_non_transient_model_protocol_failure_without_repeating_same_request():
+    decision = RetryPolicy().decide(
+        events=[],
+        retry_event="resume_retry_started",
+        status="failed",
+        diagnostic=diagnostic(FailureCategory.MODEL_PROTOCOL, retryable=False),
+        recovery=recovery(),
+        base_iteration_limit=8,
+    )
+    assert decision.allowed is False
+    assert "repeating the same request" in decision.reason
