@@ -56,10 +56,10 @@ class SubtaskManager:
                 raise SubtaskDecompositionError("subtask text exceeds the configured size limit")
 
             role = item.get("role", "developer")
-            allowed_roles = {"architect", "developer", "debugger", "tester", "reviewer"}
+            allowed_roles = {"architect", "developer", "debugger", "tester", "reviewer", "security_reviewer", "documenter", "planner"}
             if not isinstance(role, str) or role not in allowed_roles:
                 raise SubtaskDecompositionError(
-                    "role must be architect, developer, debugger, tester, or reviewer"
+                    "role must be architect, developer, debugger, tester, reviewer, security_reviewer, documenter, or planner"
                 )
 
             scope = self._paths(item.get("scope", []))
