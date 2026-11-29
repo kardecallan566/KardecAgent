@@ -8,7 +8,7 @@ from pathlib import Path
 from ..config import Settings
 from ..llm.router import ChatClient
 from ..project import build_symbol_index, detect_project, project_inventory
-from ..tools import create_checkpoint, git_current_branch, git_has_uncommitted_changes, git_is_repo
+from ..tools import ProjectFilesystem, create_checkpoint, git_current_branch, git_has_uncommitted_changes, git_is_repo
 from .executor import AgentExecutor
 from .plan import ExecutionPlan, PlanError, parse_plan, plan_instructions
 from .security import assess_security, security_requirements_for
@@ -150,6 +150,43 @@ def _deterministic_simple_file_plan(
             f"O conteúdo final de {target} foi relido e corresponde à alteração aprovada.",
         ],
     )
+
+def _deterministic_literal_append_operation(
+    root: Path, task: str, target: str
+) -> dict | None:
+    """Prepare a one-line append only when the user supplied literal source text."""
+    marker = re.search(
+        r"\b(?:comando|linha|c[oó]digo)\s*:?\s*(.+?)\s*$",
+        task,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if marker is None:
+        return None
+    line = marker.group(1).strip()
+    if len(line) >= 2 and line[0] == chr(96) and line[-1] == chr(96):
+        line = line[1:-1].strip()
+    elif len(line) >= 2 and line[0] == line[-1] and line[0] in {"'", '"'}:
+        line = line[1:-1].strip()
+    if (
+        not line or len(line) > 500 or "\n" in line or "\r" in line
+        or chr(0) in line or line.startswith((chr(96) * 3, "#"))
+    ):
+        return None
+    try:
+        filesystem = ProjectFilesystem(root)
+        fingerprint = filesystem.file_fingerprint(target)
+        original = filesystem.read_file(target)
+    except (OSError, UnicodeError, ValueError):
+        return None
+    append_text = line + "\n" if not original or original.endswith("\n") else "\n" + line + "\n"
+    return {
+        "kind": "append_line",
+        "path": target,
+        "line": line,
+        "append_text": append_text,
+        "expected_sha256": fingerprint["sha256"],
+    }
+
 
 def _validate_specialist_reassignment(state: TaskState, board, payload: dict | None) -> dict | None:
     """Validate a user-approved role change against the persisted latest recommendation."""
@@ -449,6 +486,31 @@ class AgentLoop:
             task, conversation_history, active_editor_context
         )
         if deterministic_plan is not None:
+            target_match = re.search(r"Inspecionar o conteúdo atual de (.+?) e confirmar", deterministic_plan.steps[0])
+            target_path = target_match.group(1) if target_match else None
+            operation = (
+                _deterministic_literal_append_operation(root, task, target_path)
+                if isinstance(target_path, str) else None
+            )
+            if operation is not None:
+                line = operation["line"]
+                deterministic_plan = ExecutionPlan(
+                    summary=f"Adicionar exatamente a linha '{line}' ao arquivo {target_path}.",
+                    steps=[
+                        f"Inspecionar {target_path} e confirmar que o conteúdo não mudou desde a preparação.",
+                        f"Adicionar a linha literal '{line}' ao final de {target_path} e reler o arquivo.",
+                    ],
+                    validation=[f"Confirmar por releitura que {target_path} contém a linha literal aprovada."],
+                    risks=[
+                        "Microtarefa determinística de um único arquivo; não executa o código inserido.",
+                        "A gravação ocorre somente após aprovação explícita e falha se o arquivo mudar antes da escrita.",
+                    ],
+                    completion_criteria=[
+                        f"A linha literal '{line}' existe em {target_path}.",
+                        f"O conteúdo foi relido após a gravação.",
+                    ],
+                    deterministic_operation=operation,
+                )
             assessment = assess_security(task)
             if assessment.sensitive:
                 deterministic_plan = ExecutionPlan(
@@ -459,6 +521,7 @@ class AgentLoop:
                     deterministic_plan.completion_criteria,
                     assessment.level,
                     security_requirements_for(assessment.level),
+                    deterministic_plan.deterministic_operation,
                 )
             state.record(
                 "security_assessment",
@@ -470,7 +533,7 @@ class AgentLoop:
                 "plan_fallback_created",
                 "A bounded single-file plan was created without a model planning call.",
                 fallback_kind="single_file_operation",
-                target_path=deterministic_plan.steps[0].split(" de ", 1)[1].split(" ", 1)[0],
+                target_path=target_path,
                 planning_mode="deterministic_single_file",
                 reason="A one-file edit has a fixed inspect-edit-readback workflow; model-generated planning is unnecessary.",
                 requires_user_approval=True,
