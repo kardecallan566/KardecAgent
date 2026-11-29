@@ -406,10 +406,12 @@ def test_specialist_model_executes_only_after_explicit_subtask_approval(tmp_path
         scope=("src",), plan_steps=(1,), role="developer",
     ))
     seen_models = []
+    handoff_contexts = []
     approvals = []
 
     def fake_execute(self, *args, **kwargs):
         seen_models.append(self.llm.model)
+        handoff_contexts.append(kwargs.get("context", {}).get("specialist_handoff"))
         state = args[3]
         state.transition(TaskStatus.VERIFYING, reason="fixture verification")
         state.transition(TaskStatus.VERIFIED, reason="fixture verified")
@@ -425,6 +427,9 @@ def test_specialist_model_executes_only_after_explicit_subtask_approval(tmp_path
 
     assert result.completed
     assert seen_models == ["coder"]
+    assert handoff_contexts[0]["role"] == "developer"
+    assert handoff_contexts[0]["allowed_paths"] == ["src"]
+    assert handoff_contexts[0]["permissions_granted"] == []
     assert len(approvals) == 1
     assert approvals[0].target_model == "coder"
     assert approvals[0].trigger == "subtask_assignment"
