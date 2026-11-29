@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from kardecagent.agent.persistence import TaskStore, PersistenceError, TaskJournal
 from kardecagent.agent.plan import ExecutionPlan
 from kardecagent.agent.state import TaskState, TaskStatus
