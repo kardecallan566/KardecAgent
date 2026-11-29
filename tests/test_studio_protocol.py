@@ -772,7 +772,7 @@ def test_studio_restore_apply_revalidates_after_preview(monkeypatch, tmp_path):
 def test_chat_model_identity_uses_configured_local_model_without_llm_guessing(monkeypatch, tmp_path):
     command = {
         "type": "chat.message", "schema_version": 1, "command_id": "model-identity",
-        "payload": {"message": "que modelo voce é?"},
+        "payload": {"message": "que modelo é voce?"},
     }
     monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
     output = io.StringIO()
