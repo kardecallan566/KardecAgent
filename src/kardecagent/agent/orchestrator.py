@@ -35,6 +35,7 @@ Rules:
 - Every implementation subtask must declare a non-empty project-relative scope.
 - project_files is a bounded, relevance-ranked path sample. project_map.total_files, top_level_directories and extension_counts describe the full workspace; directory_map is a bounded top-directory sample with parent relationships and file counts. Never assume omitted paths do not exist; use native list/search tools during execution. Treat index_cache as cache telemetry, not source semantics.
 - Dependencies must be explicit.
+- role must be one of: architect, developer, debugger, tester, reviewer, security_reviewer, documenter, planner.
 - Independent subtasks may run in parallel only when dependencies and file scopes do not overlap.
 - Return ONLY JSON:
 {"subtasks":[{"id":"1","title":"...","objective":"...","scope":["src/..."],"dependencies":[],"completion_criteria":["..."],"plan_steps":[1]}]}
