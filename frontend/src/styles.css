@@ -1027,3 +1027,19 @@ body { min-width:900px; }
 .specialist-recommendation strong {
   font-size: 11px;
 }
+
+.specialist-reassign-button {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--accent, #8b5cf6);
+  border-radius: 7px;
+  color: var(--text, #e2e8f0);
+  background: rgba(139, 92, 246, .12);
+  font-size: 11px;
+  cursor: pointer;
+}
+.specialist-reassign-button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
