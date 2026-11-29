@@ -212,3 +212,14 @@ Each file record stores a size/stat signature and a fingerprint status. Files up
 The task-aware inventory selects its bounded path sample from the indexed file records. The AgentLoop passes this inventory to the executor, which reuses it instead of building a separate 500-path snapshot. This reduces duplicate scans and keeps planning/execution context consistent.
 
 The index is an optimization and navigation aid, not the source of truth. It does not yet extract symbols, imports, call graphs or semantic references. Files must still be read through the native tools before the agent relies on exact source contents. File fingerprints are invalidated by size, modification-time and change-time metadata; environments that preserve all these metadata fields while changing file contents may require a forced rebuild.
+
+
+## 14. P2 L2 static symbol index — first parser
+
+The first L2 increment adds an incremental Python symbol index using the standard-library AST parser. It extracts class/function/method definitions with qualified names and source line ranges, import declarations, lexical name/attribute references and candidate package-local module dependencies. The parser never imports or executes project code, and no source text is stored in the cache.
+
+The cache lives separately at `.kardecagent/symbol-index.json`. Each supported file is fingerprinted with SHA-256; unchanged files reuse their parsed metadata, while changed/new files are parsed again and deleted paths are removed. Syntax errors, unreadable encodings and files above 512 KiB are reported per file and do not stop indexing other modules. Cache writes are atomic and non-blocking for task execution.
+
+The AgentLoop builds a task-ranked, bounded summary (up to 24 symbols plus bounded lexical references) once per task and shares it with planning and execution. The task journal records indexed/reused/changed/removed counts, parse errors, cache persistence and truncation. If indexing fails, the task continues with the L0/L1 inventory and records the failure.
+
+**Coverage boundary:** this first parser supports Python `.py` and `.pyi` files only. Import dependencies are static candidates, not a complete semantic graph; lexical references are not resolved call sites and do not prove runtime calls. Other languages remain discoverable through existing file/search tools until parser support is added and benchmarked. Exact implementation details must still be confirmed by reading the referenced source lines through native project tools.
