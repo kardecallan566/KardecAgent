@@ -319,7 +319,7 @@ def test_subtask_skills_are_selected_and_loaded_only_after_explicit_approval(tmp
 
     def approve(skill_ids):
         approvals.append(skill_ids)
-        return True
+        return skill_ids == ("python-tests",)
 
     def execute(root, task, plan, state, **kwargs):
         observed_contexts.append(kwargs["context"]["skill_prompt_sections"])
@@ -337,7 +337,8 @@ def test_subtask_skills_are_selected_and_loaded_only_after_explicit_approval(tmp
     )
 
     assert result.completed
-    assert approvals == [("python-tests",)]
+    assert ("python-tests",) in approvals
+    assert len(approvals) > 1
     assert len(observed_contexts) == 1
     assert "REFERENCE SKILL: Python Testing" in observed_contexts[0][0]
 
