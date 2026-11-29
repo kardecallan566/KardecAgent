@@ -71,8 +71,9 @@ def test_outcome_is_auditable(tmp_path):
 
 def test_prepare_loads_approved_skill_even_when_other_candidates_are_not_approved(tmp_path):
     add_skill(tmp_path, "python-tests", name="Python testing", tags=["python", "testing"])
+    add_skill(tmp_path, "react-ui", name="React frontend", tags=["react", "frontend"])
     result = SkillOrchestrator(SkillCatalog(tmp_path), max_skills=3).prepare(
-        "python tests",
+        "python tests react frontend",
         approval_callback=lambda ids: ids == ("python-tests",),
     )
     assert "python-tests" in result.loaded_ids
