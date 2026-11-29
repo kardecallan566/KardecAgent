@@ -144,6 +144,27 @@ def _bounded_chat_history(
     return selected
 
 
+def _is_explicit_file_mutation_request(message: str) -> bool:
+    """Route explicit file-edit commands to the approval-gated task pipeline."""
+    if not isinstance(message, str) or not message.strip():
+        return False
+    normalized = message.casefold()
+    if re.search(r"^\\s*(?:como|por que|porque|qual|o que|me explique|explique|me diga|quero saber)\\b", normalized):
+        return False
+    action = re.search(
+        r"\\b(?:coloque|colocar|adicione|adicionar|insira|inserir|modifique|modificar|"
+        r"altere|alterar|edite|editar|substitua|substituir|escreva|escrever|"
+        r"crie|criar|remova|remover|apague|apagar|append|write|modify|update|replace|create|delete)\\b",
+        normalized,
+    )
+    file_reference = re.search(
+        r"\\b(?:arquivo|file)\\s+`?((?:[\\w.-]+[\\\\/])*[\\w.-]+\\.[a-z0-9_-]{1,10})",
+        message,
+        re.IGNORECASE,
+    )
+    return bool(action and file_reference)
+
+
 def _task_confirmation_reply(message: str, outcomes: list[dict]) -> str | None:
     """Answer completion checks from task execution evidence, never from chat prose."""
     normalized = " ".join(message.casefold().split())
@@ -938,6 +959,97 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
             confirmation_reply = _task_confirmation_reply(text, recent_task_outcomes)
             if confirmation_reply is not None:
                 _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": confirmation_reply}})
+                continue
+            if _is_explicit_file_mutation_request(text):
+                # File mutations are tasks, not ordinary chat: use deterministic
+                # single-file planning where possible and retain the normal approval gates.
+                identifier = task_id(text, root)
+                execution_id = str(uuid.uuid4())
+                _write({
+                    "type": "task.created",
+                    "schema_version": 1,
+                    "event_id": f"{identifier}:{execution_id}:created",
+                    "execution_id": execution_id,
+                    "task_id": identifier,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "payload": {"title": text.strip(), "status": "running", "routed_from_chat": True},
+                })
+
+                def forward_chat_task_event(event: AgentEvent) -> None:
+                    _write({
+                        "type": "core.event",
+                        "schema_version": 1,
+                        "event_id": f"{identifier}:{execution_id}:{event.sequence}",
+                        "execution_id": execution_id,
+                        "task_id": identifier,
+                        "timestamp": event.timestamp,
+                        "payload": {
+                            "event_type": event.event_type,
+                            "message": event.message,
+                            "data": event.data,
+                            "sequence": event.sequence,
+                            "iteration": event.iteration,
+                            "routed_from_chat": True,
+                        },
+                    })
+
+                try:
+                    state = agent.run(
+                        root,
+                        text.strip(),
+                        event_callback=forward_chat_task_event,
+                        conversation_history=safe_history,
+                        active_editor_context=active_editor,
+                        approval_callback=lambda plan: _approval(identifier, execution_id, plan, kind="plan"),
+                        high_risk_approval_callback=lambda plan: _approval(identifier, execution_id, plan, kind="high_risk"),
+                        model_switch_approval_callback=lambda request: _approval(
+                            identifier, execution_id, request, kind="model_switch"
+                        ),
+                        skill_approval_callback=lambda skill_ids: _skill_approval_valid(
+                            root, approved_skill_fingerprints, list(skill_ids)
+                        ),
+                    )
+                    recent_task_outcomes.append(_task_outcome_from_state(text.strip(), state))
+                    del recent_task_outcomes[:-20]
+                    summary = state.events[-1].message if state.events else f"Task ended with status {state.status.value}."
+                    completed = state.status.value == "completed"
+                    _write({
+                        "type": "task.completed" if completed else "task.failed",
+                        "schema_version": 1,
+                        "event_id": f"{identifier}:{execution_id}:terminal",
+                        "execution_id": execution_id,
+                        "task_id": identifier,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "payload": {
+                            "result_summary": summary,
+                            "message": summary,
+                            "recoverable": state.status.value in {"failed", "max_iterations"},
+                            "routed_from_chat": True,
+                        },
+                    })
+                except (BrokenPipeError, EOFError):
+                    return 0
+                except Exception as exc:
+                    recent_task_outcomes.append({
+                        "instruction": text.strip()[:180], "status": "failed",
+                        "changed_paths": [], "readback_paths": [],
+                    })
+                    del recent_task_outcomes[:-20]
+                    _write({
+                        "type": "task.failed",
+                        "schema_version": 1,
+                        "event_id": f"{identifier}:{execution_id}:terminal-error",
+                        "execution_id": execution_id,
+                        "task_id": identifier,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "payload": {"message": str(exc), "recoverable": True, "routed_from_chat": True},
+                    })
+                    _write({
+                        "type": "runtime.error",
+                        "schema_version": 1,
+                        "task_id": identifier,
+                        "message": str(exc),
+                    })
                 continue
             try:
                 # Conversational answers are workspace-aware too: inspect the actual
