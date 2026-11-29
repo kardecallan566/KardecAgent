@@ -624,7 +624,11 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 continue
             requested_root = payload.get("project_root")
             try:
-                workspace_matches = isinstance(requested_root, str) and Path(requested_root).resolve() == root
+                workspace_matches = (
+                    isinstance(requested_root, str)
+                    and os.path.normcase(str(Path(requested_root).expanduser().resolve(strict=False)))
+                    == os.path.normcase(str(root.resolve(strict=False)))
+                )
             except (OSError, RuntimeError):
                 workspace_matches = False
             if not workspace_matches:
@@ -734,7 +738,7 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                     continue
 
                 identity_question = re.search(
-                    r"\b(?:que|qual)\s+modelo\s+(?:voce|você)\s+(?:e|é|usa|est[aá]\s+usando)\b",
+                    r"\b(?:que|qual)\s+modelo\s+(?:(?:voce|você)\s+(?:e|é|usa|est[aá]\s+usando)|(?:e|é)\s+(?:voce|você))\b",
                     text,
                     re.IGNORECASE,
                 )
