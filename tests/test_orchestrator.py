@@ -325,6 +325,7 @@ def test_subtask_skills_are_selected_and_loaded_only_after_explicit_approval(tmp
         observed_contexts.append(kwargs["context"]["skill_prompt_sections"])
         state.transition(TaskStatus.VERIFYING, reason="Fixture verification.")
         state.transition(TaskStatus.VERIFIED, reason="Fixture verified.")
+        state.record("completed", "Fixture completion evidence.", result="fixture verification passed")
         state.transition(TaskStatus.COMPLETED, reason="Fixture completed.")
         return state
 
@@ -367,6 +368,7 @@ def test_subtask_skill_refusal_keeps_skill_instructions_unloaded(tmp_path: Path,
         observed.extend(kwargs["context"]["skill_prompt_sections"])
         state.transition(TaskStatus.VERIFYING, reason="Fixture verification.")
         state.transition(TaskStatus.VERIFIED, reason="Fixture verified.")
+        state.record("completed", "Fixture completion evidence.", result="fixture verification passed")
         state.transition(TaskStatus.COMPLETED, reason="Fixture completed.")
         return state
 
@@ -410,6 +412,7 @@ def test_specialist_model_executes_only_after_explicit_subtask_approval(tmp_path
         state = args[3]
         state.transition(TaskStatus.VERIFYING, reason="fixture verification")
         state.transition(TaskStatus.VERIFIED, reason="fixture verified")
+        state.record("completed", "Fixture completion evidence.", result="fixture verification passed")
         state.transition(TaskStatus.COMPLETED, reason="fixture completed")
         return state
 
@@ -453,6 +456,7 @@ def test_specialist_model_is_not_used_without_approval_callback(tmp_path: Path, 
         state = args[3]
         state.transition(TaskStatus.VERIFYING, reason="fixture verification")
         state.transition(TaskStatus.VERIFIED, reason="fixture verified")
+        state.record("completed", "Fixture completion evidence.", result="fixture verification passed")
         state.transition(TaskStatus.COMPLETED, reason="fixture completed")
         return state
 
@@ -492,6 +496,7 @@ def test_rejected_specialist_model_keeps_primary_for_subtask(tmp_path: Path, mon
         state = args[3]
         state.transition(TaskStatus.VERIFYING, reason="fixture verification")
         state.transition(TaskStatus.VERIFIED, reason="fixture verified")
+        state.record("completed", "Fixture completion evidence.", result="fixture verification passed")
         state.transition(TaskStatus.COMPLETED, reason="fixture completed")
         return state
 
