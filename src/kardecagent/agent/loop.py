@@ -292,7 +292,19 @@ class AgentLoop:
         ]
         messages = list(base_messages)
         for _ in range(min(2, self.settings.max_iterations)):
-            response = self.llm.chat(messages)
+            try:
+                response = self.llm.chat(messages)
+            except Exception as exc:
+                # Provider-level empty responses are not malformed plan JSON.
+                # Record the actual failure and stop instead of asking the model
+                # to repair an output that never existed.
+                state.record(
+                    "plan_error",
+                    f"Planning provider failed: {type(exc).__name__}: {exc}",
+                    model=getattr(self.llm, "model", None),
+                    failure_kind="empty_or_unavailable_model_response",
+                )
+                return None
             raw_response = getattr(response, "raw", {}) or {}
             context_budget = raw_response.get("_kardecagent_context_budget") if isinstance(raw_response, dict) else None
             if isinstance(context_budget, dict):
