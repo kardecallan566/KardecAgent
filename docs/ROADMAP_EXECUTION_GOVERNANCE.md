@@ -274,3 +274,8 @@ The parent execution report now aggregates completed-subtask evidence from the p
 ### M3 typed specialist handoffs (incremental)
 
 Subtask execution now receives an immutable typed handoff containing its specialist role, objective, approved parent-plan step numbers, declared file scope, and evidence from completed dependencies. The handoff explicitly carries no granted permissions and preserves separate approval requirements for model switching and Skill loading. Specialist outcomes are validated against the originating handoff and require non-empty evidence for completed status. Creation and return events are recorded in the parent journal. Decomposition now recognizes security reviewer, documenter, and planner roles in addition to the existing roles. Studio visualization, richer failure routing, and real local Ollama integration remain open; no M3 exit gate is claimed complete.
+
+
+### M3 approval-gated specialist failure routing (incremental)
+
+Classified subtask failures now produce a deterministic specialist-role recommendation (for example, verification to tester, tool execution to debugger, context exhaustion to planner). The recommendation is journaled for coordinator/UI review. This is advisory only: it does not reassign the task, switch the local model, activate Skills, retry, or change permissions. Any future reassignment requires a separate explicit user approval flow. Studio approval/resume integration and real Ollama failure validation remain open.
