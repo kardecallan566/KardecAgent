@@ -340,3 +340,11 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Exigir aprovação explícita para qualquer reatribuição futura; manter troca de modelo e ativação de Skills em gates separados.
 - [ ] Implementar fluxo de aprovação/retomada de handoff no Studio.
 - [ ] Validar roteamento com falhas reais de modelos locais e ferramentas.
+
+
+## M3/M4 — edição confiável de arquivo único e confirmação baseada em evidências
+- [x] Resolver o arquivo-alvo de pedidos referenciais ("altere esse código") usando a última referência explícita do usuário ou o arquivo ativo no editor.
+- [x] Criar plano determinístico de inspeção → edição → releitura para uma única edição de arquivo, sem depender de uma chamada de planejamento sujeita a estouro de contexto.
+- [x] Manter aprovação explícita do plano antes de qualquer mutação; o caminho determinístico não concede permissões nem executa ferramentas por conta própria.
+- [x] Responder perguntas de confirmação usando o resultado da tarefa e o journal, exigindo leitura posterior à mutação para confirmar edição.
+- [ ] Validar o fluxo ponta a ponta no Studio com LFM3 e modelos locais pequenos, incluindo aprovação, escrita, releitura, falha de escrita e reinicialização do Core.
