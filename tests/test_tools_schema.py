@@ -213,3 +213,20 @@ def test_boolean_plan_step_is_not_recovered_as_missing():
             '{"tool":"read_file","arguments":{"path":"loucura.py"},"plan_step":true}',
             expected_plan_step=1,
         )
+
+
+def test_numeric_string_plan_step_preserves_explicit_step_number():
+    action = parse_tool_call(
+        '{"tool":"read_file","arguments":{"path":"loucura.py"},"plan_step":"2"}',
+        expected_plan_step=1,
+    )
+    assert action.plan_step == 2
+    assert action.plan_step_inferred is False
+
+
+def test_zero_numeric_string_plan_step_is_rejected_not_inferred():
+    with pytest.raises(ToolCallError, match="positive integer"):
+        parse_tool_call(
+            '{"tool":"read_file","arguments":{"path":"loucura.py"},"plan_step":"0"}',
+            expected_plan_step=1,
+        )
