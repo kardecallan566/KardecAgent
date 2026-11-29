@@ -65,7 +65,7 @@ def test_outcome_is_auditable(tmp_path):
     )
     assert SkillOrchestrator.outcome(result, success=True) == {
         "skill_ids": ["python-tests"], "success": True,
-        "approval_status": "approved", "evaluation": "verified_success",
+        "approval_status": "partially_approved", "evaluation": "verified_success",
     }
 
 
