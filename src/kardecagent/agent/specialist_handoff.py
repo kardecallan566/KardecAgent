@@ -133,7 +133,7 @@ class SpecialistOutcome:
     def validate(cls, handoff: SpecialistHandoff, *, subtask_id, status, summary, evidence):
         if subtask_id != handoff.subtask_id:
             raise SpecialistHandoffError("specialist outcome subtask_id does not match handoff")
-        if status not in {"completed", "failed", "blocked", "max_iterations"}:
+        if status not in {"completed", "failed", "blocked", "max_iterations", "running", "verifying", "verified", "recovering", "resuming"}:
             raise SpecialistHandoffError("specialist outcome has an unsupported status")
         if not isinstance(summary, str) or not summary.strip():
             raise SpecialistHandoffError("specialist outcome summary must be non-empty")
