@@ -488,6 +488,8 @@ def _skill_command(root: Path, message: dict, approved_skill_fingerprints: dict[
             raise SkillError("Skill não encontrada.")
         if manifests[skill_id].source == "builtin":
             raise SkillError("Skills nativas são somente leitura e não podem ser excluídas.")
+        if manifests[skill_id].source == "builtin":
+            raise SkillError("Skills nativas são somente leitura e não podem ser excluídas.")
         directory = catalog.root / skill_id
         if directory.is_symlink() or not directory.resolve().is_relative_to(catalog.root.resolve()):
             raise SkillError("Caminho do pacote inválido.")
