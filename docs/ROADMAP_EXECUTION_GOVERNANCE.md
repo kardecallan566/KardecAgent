@@ -293,3 +293,8 @@ This increment addresses the observed planner context exhaustion for simple edit
 ### M3 specialist visibility in the Activity Center (incremental)
 
 The Studio Activity Center now derives a read-only specialist view from the existing append-only Core events. It presents typed handoff role, objective, declared path scope, returned status/summary/evidence, and conservative failure-routing recommendations. The view does not create approvals, reassign specialists, switch models, activate Skills, or resume tasks. This is an observability increment only; explicit approval and safe subtask resume remain separate work and continue to be required before any reassignment can occur.
+
+
+### M3 explicit specialist reassignment approval and resume (incremental)
+
+The Studio now offers an explicit action to approve a recommended specialist role and resume a recoverable failed task. The Core validates the submitted approval against the latest persisted failure-routing recommendation, current role, failed subtask state, and supported specialist role set. The board resets only that failed subtask to pending, preserves its resume cursor and completed dependencies, and clears the previous attempt's result/evidence so it cannot be mistaken for the new attempt. An append-only approval event is recorded before execution resumes. This action does not switch models, load Skills, grant permissions, widen declared scope, or retry unrelated subtasks. End-to-end persistence/restart and local Ollama validation remain required.
