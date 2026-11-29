@@ -111,10 +111,10 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Stored plan
 - [x] Plan progress
 - [x] Completion criteria
-- [ ] Reviewer phase
-- [ ] Reviewer findings
-- [ ] Reviewer → coder feedback
-- [ ] Final verification
+- [~] Reviewer phase (structured independent implementation review for changed workspaces; uses the configured local model in a separate review call)
+- [~] Reviewer findings (severity, category, evidence, rationale, recommendation and optional file/line provenance)
+- [~] Reviewer → coder feedback (one bounded correction/re-review cycle; unresolved findings block completion)
+- [~] Final verification (existing deterministic checks plus review gate; independent scope/evidence reconciliation remains)
 - [ ] Final report
 
 ## M3 — Multi-Agent
@@ -284,3 +284,15 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Add category filters and alert/file/approval counters to the Activity Center.
 - [x] Set qwen3.5:4b as the new default while preserving custom model selections.
 - [ ] Add explicit user-preference capture/approval workflow; listing and forgetting are implemented, but automatic memory extraction remains disabled.
+
+
+### M2 implementation notes — independent review gate
+
+- [x] Add a strict structured review contract with validated severity, evidence, rationale, recommendation and workspace-relative path/line provenance.
+- [x] Run a separate reviewer call after deterministic verification for executions that changed the workspace; read-only/no-change executions record that code review was not applicable.
+- [x] Supply the reviewer with the approved plan, changed-file inventory/diffs, validation results and bounded execution evidence rather than the implementer's completion claims.
+- [x] Record review attempts and findings as durable task events.
+- [x] Return actionable findings to the implementer without changing the approved plan or scope.
+- [x] Bound correction/re-review to one correction cycle; unresolved findings or invalid review output block completion.
+- [ ] Independent reviewer identity/model separation; current phase is role-separated but uses the same configured local model to preserve local-only inference and avoid unapproved model switching.
+- [ ] Final report contract and final independent reconciliation.
