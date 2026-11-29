@@ -144,6 +144,82 @@ def _bounded_chat_history(
     return selected
 
 
+def _task_confirmation_reply(message: str, outcomes: list[dict]) -> str | None:
+    """Answer completion checks from task execution evidence, never from chat prose."""
+    normalized = " ".join(message.casefold().split())
+    is_confirmation = bool(
+        re.search(r"(?:\bent[aã]o\s+)?\bconseguiu\s*[?!.,]*$", normalized)
+        or re.search(
+            r"\b(?:foi feito|foi conclu[ií]do|deu certo|terminou|"
+            r"alterou|modificou|salvou|gravou|colocou)\b",
+            normalized,
+        )
+    )
+    if not is_confirmation:
+        return None
+    if not outcomes:
+        return (
+            "Não consigo confirmar a conclusão apenas pelo texto da conversa. "
+            "Só considero uma edição concluída quando a tarefa termina com sucesso "
+            "e o arquivo alterado é relido para comprovar o conteúdo gravado."
+        )
+
+    latest = outcomes[-1]
+    status = str(latest.get("status", "unknown"))
+    title = str(latest.get("instruction", "A última tarefa"))[:180]
+    changed_paths = sorted(set(latest.get("changed_paths", [])))
+    readback_paths = set(latest.get("readback_paths", []))
+    verified_paths = [path for path in changed_paths if path in readback_paths]
+
+    if status != "completed":
+        changed_note = (
+            " O journal registra alterações em: " + ", ".join(changed_paths[:8]) + "."
+            if changed_paths else
+            " Não há alteração de arquivo confirmada no journal."
+        )
+        return (
+            f"Não. A última tarefa ({title}) terminou com status '{status}', "
+            "portanto não foi concluída com sucesso e não posso afirmar que a edição foi aplicada."
+            + changed_note
+        )
+    if verified_paths:
+        return (
+            "Sim. A tarefa terminou com sucesso e o journal registra alteração seguida de leitura "
+            "de verificação para: " + ", ".join(verified_paths[:8]) + "."
+        )
+    if changed_paths:
+        return (
+            "A tarefa terminou com status 'completed', mas não encontrei leitura posterior "
+            "comprovando o conteúdo dos arquivos alterados: " + ", ".join(changed_paths[:8]) +
+            ". Portanto, não vou afirmar que a edição foi verificada."
+        )
+    return (
+        "A última tarefa terminou com status 'completed', mas o journal não registra alteração "
+        "de arquivo. Posso confirmar a conclusão da tarefa, não uma edição de arquivo."
+    )
+
+
+def _task_outcome_from_state(instruction: str, state) -> dict:
+    changed_paths: set[str] = set()
+    readback_paths: set[str] = set()
+    for event in getattr(state, "events", []):
+        if event.event_type == "file_change":
+            for item in event.data.get("files", []):
+                path = item.get("path") if isinstance(item, dict) else None
+                if isinstance(path, str) and path.strip():
+                    changed_paths.add(path.replace("\\", "/"))
+        elif event.event_type == "tool_result" and event.data.get("tool") == "read_file":
+            path = event.data.get("path")
+            if isinstance(path, str) and path.strip():
+                readback_paths.add(path.replace("\\", "/"))
+    return {
+        "instruction": instruction[:180],
+        "status": getattr(getattr(state, "status", None), "value", "unknown"),
+        "changed_paths": sorted(changed_paths),
+        "readback_paths": sorted(readback_paths),
+    }
+
+
 def _requires_workspace_context(message: str) -> bool:
     """Only inspect and attach the project when the user asks about workspace data."""
     normalized = " ".join(message.casefold().split())
@@ -520,6 +596,7 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
     """Serve a bounded JSONL command/event stream for the desktop Studio."""
     root = project_root.resolve()
     seen_command_ids: dict[str, None] = {}
+    recent_task_outcomes: list[dict] = []
     # Activation consent is held only in memory: project files/skills cannot self-authorize.
     approved_skill_fingerprints: dict[str, str] = {}
     restore_previews: dict[str, dict] = {}
@@ -853,6 +930,10 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                         "dirty": bool(raw_editor.get("dirty", False)),
                     }
             _write({"type": "command.accepted", "schema_version": 1, "command_id": command_identifier, "accepted": True})
+            confirmation_reply = _task_confirmation_reply(text, recent_task_outcomes)
+            if confirmation_reply is not None:
+                _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": confirmation_reply}})
+                continue
             try:
                 # Conversational answers are workspace-aware too: inspect the actual
                 # project tree and explicitly requested files before asking the model.
@@ -1546,6 +1627,8 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                     root, approved_skill_fingerprints, list(skill_ids)
                 ),
             )
+            recent_task_outcomes.append(_task_outcome_from_state(instruction, state))
+            del recent_task_outcomes[:-20]
             result_summary = (
                 state.events[-1].message if state.events
                 else f"Task ended with status {state.status.value}."
@@ -1566,6 +1649,11 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
         except (BrokenPipeError, EOFError):
             return 0
         except Exception as exc:
+            recent_task_outcomes.append({
+                "instruction": instruction[:180], "status": "failed",
+                "changed_paths": [], "readback_paths": [],
+            })
+            del recent_task_outcomes[:-20]
             _write({
                 "type": "task.failed",
                 "schema_version": 1,
