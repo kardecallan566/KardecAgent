@@ -1042,3 +1042,22 @@ def test_task_outcome_ignores_readback_that_happened_before_write():
     outcome = studio_protocol._task_outcome_from_state("alterar loucura.py", state)
     assert outcome["changed_paths"] == ["loucura.py"]
     assert outcome["readback_paths"] == []
+
+
+def test_task_outcome_accepts_readback_only_after_file_change():
+    state = SimpleNamespace(
+        status=SimpleNamespace(value="completed"),
+        events=[
+            SimpleNamespace(
+                event_type="file_change", sequence=4,
+                data={"files": [{"path": "loucura.py"}]},
+            ),
+            SimpleNamespace(
+                event_type="tool_result", sequence=5,
+                data={"tool": "read_file", "path": "loucura.py"},
+            ),
+        ],
+    )
+    outcome = studio_protocol._task_outcome_from_state("alterar loucura.py", state)
+    assert outcome["changed_paths"] == ["loucura.py"]
+    assert outcome["readback_paths"] == ["loucura.py"]
