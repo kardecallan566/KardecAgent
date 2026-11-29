@@ -349,3 +349,98 @@ def test_delete_by_id_removes_snapshot_even_when_journal_is_corrupt(tmp_path: Pa
     assert store.delete_by_id(task_id(task, tmp_path)) is True
     assert not store.path_for(task).exists()
     assert not store.journal_path_for(task).exists()
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("current_step", True),
+        ("current_step", "2"),
+        ("iterations", False),
+        ("iterations", -1),
+        ("plan_steps", [True]),
+    ],
+)
+def test_persisted_subtask_rejects_malformed_numeric_fields(field, value):
+    from kardecagent.agent.persistence import _board_from_dict
+
+    item = {
+        "id": "1",
+        "title": "Work",
+        "objective": "Do work",
+        "scope": ["src"],
+        "dependencies": [],
+        "completion_criteria": ["verified"],
+        "plan_steps": [1],
+        "status": "pending",
+        "result": None,
+        "evidence": [],
+        "iterations": 0,
+        "current_step": 1,
+    }
+    item[field] = value
+    with pytest.raises(PersistenceError, match="persisted subtask"):
+        _board_from_dict({"subtasks": [item]})
+
+
+def test_persisted_subtask_rejects_non_text_evidence():
+    from kardecagent.agent.persistence import _board_from_dict
+
+    item = {
+        "id": "1", "title": "Work", "objective": "Do work",
+        "scope": ["src"], "dependencies": [], "completion_criteria": [],
+        "plan_steps": [1], "status": "pending", "result": None,
+        "evidence": [1], "iterations": 0, "current_step": 1,
+    }
+    with pytest.raises(PersistenceError, match="evidence"):
+        _board_from_dict({"subtasks": [item]})
+
+
+def test_journal_rejects_boolean_sequence_even_when_python_treats_it_as_int(tmp_path):
+    journal = TaskJournal(tmp_path / "strict.journal")
+    record = {
+        "version": journal.VERSION,
+        "sequence": True,
+        "previous_checksum": "",
+        "checksum": "unused",
+        "event": {},
+        "task": "strict",
+        "status": "running",
+        "iteration": 0,
+    }
+    with pytest.raises(PersistenceError, match="sequence mismatch"):
+        journal._validate_record(record, 1, None)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("iteration", True),
+    ("sequence", False),
+    ("event_type", 42),
+    ("data", []),
+])
+def test_snapshot_event_rejects_malformed_fields(tmp_path, field, value):
+    store = TaskStore(tmp_path)
+    event = {
+        "iteration": 0,
+        "sequence": 1,
+        "event_type": "progress",
+        "message": "progress",
+        "data": {},
+        "timestamp": "2026-11-29T00:00:00+00:00",
+    }
+    event[field] = value
+    with pytest.raises(PersistenceError, match="persisted task event"):
+        store._event_from_dict(event)
+
+
+def test_snapshot_state_rejects_boolean_iteration(tmp_path):
+    store = TaskStore(tmp_path)
+    payload = {
+        "task": "invalid",
+        "project_root": str(tmp_path),
+        "status": "running",
+        "iteration": True,
+        "events": [],
+    }
+    with pytest.raises(PersistenceError, match="iteration"):
+        store._state_from_payload(payload)
