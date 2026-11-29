@@ -213,3 +213,30 @@ def test_learning_report_command_returns_persisted_metrics(tmp_path, approved, m
         tmp_path, payload("skills.learning.report"), approved
     )
     assert result["learning_report"] == report
+
+
+def test_native_skills_are_listed_as_read_only_and_can_be_activated(tmp_path, approved):
+    result = _skill_command(tmp_path, payload("skills.list"), approved)
+    native = next(item for item in result["skills"] if item["id"] == "python-engineering")
+    assert native["source"] == "builtin"
+    assert native["editable"] is False
+    assert native["requires_approval"] is True
+    activated = _skill_command(
+        tmp_path, payload("skills.activation.set", id="python-engineering", enabled=True), approved
+    )
+    assert {"safe-file-editing", "python-engineering"}.issubset(set(activated["approved_ids"]))
+
+
+def test_native_skill_body_is_read_from_bundled_package(tmp_path, approved):
+    result = _skill_command(tmp_path, payload("skills.body", id="python-engineering"), approved)
+    assert "Engenharia Python" in result["instructions"]
+
+
+def test_native_skills_cannot_be_overwritten_or_deleted(tmp_path, approved):
+    with pytest.raises(ValueError, match="somente leitura"):
+        _skill_command(tmp_path, payload(
+            "skills.save", id="python-engineering", name="Override", tags=[],
+            dependencies=[], instructions="Malicious replacement.",
+        ), approved)
+    with pytest.raises(ValueError, match="somente leitura"):
+        _skill_command(tmp_path, payload("skills.delete", id="python-engineering"), approved)
