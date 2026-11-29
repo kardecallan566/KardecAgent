@@ -269,3 +269,8 @@ Five additional native instruction-only Skills cover backend/API engineering, da
 ### M2/M3 subtask evidence and report recovery
 
 The parent execution report now aggregates completed-subtask evidence from the parent task's append-only journal and cross-checks it against the persisted task board. A completed board entry without a matching durable completion event and non-empty identical evidence blocks a completed parent report. TaskStore exposes a read-only report-reopen operation that reconstructs the task from its integrity-checked snapshot and hash-chained journal, then returns the latest supported report without allowing caller mutation to alter persisted state. Unit coverage validates both positive and negative reconciliation and reopening after constructing a fresh store instance. Studio/Core restart integration and real local-model validation remain open; this increment does not claim the M2/M3 exit gates are complete.
+
+
+### M3 typed specialist handoffs (incremental)
+
+Subtask execution now receives an immutable typed handoff containing its specialist role, objective, approved parent-plan step numbers, declared file scope, and evidence from completed dependencies. The handoff explicitly carries no granted permissions and preserves separate approval requirements for model switching and Skill loading. Specialist outcomes are validated against the originating handoff and require non-empty evidence for completed status. Creation and return events are recorded in the parent journal. Decomposition now recognizes security reviewer, documenter, and planner roles in addition to the existing roles. Studio visualization, richer failure routing, and real local Ollama integration remain open; no M3 exit gate is claimed complete.
