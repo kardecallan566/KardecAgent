@@ -267,6 +267,40 @@ def build_symbol_index(
         relative = path.relative_to(root).as_posix()
         try:
             stat_before = path.stat()
+        except OSError:
+            unreadable += 1
+            continue
+        old = previous.get(relative)
+        stat_signature = [
+            int(stat_before.st_size),
+            int(stat_before.st_mtime_ns),
+            int(stat_before.st_ctime_ns),
+        ]
+        if stat_before.st_size > MAX_SYMBOL_SOURCE_BYTES:
+            if (
+                not force
+                and isinstance(old, dict)
+                and old.get("status") == "skipped_large"
+                and old.get("stat_signature") == stat_signature
+            ):
+                record = old
+                reused += 1
+            else:
+                record = {
+                    "sha256": None,
+                    "size_bytes": int(stat_before.st_size),
+                    "stat_signature": stat_signature,
+                    "language": "python",
+                    "status": "skipped_large",
+                    "definitions": [],
+                    "imports": [],
+                    "references": [],
+                }
+                changed += 1
+            files[relative] = record
+            skipped += 1
+            continue
+        try:
             data = path.read_bytes()
             stat_after = path.stat()
         except OSError:
@@ -280,7 +314,6 @@ def build_symbol_index(
             unreadable += 1
             continue
         digest = _digest(data)
-        old = previous.get(relative)
         if (
             not force
             and isinstance(old, dict)
