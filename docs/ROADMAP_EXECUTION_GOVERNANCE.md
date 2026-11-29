@@ -49,6 +49,10 @@ A milestone is complete only when its exit gate is satisfied, not when its first
 
 Implementation sequence:
 1. Define a stable review contract and reviewer input containing the approved plan, changed-file inventory, relevant diffs, tool evidence and validation results.
+
+**Implementation update (incremental, not milestone-complete):** the first review-gate slice is present on `feat/m2-independent-review-gate`. It adds a strict JSON review contract with severity, category, evidence, rationale, recommendation and optional workspace-relative file/line provenance. For executions that changed the workspace, the executor performs a separate reviewer call after deterministic checks, records the result, and returns actionable findings to the implementer. One correction/re-review cycle is allowed; unresolved findings or invalid reviewer output block completion. The reviewer receives the approved plan, changed-file evidence, diffs and check results, not the implementer's final completion claims. Read-only/no-change executions record that implementation review was not applicable.
+
+This initial reviewer call uses the same configured local model in a fresh role-specific request. It is a separate review phase, not yet an independently provisioned reviewer model/agent. No model switch is performed or implied; any future switch remains subject to explicit user approval. The final report contract and independent final reconciliation remain pending.
 2. Add an independent review phase after implementation and before finalization. The reviewer must not inherit the coder's unverified claims as facts.
 3. Produce structured findings with severity, file/line provenance, evidence, rationale and actionable correction.
 4. Add a bounded reviewer-to-coder feedback cycle. Revisions must stay inside approved scope; scope changes still require the existing approval flow.
