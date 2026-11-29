@@ -19,7 +19,9 @@ def test_skill_catalog_list_and_save(tmp_path, approved):
         dependencies=[], instructions="Run focused tests.",
     ), approved)
     assert result["saved_id"] == "python-tests"
-    assert result["skills"][0]["name"] == "Python Tests"
+    saved = next(item for item in result["skills"] if item["id"] == "python-tests")
+    assert saved["name"] == "Python Tests"
+    assert saved["source"] == "project"
     assert result["approved_ids"] == []
 
 
@@ -68,7 +70,8 @@ def test_skill_delete_refuses_to_remove_dependency(tmp_path, approved):
     with pytest.raises(ValueError, match="outras Skills dependem"):
         _skill_command(tmp_path, payload("skills.delete", id="base"), approved)
     result = _skill_command(tmp_path, payload("skills.delete", id="child"), approved)
-    assert [item["id"] for item in result["skills"]] == ["base"]
+    remaining = {item["id"] for item in result["skills"]}
+    assert "base" in remaining and "child" not in remaining
 
 
 def test_skill_activation_rejects_unknown_skill(tmp_path, approved):
@@ -101,7 +104,8 @@ def test_skill_delete_revokes_session_approval(tmp_path, approved):
     _skill_command(tmp_path, payload("skills.activation.set", id="temporary", enabled=True), approved)
     result = _skill_command(tmp_path, payload("skills.delete", id="temporary"), approved)
     assert result["approved_ids"] == []
-    assert result["skills"] == []
+    assert "temporary" not in {item["id"] for item in result["skills"]}
+    assert any(item["source"] == "builtin" for item in result["skills"])
 
 
 def test_skill_catalog_refuses_symlinked_metadata_root(tmp_path, approved):
