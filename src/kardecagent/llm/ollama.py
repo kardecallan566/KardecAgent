@@ -88,13 +88,63 @@ class OllamaClient:
             content = message.get("content", "")
             if not isinstance(content, str):
                 raise RuntimeError("Ollama returned non-text content.")
+        length_retry = None
         if not content.strip():
             done_reason = data.get("done_reason") or message.get("done_reason") or "unknown"
-            raise RuntimeError(
-                f"Ollama model {self.model!r} returned an empty response "
-                f"(done_reason={done_reason})."
-            )
+            if str(done_reason).casefold() == "length":
+                # Retry exactly once on the same model and same prepared prompt.
+                # The larger generation budget is bounded by measured context
+                # headroom and a conservative fraction of the model working limit.
+                working_limit = budget_info.get("working_limit", 0)
+                prompt_tokens = budget_info.get("prompt_tokens", working_limit)
+                safety_margin = budget_info.get("safety_margin", 0)
+                current_predict = payload["options"]["num_predict"]
+                available_predict = max(0, working_limit - prompt_tokens - safety_margin)
+                retry_predict = min(int(working_limit * 0.40), available_predict)
+                if isinstance(retry_predict, int) and retry_predict > current_predict:
+                    retry_payload = dict(payload)
+                    retry_options = dict(payload.get("options", {}))
+                    retry_options["num_predict"] = retry_predict
+                    retry_payload["options"] = retry_options
+                    retry_payload.pop("format", None)
+                    response = httpx.post(
+                        f"{self.base_url}/api/chat",
+                        json=retry_payload,
+                        timeout=self.timeout,
+                    )
+                    response.raise_for_status()
+                    data = response.json()
+                    message = data.get("message") or {}
+                    content = message.get("content", "")
+                    if not isinstance(content, str):
+                        raise RuntimeError("Ollama returned non-text content.")
+                    length_retry = {
+                        "attempts": 1,
+                        "previous_num_predict": current_predict,
+                        "retry_num_predict": retry_predict,
+                        "same_model": self.model,
+                        "same_prepared_context": True,
+                        "available_predict_headroom": available_predict,
+                    }
+                if not content.strip():
+                    final_reason = data.get("done_reason") or message.get("done_reason") or done_reason
+                    headroom_note = (
+                        " A single bounded retry was attempted."
+                        if length_retry is not None
+                        else " No safe output-token headroom was available for a retry."
+                    )
+                    raise RuntimeError(
+                        f"Ollama model {self.model!r} returned an empty response "
+                        f"(done_reason={final_reason}).{headroom_note}"
+                    )
+            else:
+                raise RuntimeError(
+                    f"Ollama model {self.model!r} returned an empty response "
+                    f"(done_reason={done_reason})."
+                )
         data["_kardecagent_context_budget"] = budget_info
+        if length_retry is not None:
+            data["_kardecagent_length_retry"] = length_retry
         return OllamaResponse(content=content, raw=data)
 
     def chat_with_tools(
