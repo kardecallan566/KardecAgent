@@ -212,6 +212,21 @@ Implementation sequence:
 
 The Ollama request path now derives an effective `num_predict` from measured prompt usage, the conservative working limit and the safety margin. This prevents a fixed 1024-token output reservation from exceeding the remaining safe context on longer prompts. Requests with fewer than 64 safe output tokens fail before inference with a diagnostic instead of knowingly issuing a request likely to terminate empty. This is a bounded budget correction, not a claim that the LFM3 empty-response issue is fully resolved; actual model behavior still requires local validation and regression CI.
 
+### Failure-class recovery and native skills (incremental)
+
+Failure diagnosis now distinguishes model context exhaustion, empty model output,
+truncated output and malformed tool-call protocols from transient provider and
+tool failures. The diagnostic persists a machine-readable recovery strategy
+with the original error. Context/empty/truncated/protocol failures are excluded
+from blind automatic retries; they require a bounded, class-specific response
+rather than repeating the same request or silently changing models.
+
+The IDE distribution also bundles seven read-only native skills for project
+analysis, safe file editing, Python, frontend, testing/debugging, Git workflow
+and security review. They share the existing dependency, fingerprint and
+explicit session-approval lifecycle; bundled skills cannot grant permissions or
+be overwritten by workspace packages.
+
 ## Cross-cutting work that must not disappear from the roadmap
 
 - **M0/M1 exit criteria:** real local-model end-to-end workflow, inspect/modify/test/fix loop, configurable iteration stop and final report; post-task checkpoint and process cancellation/resource limits remain tracked until verified.
