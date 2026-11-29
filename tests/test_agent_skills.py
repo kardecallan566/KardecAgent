@@ -23,7 +23,8 @@ def add_skill(root, skill_id, *, dependencies=None, extra_fields=None, body="# S
 def test_discover_lists_metadata_without_loading_instruction_bodies(tmp_path):
     add_skill(tmp_path, "python-tests")
     result = SkillCatalog(tmp_path).list_available()
-    assert result[0]["id"] == "python-tests"
+    project_skill = next(item for item in result if item["id"] == "python-tests")
+    assert project_skill["source"] == "project"
     assert result[0]["requires_approval"] is True
 
 
