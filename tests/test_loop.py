@@ -605,7 +605,8 @@ def test_deterministic_plan_fallback_handles_single_file_edit():
     )
     assert plan is not None
     assert "loucura.py" in plan.summary
-    assert plan.steps[0].startswith("Atualizar loucura.py")
+    assert plan.steps[0].startswith("Inspecionar")
+    assert plan.steps[1].startswith("Aplicar a alteração")
 
 
 def test_deterministic_plan_fallback_rejects_general_or_multi_file_requests():
@@ -686,3 +687,9 @@ def test_single_file_edit_skips_model_planning_and_preserves_approval_gate(tmp_p
         for event in state.events
     )
     assert not any(event.event_type == "plan_response" for event in state.events)
+
+
+def test_deterministic_single_file_plan_rejects_multiple_explicit_paths():
+    assert _deterministic_simple_file_plan(
+        "altere os arquivos app.py e tests/test_app.py"
+    ) is None
