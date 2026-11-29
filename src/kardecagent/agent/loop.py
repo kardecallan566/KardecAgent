@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..config import Settings
 from ..llm.router import ChatClient
-from ..project import detect_project, project_inventory
+from ..project import build_symbol_index, detect_project, project_inventory
 from ..tools import create_checkpoint, git_current_branch, git_has_uncommitted_changes, git_is_repo
 from .executor import AgentExecutor
 from .plan import ExecutionPlan, PlanError, parse_plan, plan_instructions
@@ -38,7 +38,7 @@ SYSTEM_PROMPT = (
     "Bound investigation: formulate a testable hypothesis, run the smallest discriminating check, and change strategy after a repeated failure. "
     "Never repeat an identical command/check without a reason; after two unsuccessful attempts at the same hypothesis, stop and report the blocker. "
     "Do not recursively investigate unrelated warnings or speculative causes. If evidence is insufficient, ask for the missing information instead of guessing. "
-    "The project_files list is a bounded, relevance-ranked sample, not the complete workspace. project_map.total_files, top_level_directories and extension_counts describe the full workspace; project_map.directory_map is only a bounded top-directory sample with parent relationships and file counts. Use list_files/search_files before concluding a path or module is absent. Treat index_cache as cache telemetry, not source semantics."
+    "The project_files list is a bounded, relevance-ranked sample, not the complete workspace. project_map.total_files, top_level_directories and extension_counts describe the full workspace; project_map.directory_map is only a bounded top-directory sample with parent relationships and file counts. project_symbols is a bounded static Python symbol index: definitions and lexical references have file/line provenance, imports provide candidate module dependencies, and none of this proves runtime behavior. Read exact source through native tools before relying on implementation details. Use list_files/search_files before concluding a path or module is absent. Treat index_cache as cache telemetry, not source semantics."
 )
 
 class AgentLoop:
@@ -51,7 +51,7 @@ class AgentLoop:
         self.recovery = RecoveryManager()
         self.retry_policy = RetryPolicy()
 
-    def _build_context(self, root: Path, task: str, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None, project_inventory_data: dict | None = None) -> dict:
+    def _build_context(self, root: Path, task: str, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None, project_inventory_data: dict | None = None, project_symbol_data: dict | None = None) -> dict:
         profile = detect_project(root)
         inventory = (
             project_inventory_data
@@ -71,6 +71,7 @@ class AgentLoop:
                 "commands": profile.commands,
             },
             "project_files": files,
+            "project_symbols": project_symbol_data or {},
             "project_map": {
                 key: value for key, value in inventory.items() if key != "files"
             },
@@ -88,10 +89,11 @@ class AgentLoop:
             # An invalid optional package must not block ordinary project tasks.
             return []
 
-    def _create_plan(self, root: Path, task: str, state: TaskState, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None, project_inventory_data: dict | None = None) -> ExecutionPlan | None:
+    def _create_plan(self, root: Path, task: str, state: TaskState, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None, project_inventory_data: dict | None = None, project_symbol_data: dict | None = None) -> ExecutionPlan | None:
         context = self._build_context(
             root, task, conversation_history, active_editor_context,
             project_inventory_data=project_inventory_data,
+            project_symbol_data=project_symbol_data,
         )
         base_messages = [
             {"role": "system", "content": compose_system_prompt(
@@ -183,6 +185,24 @@ class AgentLoop:
             directory_count=len(inventory.get("directory_map", [])),
             **inventory.get("index_cache", {}),
         )
+        symbol_index = build_symbol_index(root, query=task, limit=24)
+        state.record(
+            "project_symbols_indexed",
+            "Incremental static Python symbol index is ready for task-aware retrieval.",
+            total_python_files=symbol_index["total_python_files"],
+            indexed_files=symbol_index["indexed_files"],
+            reused_files=symbol_index["reused_files"],
+            changed_files=symbol_index["changed_files"],
+            removed_files=symbol_index["removed_files"],
+            symbol_count=symbol_index["symbol_count"],
+            returned_symbols=len(symbol_index["symbols"]),
+            returned_references=len(symbol_index["references"]),
+            syntax_error_files=symbol_index["syntax_error_files"],
+            skipped_files=symbol_index["skipped_files"],
+            persisted=symbol_index["persisted"],
+            truncated=symbol_index["truncated"],
+        )
+        symbol_context = dict(symbol_index)
         brief = build_project_brief(task, profile, inventory["files"])
         state.record(
             "project_brief_created",
@@ -193,6 +213,7 @@ class AgentLoop:
         plan = self._create_plan(
             root, task, state, conversation_history, active_editor_context,
             project_inventory_data=inventory,
+            project_symbol_data=symbol_context,
         )
         if plan is None:
             state.transition(TaskStatus.FAILED, reason="Could not produce a valid execution plan.")
@@ -302,6 +323,7 @@ class AgentLoop:
         context = self._build_context(
             root, task, conversation_history, active_editor_context,
             project_inventory_data=inventory,
+            project_symbol_data=symbol_context,
         )
         if skill_preparation is not None and skill_preparation.prompt_sections:
             context["skill_prompt_sections"] = list(skill_preparation.prompt_sections)
