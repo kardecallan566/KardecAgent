@@ -115,6 +115,55 @@ def _reconcile_completion(plan, state, completed_steps, criteria_evidence,
     }
 
 
+def _reconcile_workspace_snapshot(state, workspace_root) -> dict[str, Any]:
+    """Compare journal fingerprints with the current workspace without following symlinks."""
+    if workspace_root is None:
+        return {"available": False, "verified": None, "files": [], "blocking_reasons": []}
+    from pathlib import Path
+    import hashlib
+    root = Path(workspace_root).resolve()
+    latest = {}
+    journal_paths = set()
+    for event in state.events:
+        if event.event_type == "file_change":
+            for item in event.data.get("files", event.data.get("changes", [])):
+                if isinstance(item, dict) and isinstance(item.get("path"), str): journal_paths.add(item["path"])
+        if event.event_type == "integrity_change":
+            for item in event.data.get("changes", []):
+                if isinstance(item, dict) and isinstance(item.get("path"), str):
+                    journal_paths.add(item["path"]); latest[item["path"]] = dict(item)
+    results, blockers = [], []
+    for relative in sorted(journal_paths):
+        record = latest.get(relative)
+        if record is None:
+            results.append({"path": relative, "status": "unverifiable", "reason": "integrity_fingerprint_missing"})
+            blockers.append("workspace_fingerprint_missing"); continue
+        candidate = root / relative
+        try:
+            resolved = candidate.resolve(strict=False)
+            if resolved != root and root not in resolved.parents: raise ValueError("path escapes workspace")
+            current = candidate
+            while current != root:
+                if current.is_symlink(): raise ValueError("symlink path is not trusted for reconciliation")
+                current = current.parent
+            expected_exists, expected_digest = record.get("exists_after"), record.get("sha256_after")
+            exists = candidate.is_file()
+            if expected_exists is False:
+                actual_digest, matched = None, not candidate.exists()
+            elif expected_exists is True and exists and isinstance(expected_digest, str):
+                actual_digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+                matched = actual_digest == expected_digest
+            else: actual_digest, matched = None, False
+            results.append({"path": relative, "status": "matched" if matched else "mismatch",
+                "expected_exists": expected_exists, "actual_exists": candidate.exists(),
+                "expected_sha256": expected_digest, "actual_sha256": actual_digest})
+            if not matched: blockers.append("workspace_state_mismatch")
+        except (OSError, ValueError) as exc:
+            results.append({"path": relative, "status": "unverifiable", "reason": str(exc)[:200]})
+            blockers.append("workspace_path_unverifiable")
+    return {"available": True, "verified": not blockers, "files": results,
+            "blocking_reasons": sorted(set(blockers))}
+
 def build_execution_report(
     task: str,
     plan,
@@ -123,6 +172,7 @@ def build_execution_report(
     verification: dict | None = None,
     review: dict | None = None,
     board=None,
+    workspace_root=None,
 ) -> dict[str, Any]:
     """Build a reproducible delivery report from the task journal, not model claims."""
     verification = verification or (
@@ -183,6 +233,12 @@ def build_execution_report(
         plan, state, completed_steps, criteria_evidence,
         verification, review, board_complete,
     )
+    workspace_reconciliation = _reconcile_workspace_snapshot(state, workspace_root)
+    if state.status.value == "completed" and workspace_reconciliation["available"] and not workspace_reconciliation["verified"]:
+        reconciliation["completion_consistent"] = False
+        reconciliation["blocking_reasons"] = sorted(set(
+            reconciliation["blocking_reasons"] + workspace_reconciliation["blocking_reasons"]
+        ))
 
     return {
         "schema_version": 2,
@@ -197,6 +253,7 @@ def build_execution_report(
         "independent_review": review,
         "subtask_board": board_data,
         "reconciliation": reconciliation,
+        "workspace_reconciliation": workspace_reconciliation,
         "model_activity": model_events,
         "context_budget_measurements": context_events,
         "resource_measurements": resource_events,
