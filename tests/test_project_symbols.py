@@ -130,3 +130,27 @@ def test_agent_context_receives_bounded_symbol_summary(tmp_path):
 
     assert context["project_symbols"]["symbols"][0]["name"] == "create_invoice"
     assert context["project_symbols"]["total_python_files"] == 1
+
+
+def test_symbol_index_does_not_misclassify_nested_functions_as_methods(tmp_path):
+    _write(
+        tmp_path,
+        "nested.py",
+        "def outer():\\n"
+        "    def inner():\\n"
+        "        return 1\\n"
+        "    return inner()\\n"
+        "class Service:\\n"
+        "    def method(self):\\n"
+        "        def helper():\\n"
+        "            return 2\\n"
+        "        return helper()\\n",
+    )
+
+    result = build_symbol_index(tmp_path)
+    kinds = {item["qualified_name"]: item["kind"] for item in result["symbols"]}
+
+    assert kinds["outer"] == "function"
+    assert kinds["outer.inner"] == "function"
+    assert kinds["Service.method"] == "method"
+    assert kinds["Service.method.helper"] == "function"
