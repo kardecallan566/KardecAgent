@@ -99,3 +99,39 @@ def test_non_completed_report_is_diagnostic_not_a_success_claim(tmp_path):
     assert report["reconciliation"]["completion_consistent"] is True
     assert report["reconciliation"]["verification_passed"] is None
     assert report["reconciliation"]["blocking_reasons"] == []
+
+
+def test_completed_report_detects_workspace_file_changed_after_journal(tmp_path):
+    plan, state, board = _completed_state(tmp_path)
+    path = tmp_path / "src" / "feature.py"
+    path.parent.mkdir()
+    path.write_text("tampered after verification", encoding="utf-8")
+    import hashlib
+    expected = hashlib.sha256(b"approved content").hexdigest()
+    state.record("integrity_change", "Audited file state.", changes=[{
+        "path": "src/feature.py", "exists_after": True, "sha256_after": expected,
+    }])
+    report = build_execution_report("implement feature", plan, state, board=board, workspace_root=tmp_path)
+    assert report["workspace_reconciliation"]["verified"] is False
+    assert report["reconciliation"]["completion_consistent"] is False
+    assert "workspace_state_mismatch" in report["reconciliation"]["blocking_reasons"]
+
+
+def test_completed_report_blocks_unverifiable_workspace_paths(tmp_path):
+    plan, state, board = _completed_state(tmp_path)
+    state.record("file_change", "Change without integrity fingerprint.", files=[
+        {"path": "src/untracked.py", "change_kind": "created"}
+    ])
+    report = build_execution_report("implement feature", plan, state, board=board, workspace_root=tmp_path)
+    assert report["workspace_reconciliation"]["verified"] is False
+    assert "workspace_fingerprint_missing" in report["reconciliation"]["blocking_reasons"]
+
+
+def test_workspace_reconciliation_rejects_path_escape(tmp_path):
+    plan, state, board = _completed_state(tmp_path)
+    state.record("integrity_change", "Malicious path.", changes=[{
+        "path": "../outside.txt", "exists_after": True, "sha256_after": "irrelevant",
+    }])
+    report = build_execution_report("implement feature", plan, state, board=board, workspace_root=tmp_path)
+    assert report["workspace_reconciliation"]["verified"] is False
+    assert "workspace_path_unverifiable" in report["reconciliation"]["blocking_reasons"]
