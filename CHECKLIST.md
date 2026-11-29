@@ -332,3 +332,11 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Expandir papéis para revisão de segurança, documentação e planejamento, sem conceder permissões adicionais.
 - [ ] Integrar visualização de handoffs e resultados no Activity Center/Studio.
 - [ ] Validar handoffs e roteamento de falhas em execução local real com Ollama.
+
+
+## M3 — roteamento conservador de falhas
+- [x] Mapear categorias de falha para recomendações determinísticas de especialista.
+- [x] Registrar recomendação no journal da tarefa pai sem reatribuir subtarefa automaticamente.
+- [x] Exigir aprovação explícita para qualquer reatribuição futura; manter troca de modelo e ativação de Skills em gates separados.
+- [ ] Implementar fluxo de aprovação/retomada de handoff no Studio.
+- [ ] Validar roteamento com falhas reais de modelos locais e ferramentas.
