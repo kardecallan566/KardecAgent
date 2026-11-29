@@ -446,3 +446,28 @@ def test_snapshot_state_rejects_boolean_iteration(tmp_path):
     }
     with pytest.raises(PersistenceError, match="iteration"):
         store._state_from_payload(payload)
+
+
+def test_execution_report_can_be_reopened_from_verified_journal_after_restart(tmp_path: Path):
+    store = TaskStore(tmp_path)
+    task = "persist final report"
+    state = TaskState(task, str(tmp_path))
+    state.transition(TaskStatus.RUNNING)
+    report = {"schema_version": 2, "task": task, "status": "running",
+              "reconciliation": {"completion_consistent": True}}
+    state.record("execution_report", "Report persisted.", report=report)
+    store.save(state, plan=make_plan(), approved=True)
+
+    reopened_store = TaskStore(tmp_path)
+    reopened = reopened_store.load_execution_report(task)
+    assert reopened == report
+    reopened["status"] = "tampered in caller"
+    assert reopened_store.load_execution_report(task)["status"] == "running"
+
+
+def test_load_execution_report_returns_none_when_no_report_exists(tmp_path: Path):
+    store = TaskStore(tmp_path)
+    state = TaskState("without report", str(tmp_path))
+    state.transition(TaskStatus.RUNNING)
+    store.save(state, plan=make_plan(), approved=True)
+    assert store.load_execution_report("without report") is None
