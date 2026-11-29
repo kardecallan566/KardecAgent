@@ -566,3 +566,87 @@ def test_ollama_chat_reports_empty_model_response_with_model_and_done_reason(mon
     import pytest
     with pytest.raises(RuntimeError, match="lfm3:latest.*done_reason=length"):
         client.chat([{"role": "user", "content": "Hello"}])
+
+
+def test_ollama_chat_retries_empty_length_response_once_with_bounded_headroom(monkeypatch):
+    calls = []
+
+    class FakeResponse:
+        def __init__(self, data):
+            self.data = data
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.data
+
+    responses = [
+        FakeResponse({
+            "done_reason": "length",
+            "message": {"role": "assistant", "content": ""},
+        }),
+        FakeResponse({
+            "done_reason": "stop",
+            "message": {"role": "assistant", "content": "Olá!"},
+        }),
+    ]
+
+    def fake_post(url, **kwargs):
+        calls.append(kwargs["json"])
+        return responses.pop(0)
+
+    client = OllamaClient(model="lfm3:latest")
+    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+        "output_reserve": 512,
+        "context_window": None,
+        "working_limit": 4096,
+        "prompt_tokens": 1000,
+        "safety_margin": 409,
+    }))
+    monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
+
+    messages = [{"role": "user", "content": "oi"}]
+    response = client.chat(messages)
+
+    assert response.content == "Olá!"
+    assert len(calls) == 2
+    assert calls[0]["model"] == calls[1]["model"] == "lfm3:latest"
+    assert calls[0]["messages"] == calls[1]["messages"] == messages
+    assert calls[0]["options"]["num_predict"] == 512
+    assert calls[1]["options"]["num_predict"] == 1638
+    assert response.raw["_kardecagent_length_retry"]["attempts"] == 1
+    assert response.raw["_kardecagent_length_retry"]["same_prepared_context"] is True
+
+
+def test_ollama_chat_does_not_retry_empty_non_length_response(monkeypatch):
+    calls = []
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "done_reason": "stop",
+                "message": {"role": "assistant", "content": ""},
+            }
+
+    def fake_post(url, **kwargs):
+        calls.append(kwargs["json"])
+        return FakeResponse()
+
+    client = OllamaClient(model="lfm3:latest")
+    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+        "output_reserve": 512,
+        "context_window": None,
+        "working_limit": 4096,
+        "prompt_tokens": 1000,
+        "safety_margin": 409,
+    }))
+    monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
+
+    import pytest
+    with pytest.raises(RuntimeError, match="done_reason=stop"):
+        client.chat([{"role": "user", "content": "oi"}])
+    assert len(calls) == 1
