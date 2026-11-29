@@ -86,7 +86,7 @@ def parse_independent_review(content: str) -> IndependentReview:
         if path is not None:
             if not isinstance(path, str) or not path.strip():
                 raise IndependentReviewError("finding path must be a non-empty string")
-            normalized = path.replace("\\\\", "/")
+            normalized = path.replace("\\", "/")
             if normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized) or ".." in normalized.split("/"):
                 raise IndependentReviewError("finding path must be workspace-relative")
         if line is not None and (
