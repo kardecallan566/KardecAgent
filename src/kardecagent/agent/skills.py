@@ -95,7 +95,7 @@ class SkillCatalog:
     def __init__(self, project_root: str | Path) -> None:
         self.project_root = Path(project_root).resolve()
         self.root = self.project_root / ".kardecagent" / "skills"
-        self.builtin_root = Path(__file__).resolve().parent / "native_skills"
+        self.builtin_root = Path(__file__).resolve().parent.parent / "native_skills"
 
     def directory_for(self, skill_id: str, source: str | None = None) -> Path:
         manifests = {item.id: item for item in self.discover()}
