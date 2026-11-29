@@ -158,7 +158,7 @@ def _is_explicit_file_mutation_request(message: str) -> bool:
         normalized,
     )
     file_reference = re.search(
-        r"\b(?:arquivo|file)\s+`?((?:[\w.-]+[\/])*[\w.-]+\.[a-z0-9_-]{1,10})",
+        r"(?<![\w])(?:[\w.-]+[\\/])*[\w.-]+\.[a-z0-9_-]{1,10}(?![\w])",
         message,
         re.IGNORECASE,
     )
