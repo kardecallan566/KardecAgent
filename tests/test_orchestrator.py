@@ -658,3 +658,56 @@ def test_decomposition_accepts_security_and_documentation_specialists(tmp_path):
     board = Orchestrator(FakeLLM(response), Settings()).decompose(make_plan(2), tmp_path)
     assert board.get("1").role == "security_reviewer"
     assert board.get("2").role == "documenter"
+
+
+def test_failure_router_recommends_specialist_without_automatic_reassignment():
+    from kardecagent.agent.failure_routing import SpecialistFailureRouter
+
+    recommendation = SpecialistFailureRouter.recommend(
+        {"category": "verification", "recovery_guidance": "Inspect failed assertions."},
+        current_role="developer",
+    )
+    payload = recommendation.as_dict()
+    assert payload["suggested_role"] == "tester"
+    assert payload["requires_user_approval"] is True
+    assert payload["automatic_reassignment"] is False
+    assert payload["model_switch_performed"] is False
+    assert payload["skill_activation_performed"] is False
+    assert "Inspect failed assertions." in payload["reason"]
+
+
+def test_failure_router_unknown_category_uses_safe_review_fallback():
+    from kardecagent.agent.failure_routing import SpecialistFailureRouter
+
+    recommendation = SpecialistFailureRouter.recommend(
+        {"category": "untrusted-invented-category"}, current_role="developer"
+    )
+    assert recommendation.failure_category == "unknown"
+    assert recommendation.suggested_role == "reviewer"
+    assert recommendation.automatic_reassignment is False
+
+
+def test_orchestrator_records_failure_route_without_changing_role(tmp_path):
+    from kardecagent.agent.state import TaskState
+
+    orchestrator = Orchestrator(FakeLLM("{}"), Settings())
+    board = TaskBoard()
+    board.add(Subtask("one", "Implement", "Implement feature", role="developer", scope=("src",), plan_steps=(1,)))
+    parent = TaskState("parent task", str(tmp_path))
+    parent.transition(TaskStatus.RUNNING)
+
+    result = orchestrator.execute_sequentially(
+        board,
+        lambda subtask: SubtaskExecutionResult(
+            subtask.id, "failed", "verification failed", [],
+            diagnostic={"category": "verification", "recovery_guidance": "Run focused tests."},
+        ),
+        parent_state=parent,
+    )
+    route_events = [event for event in parent.events if event.event_type == "specialist_failure_route_recommended"]
+    assert result.get("one").status is SubtaskStatus.FAILED
+    assert result.get("one").role == "developer"
+    assert len(route_events) == 1
+    recommendation = route_events[0].data["recommendation"]
+    assert recommendation["suggested_role"] == "tester"
+    assert recommendation["automatic_reassignment"] is False
