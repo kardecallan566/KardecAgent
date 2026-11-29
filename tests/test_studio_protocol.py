@@ -945,3 +945,38 @@ def test_bounded_chat_history_ignores_invalid_items_and_preserves_recent_turns()
         {"role": "user", "content": "old"},
         {"role": "assistant", "content": "latest"},
     ]
+
+
+def test_chat_failed_includes_classified_recovery_guidance_for_empty_model_response(monkeypatch, tmp_path):
+    command = {
+        "type": "chat.message",
+        "schema_version": 1,
+        "command_id": "chat-empty-model",
+        "payload": {"message": "oi"},
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\\n"))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    class FakeLLM:
+        def chat(self, *args, **kwargs):
+            raise RuntimeError(
+                "Ollama model 'lfm3:latest' returned an empty response (done_reason=length)."
+            )
+
+    class FakeAgent:
+        settings = SimpleNamespace(
+            max_iterations=4, max_command_output_chars=1200,
+            llm_timeout_seconds=30.0, command_timeout_seconds=15.0,
+            llm_model="lfm3:latest",
+        )
+        llm = FakeLLM()
+
+    assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    failure = next(item for item in messages if item["type"] == "chat.failed")
+    assert failure["payload"]["reason"] == "model_empty_response"
+    assert failure["payload"]["retryable"] is False
+    assert failure["payload"]["failure_diagnostic"]["recovery_strategy"] == "stop_and_report_empty_model_output"
+    assert "não repita o mesmo pedido indefinidamente" in failure["payload"]["failure_diagnostic"]["recovery_guidance"]
+    assert "Orientação de recuperação" in failure["payload"]["message"]
