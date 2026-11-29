@@ -892,8 +892,9 @@ def test_simple_chat_does_not_scan_or_attach_workspace_snapshot(monkeypatch, tmp
     class FakeLLM:
         def chat(self, messages, **kwargs):
             encoded = json.dumps(messages, ensure_ascii=False)
-            assert "project_files" not in encoded
-            assert "inspected_files" not in encoded
+            assert '"workspace_context_included": false' in encoded
+            assert '"project_files":' not in encoded
+            assert '"inspected_files":' not in encoded
             assert len(encoded) < 5000
             return SimpleNamespace(content="Olá! Como posso ajudar?", raw={})
 
