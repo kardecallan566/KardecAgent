@@ -417,6 +417,12 @@ class AgentLoop:
                     security_requirements_for(assessment.level),
                 )
             state.record(
+                "security_assessment",
+                "Task security sensitivity assessed for deterministic single-file planning.",
+                level=assessment.level,
+                matched_signals=list(assessment.matched_signals),
+            )
+            state.record(
                 "plan_fallback_created",
                 "A bounded single-file plan was created without a model planning call.",
                 fallback_kind="single_file_operation",
@@ -730,7 +736,12 @@ class AgentLoop:
             "Adaptive Intelligence evaluated task complexity after plan approval.",
             assessment=adaptive_assessment.as_dict(),
         )
-        if orchestrator.should_decompose(
+        deterministic_single_file = any(
+            event.event_type == "plan_fallback_created"
+            and event.data.get("planning_mode") == "deterministic_single_file"
+            for event in state.events
+        )
+        if not deterministic_single_file and orchestrator.should_decompose(
             plan, root, assessment=adaptive_assessment,
             project_file_count=inventory["total_files"],
         ):
