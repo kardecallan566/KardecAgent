@@ -928,7 +928,8 @@ def test_bounded_chat_history_limits_messages_and_total_characters():
         history.append({"role": "user" if index % 2 == 0 else "assistant", "content": f"{index}:" + ("x" * 4000)})
     bounded = studio_protocol._bounded_chat_history(history)
     assert len(bounded) <= 8
-    assert sum(len(item["content"]) for item in bounded) <= 6000
+    assert sum(len(item["content"]) for item in bounded) <= 700
+    assert all(len(item["content"]) <= 350 for item in bounded)
     assert bounded[-1]["content"].startswith("29:")
     assert bounded[0]["role"] in {"user", "assistant"}
 
