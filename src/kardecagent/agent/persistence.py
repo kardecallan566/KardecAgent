@@ -361,6 +361,18 @@ class TaskStore:
                     subtask.status = SubtaskStatus.PENDING
         return state, plan, board
 
+    def load_execution_report(self, task: str) -> dict | None:
+        """Return the latest journal-backed report after validating task persistence."""
+        state, _, _ = self.load(task)
+        for event in reversed(state.events):
+            if event.event_type != "execution_report":
+                continue
+            report = event.data.get("report")
+            if not isinstance(report, dict) or report.get("schema_version") not in {2, 3}:
+                raise PersistenceError("persisted execution report is malformed or unsupported")
+            return json.loads(json.dumps(report, ensure_ascii=False))
+        return None
+
     def _load_snapshot_with_backup(self, target: Path) -> dict:
         try:
             payload = json.loads(target.read_text(encoding="utf-8"))
