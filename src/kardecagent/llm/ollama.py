@@ -70,6 +70,29 @@ class OllamaClient:
         content = message.get("content", "")
         if not isinstance(content, str):
             raise RuntimeError("Ollama returned non-text content.")
+        # Some local model templates return HTTP 200 with an empty body when
+        # constrained JSON mode is unsupported or incompatible. Retry once
+        # without the provider-side format constraint, preserving the prompt.
+        if not content.strip() and payload.get("format") == "json":
+            retry_payload = dict(payload)
+            retry_payload.pop("format", None)
+            response = httpx.post(
+                f"{self.base_url}/api/chat",
+                json=retry_payload,
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            data = response.json()
+            message = data.get("message") or {}
+            content = message.get("content", "")
+            if not isinstance(content, str):
+                raise RuntimeError("Ollama returned non-text content.")
+        if not content.strip():
+            done_reason = data.get("done_reason") or message.get("done_reason") or "unknown"
+            raise RuntimeError(
+                f"Ollama model {self.model!r} returned an empty response "
+                f"(done_reason={done_reason})."
+            )
         data["_kardecagent_context_budget"] = budget_info
         return OllamaResponse(content=content, raw=data)
 
@@ -129,6 +152,11 @@ class OllamaClient:
             content = message.get("content", "")
             if not isinstance(content, str):
                 raise RuntimeError("Ollama returned non-text content.")
+            if not content.strip():
+                # A model may accept the tools payload but fail to emit a
+                # native tool call. Retry through the agent's JSON action
+                # protocol instead of handing an empty response to the loop.
+                return self.chat(messages, temperature=temperature)
         data["_kardecagent_context_budget"] = budget_info
         return OllamaResponse(content=content, raw=data)
 
