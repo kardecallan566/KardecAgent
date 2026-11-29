@@ -132,8 +132,8 @@ def _bounded_chat_history(
         content = item.get("content")
         if not isinstance(content, str) or not content.strip():
             continue
-        bounded = content[-max_message_chars:] if len(content) > max_message_chars else content
-        bounded = bounded[-remaining:]
+        bounded = content[:max_message_chars]
+        bounded = bounded[:remaining]
         if not bounded.strip():
             continue
         selected.append({"role": item["role"], "content": bounded})
