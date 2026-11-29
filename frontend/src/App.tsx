@@ -1979,7 +1979,7 @@ function App() {
         setRuntimeError(null);
         return;
       }
-      const explicitAction = /\b(crie|criar|implemente|implementar|corrija|corrigir|altere|alterar|modifique|modificar|execute|executar|rode|rodar|instale|instalar|remova|remover|adicione|adicionar|atualize|atualizar|refatore|refatorar|gere|gerar|escreva|escrever|construa|construir|desenvolva|desenvolver|configure|configurar|delete|build|run|implement|fix|create|update)\b/.test(normalizedInstruction);
+      const explicitAction = /\b(crie|criar|implemente|implementar|corrija|corrigir|altere|alterar|modifique|modificar|substitua|substituir|substituicao|edite|editar|reescreva|reescrever|troque|trocar|faca|fazer|execute|executar|rode|rodar|instale|instalar|remova|remover|adicione|adicionar|atualize|atualizar|refatore|refatorar|gere|gerar|escreva|escrever|construa|construir|desenvolva|desenvolver|configure|configurar|delete|build|run|implement|fix|create|update)\b/.test(normalizedInstruction);
       const explicitPlanExecution = /\b(use|siga|continue|implemente|execute|comece|inicie|fa[cç]a a cria[cç][aã]o|construa|desenvolva)\b/.test(normalizedInstruction) && /\b(plano|planejamento|jogo|projeto|implementa[cç][aã]o)\b/.test(normalizedInstruction);
       const asksHow = /^(como|por que|porque|o que|qual|quais|explique|me explique|analise|analisa)\b/.test(normalizedInstruction);
       const actionRequest = explicitPlanExecution || (explicitAction && !asksHow && !/\b(fazer|montar|criar) um plano\b/.test(normalizedInstruction));
