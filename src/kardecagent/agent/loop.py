@@ -76,6 +76,14 @@ def _deterministic_simple_file_plan(
 
     create_match = _SIMPLE_FILE_CREATE.search(task)
     edit_match = _SIMPLE_FILE_EDIT.search(task)
+    task_references = list(dict.fromkeys(
+        item for item in (
+            _safe_workspace_file_reference(match.group(1))
+            for match in _FILE_REFERENCE.finditer(task)
+        ) if item
+    ))
+    if len(task_references) > 1:
+        return None
     action = "create" if create_match else "edit" if edit_match else None
     target = None
 
