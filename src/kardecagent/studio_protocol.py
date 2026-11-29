@@ -353,7 +353,7 @@ def _skill_fingerprint(catalog: SkillCatalog, skill_id: str) -> str:
     manifests = {item.id for item in catalog.discover()}
     if skill_id not in manifests:
         raise SkillError(f"unknown skill: {skill_id}")
-    directory = catalog.root / skill_id
+    directory = catalog.directory_for(skill_id)
     manifest_path = catalog._safe_file(directory, catalog.MANIFEST, catalog.MAX_MANIFEST_BYTES)
     instructions_path = catalog._safe_file(directory, catalog.INSTRUCTIONS, catalog.MAX_INSTRUCTIONS_BYTES)
     digest = hashlib.sha256()
@@ -441,7 +441,7 @@ def _skill_command(root: Path, message: dict, approved_skill_fingerprints: dict[
         manifests = {item.id for item in catalog.discover()}
         if skill_id not in manifests:
             raise SkillError("Skill não encontrada.")
-        path = catalog._safe_file(catalog.root / skill_id, catalog.INSTRUCTIONS, catalog.MAX_INSTRUCTIONS_BYTES)
+        path = catalog._safe_file(catalog.directory_for(skill_id), catalog.INSTRUCTIONS, catalog.MAX_INSTRUCTIONS_BYTES)
         return {"skill_id": skill_id, "instructions": path.read_text(encoding="utf-8")}
     if command == "skills.save":
         skill_id = payload.get("id")
@@ -458,7 +458,9 @@ def _skill_command(root: Path, message: dict, approved_skill_fingerprints: dict[
             raise SkillError("SKILL.md deve conter texto de até 64 KiB.")
         if any(ord(character) < 32 and character not in "\n\r\t" for character in instructions):
             raise SkillError("SKILL.md contém caracteres de controle não permitidos.")
-        existing = {item.id: item for item in catalog.discover()} if catalog.root.exists() else {}
+        existing = {item.id: item for item in catalog.discover()}
+        if parsed.id in existing and existing[parsed.id].source == "builtin":
+            raise SkillError("Skills nativas são somente leitura e não podem ser substituídas.")
         candidate = dict(existing)
         candidate[parsed.id] = parsed
         missing = set(parsed.dependencies) - set(candidate)
@@ -484,6 +486,8 @@ def _skill_command(root: Path, message: dict, approved_skill_fingerprints: dict[
         manifests = {item.id: item for item in catalog.discover()}
         if not isinstance(skill_id, str) or skill_id not in manifests:
             raise SkillError("Skill não encontrada.")
+        if manifests[skill_id].source == "builtin":
+            raise SkillError("Skills nativas são somente leitura e não podem ser excluídas.")
         directory = catalog.root / skill_id
         if directory.is_symlink() or not directory.resolve().is_relative_to(catalog.root.resolve()):
             raise SkillError("Caminho do pacote inválido.")
