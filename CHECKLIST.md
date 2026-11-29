@@ -316,3 +316,10 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 ## M2 workspace reconciliation
 - [x] Compare journal file paths and after-fingerprints with a fresh workspace snapshot at report generation; reject path escapes and symlink traversal.
 - [~] Parent/subtask evidence aggregation, persistence-after-restart validation, and real local-model end-to-end validation remain.
+
+
+## M2/M3 — evidências compostas e retomada de relatórios
+- [x] Agregar evidências das subtarefas concluídas a partir dos eventos duráveis da tarefa pai.
+- [x] Bloquear conclusão quando o board e o journal divergem ou não possuem evidência correspondente.
+- [x] Reabrir o relatório final pelo journal validado após reconstruir o TaskStore.
+- [ ] Validar restauração de relatório com execução real e reinicialização do Studio/Core.
