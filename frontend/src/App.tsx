@@ -372,7 +372,7 @@ function App() {
   const memoryCommandId = useRef<string | null>(null);
   const memoryRequestTimer = useRef<ReturnType<typeof window.setTimeout> | null>(null);
   const pendingTaskDeleteCommands = useRef(new Map<string, string>());
-  const [skillItems, setSkillItems] = useState<Array<{ id: string; name: string; description: string; version: string; tags: string[]; dependencies: string[]; requires_approval: boolean }>>([]);
+  const [skillItems, setSkillItems] = useState<Array<{ id: string; name: string; description: string; version: string; tags: string[]; dependencies: string[]; requires_approval: boolean; source?: "builtin" | "project"; editable?: boolean }>>([]);
   const [skillLearningReport, setSkillLearningReport] = useState<SkillLearningReport | null>(null);
   const [skillImportUrl, setSkillImportUrl] = useState("");
   const [skillImportPreview, setSkillImportPreview] = useState<{ source_url: string; id: string; name: string; description: string; version: string; tags: string[]; dependencies: string[]; instructions_preview: string; fingerprint: string; already_installed: boolean } | null>(null);
@@ -382,6 +382,7 @@ function App() {
   const [skillsError, setSkillsError] = useState<string | null>(null);
   const [skillFormOpen, setSkillFormOpen] = useState(false);
   const [skillEditingId, setSkillEditingId] = useState<string | null>(null);
+  const [skillEditingReadOnly, setSkillEditingReadOnly] = useState(false);
   const [skillForm, setSkillForm] = useState({ id: "", name: "", description: "", tags: "", dependencies: "", instructions: "" });
   const [runtimeStatus, setRuntimeStatus] = useState<"offline" | "connecting" | "online">("offline");
   const [modelAvailability, setModelAvailability] = useState<"unknown" | "checking" | "available" | "unavailable">("unknown");
@@ -1273,18 +1274,24 @@ function App() {
 
   function openNewSkillForm() {
     setSkillEditingId(null);
+    setSkillEditingReadOnly(false);
     setSkillForm({ id: "", name: "", description: "", tags: "", dependencies: "", instructions: "" });
     setSkillFormOpen(true);
   }
 
   function openEditSkillForm(skill: typeof skillItems[number]) {
     setSkillEditingId(skill.id);
+    setSkillEditingReadOnly(skill.editable === false || skill.source === "builtin");
     setSkillForm({ id: skill.id, name: skill.name, description: skill.description, tags: skill.tags.join(", "), dependencies: skill.dependencies.join(", "), instructions: "" });
     setSkillFormOpen(true);
     sendSkillCommand("skills.body", { id: skill.id });
   }
 
   function saveSkillForm() {
+    if (skillEditingReadOnly) {
+      setSkillsError("Skills nativas são somente leitura.");
+      return;
+    }
     const id = skillEditingId || skillForm.id.trim();
     if (!id || !skillForm.name.trim() || !skillForm.instructions.trim()) {
       setSkillsError("Preencha o identificador, nome e instruções da Skill.");
@@ -2171,7 +2178,7 @@ function App() {
           ) : activeNav === "tasks" ? (
             <div className="task-sidebar">{runtimeTasks.length ? runtimeTasks.slice().reverse().map(task => { const removable = !["Em execução", "Validando", "Retomando", "Recebida", "Aguardando aprovação", "Decisão enviada"].includes(task.status); return <div className="task-mini" key={task.executionId}><CircleDot className={task.status === "Em execução" || task.status === "Validando" || task.status === "Retomando" ? "active" : task.status === "Concluída" || task.status === "Verificada" ? "done" : task.status === "Falhou" || task.status === "Recuperável" ? "failed" : "queued"}/><div className="task-mini-content"><strong>{task.title}</strong><small>{task.id.slice(0, 8)} · {task.status}</small>{task.recoverable && <button className="task-resume-button" disabled={runtimeBusy || runtimeStatus !== "online"} onClick={() => resumeTask(task)}><GitBranch size={12}/> Retomar tarefa</button>}</div>{removable && <button className="task-remove-button" disabled={deletingTaskIds.includes(task.id)} title={deletingTaskIds.includes(task.id) ? "Aguardando confirmação do Core" : "Remover do histórico (não apaga arquivos)"} aria-label={"Remover tarefa " + task.title + " do histórico"} onClick={() => void removeTask(task)}>{deletingTaskIds.includes(task.id) ? <RefreshCw size={13} className="spin"/> : <X size={13}/>}</button>}</div>; }) : <div className="empty-state"><ListTodo/><strong>Nenhuma tarefa recebida</strong><small>Envie uma instrução ao gestor na área Agent.</small></div>}</div>
           ) : activeNav === "skills" ? (
-            <div className="skill-sidebar"><button className="project-sidebar-action" onClick={openNewSkillForm}><Plus size={14}/> Nova Skill</button><div className="project-sidebar-heading">Catálogo · {skillItems.length}</div>{skillItems.map(skill => <button key={skill.id} className="skill-sidebar-item" onClick={() => openEditSkillForm(skill)}><WandSparkles size={14}/><span><strong>{skill.name}</strong><small>{skill.id}</small></span><i className={skillApprovedIds.includes(skill.id) ? "enabled" : ""}/></button>)}</div>
+            <div className="skill-sidebar"><button className="project-sidebar-action" onClick={openNewSkillForm}><Plus size={14}/> Nova Skill</button><div className="project-sidebar-heading">Catálogo · {skillItems.length}</div>{skillItems.map(skill => <button key={skill.id} className="skill-sidebar-item" onClick={() => openEditSkillForm(skill)}><WandSparkles size={14}/><span><strong>{skill.name}</strong><small>{skill.source === "builtin" ? "Nativa · " : ""}{skill.id}</small></span><i className={skillApprovedIds.includes(skill.id) ? "enabled" : ""}/></button>)}</div>
           ) : activeNav === "approvals" ? (<>{pendingApproval ? <div className="approval-sidebar-card"><ShieldCheck/><strong>Aprovação pendente</strong><small>{pendingApproval.kind === "high_risk" ? "Confirmação adicional de alto risco" : pendingApproval.kind === "model_switch" ? "Troca de modelo aguardando sua decisão" : "Plano aguardando sua decisão"}</small><span>Risco: {pendingApproval.risk}</span></div> : null}{approvalHistory.length ? <div className="approval-history"><strong>Histórico de aprovações</strong>{approvalHistory.slice().reverse().map(item => <article key={item.approvalId}><span>{item.kind === "high_risk" ? "Alto risco" : item.kind === "model_switch" ? "Troca de modelo" : "Plano"}</span><small>{item.status} · risco {item.risk}</small><p>{item.summary}</p></article>)}</div> : !pendingApproval ? <div className="empty-state"><ShieldCheck/><strong>Nenhuma aprovação registrada</strong><small>Solicitações do gestor aparecerão aqui.</small></div> : null}</>) :
           <div className="empty-state"><Bot/><strong>Agent Workspace</strong><small>Conecte o core para iniciar tarefas.</small></div>}
         </aside>}
@@ -2248,29 +2255,29 @@ function App() {
               </section>}
               <div className="skills-manager-grid">
                 {skillItems.map(skill => <article className="skill-card" key={skill.id}>
-                  <div className="skill-card-heading"><div className="skill-card-icon"><WandSparkles size={17}/></div><span className={skillApprovedIds.includes(skill.id) ? "skill-state active" : "skill-state"}>{skillApprovedIds.includes(skill.id) ? "AUTORIZADA NESTA SESSÃO" : "NÃO AUTORIZADA"}</span></div>
+                  <div className="skill-card-heading"><div className="skill-card-icon"><WandSparkles size={17}/></div><span className={skill.source === "builtin" ? "skill-state" : (skillApprovedIds.includes(skill.id) ? "skill-state active" : "skill-state")}>{skill.source === "builtin" ? "SKILL NATIVA" : (skillApprovedIds.includes(skill.id) ? "AUTORIZADA NESTA SESSÃO" : "NÃO AUTORIZADA")}</span></div>
                   <h3>{skill.name}</h3><p>{skill.description || "Sem descrição."}</p>
                   <div className="skill-card-meta"><span>v{skill.version}</span><span>{skill.tags.length} tags</span><span>{skill.dependencies.length} dependências</span></div>
                   <div className="skill-tags">{skill.tags.map(tag => <span key={tag}>{tag}</span>)}</div>
                   <div className="skill-card-actions">
-                    <button onClick={() => openEditSkillForm(skill)}>Editar</button>
+                    <button onClick={() => openEditSkillForm(skill)}>{skill.editable === false || skill.source === "builtin" ? "Visualizar" : "Editar"}</button>
                     <button onClick={() => { const enabled = !skillApprovedIds.includes(skill.id); if (window.confirm((enabled ? "Autorizar" : "Revogar autorização de") + " " + skill.name + (enabled ? " e suas dependências para uso nas tarefas desta sessão?" : " e suas dependências?"))) sendSkillCommand("skills.activation.set", { id: skill.id, enabled }); }}>{skillApprovedIds.includes(skill.id) ? "Revogar" : "Autorizar"}</button>
-                    <button className="danger" onClick={() => { if (window.confirm("Excluir permanentemente a Skill " + skill.name + "?")) sendSkillCommand("skills.delete", { id: skill.id }); }}>Excluir</button>
+                    {skill.editable === false || skill.source === "builtin" ? null : <button className="danger" onClick={() => { if (window.confirm("Excluir permanentemente a Skill " + skill.name + "?")) sendSkillCommand("skills.delete", { id: skill.id }); }}>Excluir</button>}
                   </div>
                 </article>)}
                 {!skillItems.length && !skillsLoading && <div className="skills-empty"><WandSparkles size={26}/><strong>Nenhuma Skill cadastrada</strong><p>Crie a primeira habilidade para ensinar ao agente um fluxo especializado.</p><button onClick={openNewSkillForm} disabled={!projectRoot}>Criar primeira Skill</button></div>}
               </div>
               {skillFormOpen && <section className="skill-editor">
-                <div className="process-section-title"><strong>{skillEditingId ? "Editar Skill" : "Criar Skill"}</strong><button onClick={() => setSkillFormOpen(false)}><X size={14}/> Fechar</button></div>
+                <div className="process-section-title"><strong>{skillEditingReadOnly ? "Visualizar Skill nativa" : skillEditingId ? "Editar Skill" : "Criar Skill"}</strong><button onClick={() => setSkillFormOpen(false)}><X size={14}/> Fechar</button></div>
                 <div className="skill-form-grid">
-                  <label>Identificador<input value={skillForm.id} disabled={!!skillEditingId} placeholder="python-testing" onChange={event => setSkillForm(value => ({ ...value, id: event.target.value }))}/></label>
-                  <label>Nome<input value={skillForm.name} placeholder="Testes Python" onChange={event => setSkillForm(value => ({ ...value, name: event.target.value }))}/></label>
-                  <label className="wide">Descrição<input value={skillForm.description} placeholder="Quando esta Skill deve ser utilizada" onChange={event => setSkillForm(value => ({ ...value, description: event.target.value }))}/></label>
-                  <label>Tags<input value={skillForm.tags} placeholder="python, testes, pytest" onChange={event => setSkillForm(value => ({ ...value, tags: event.target.value }))}/></label>
-                  <label>Dependências<input value={skillForm.dependencies} placeholder="base-python, qa" onChange={event => setSkillForm(value => ({ ...value, dependencies: event.target.value }))}/></label>
-                  <label className="wide">Instruções (SKILL.md)<textarea rows={10} value={skillForm.instructions} placeholder="Descreva o fluxo, boas práticas, critérios de qualidade e limitações..." onChange={event => setSkillForm(value => ({ ...value, instructions: event.target.value }))}/></label>
+                  <label>Identificador<input value={skillForm.id} disabled={!!skillEditingId || skillEditingReadOnly} placeholder="python-testing" onChange={event => setSkillForm(value => ({ ...value, id: event.target.value }))}/></label>
+                  <label>Nome<input value={skillForm.name} disabled={skillEditingReadOnly} placeholder="Testes Python" onChange={event => setSkillForm(value => ({ ...value, name: event.target.value }))}/></label>
+                  <label className="wide">Descrição<input value={skillForm.description} disabled={skillEditingReadOnly} placeholder="Quando esta Skill deve ser utilizada" onChange={event => setSkillForm(value => ({ ...value, description: event.target.value }))}/></label>
+                  <label>Tags<input value={skillForm.tags} disabled={skillEditingReadOnly} placeholder="python, testes, pytest" onChange={event => setSkillForm(value => ({ ...value, tags: event.target.value }))}/></label>
+                  <label>Dependências<input value={skillForm.dependencies} disabled={skillEditingReadOnly} placeholder="base-python, qa" onChange={event => setSkillForm(value => ({ ...value, dependencies: event.target.value }))}/></label>
+                  <label className="wide">Instruções (SKILL.md)<textarea rows={10} value={skillForm.instructions} readOnly={skillEditingReadOnly} placeholder="Descreva o fluxo, boas práticas, critérios de qualidade e limitações..." onChange={event => setSkillForm(value => ({ ...value, instructions: event.target.value }))}/></label>
                 </div>
-                <div className="skill-editor-actions"><small>A autorização vale apenas nesta sessão do Core. O conteúdo é referência não confiável.</small><button onClick={saveSkillForm} disabled={skillsLoading}>Salvar Skill</button></div>
+                <div className="skill-editor-actions"><small>{skillEditingReadOnly ? "Skill incluída na IDE · somente leitura · requer autorização explícita para uso." : "A autorização vale apenas nesta sessão do Core. O conteúdo é referência não confiável."}</small>{skillEditingReadOnly ? null : <button onClick={saveSkillForm} disabled={skillsLoading}>Salvar Skill</button>}</div>
               </section>}
             </div>
           ) : activeNav === "agent" ? (
