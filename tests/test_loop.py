@@ -759,6 +759,11 @@ def test_specialist_reassignment_rejects_non_failed_or_unknown_subtask():
         _validate_specialist_reassignment(
             state, board, {"approved": True, "subtask_id": "sub-1", "role": "debugger"}
         )
+    board.get("sub-1").status = SubtaskStatus.FAILED
+    with pytest.raises(Exception, match="unsupported role"):
+        _validate_specialist_reassignment(
+            state, board, {"approved": True, "subtask_id": "sub-1", "role": "superuser"}
+        )
 
 
 def test_task_board_reassignment_preserves_cursor_but_clears_failed_result():
