@@ -149,16 +149,16 @@ def _is_explicit_file_mutation_request(message: str) -> bool:
     if not isinstance(message, str) or not message.strip():
         return False
     normalized = message.casefold()
-    if re.search(r"^\\s*(?:como|por que|porque|qual|o que|me explique|explique|me diga|quero saber)\\b", normalized):
+    if re.search(r"^\s*(?:como|por que|porque|qual|o que|me explique|explique|me diga|quero saber)\b", normalized):
         return False
     action = re.search(
-        r"\\b(?:coloque|colocar|adicione|adicionar|insira|inserir|modifique|modificar|"
+        r"\b(?:coloque|colocar|adicione|adicionar|insira|inserir|modifique|modificar|"
         r"altere|alterar|edite|editar|substitua|substituir|escreva|escrever|"
-        r"crie|criar|remova|remover|apague|apagar|append|write|modify|update|replace|create|delete)\\b",
+        r"crie|criar|remova|remover|apague|apagar|append|write|modify|update|replace|create|delete)\b",
         normalized,
     )
     file_reference = re.search(
-        r"\\b(?:arquivo|file)\\s+`?((?:[\\w.-]+[\\/])*[\\w.-]+\\.[a-z0-9_-]{1,10})",
+        r"\b(?:arquivo|file)\s+`?((?:[\w.-]+[\/])*[\w.-]+\.[a-z0-9_-]{1,10})",
         message,
         re.IGNORECASE,
     )
