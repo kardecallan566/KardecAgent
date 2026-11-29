@@ -447,3 +447,29 @@ def test_ollama_reports_execution_history_compaction_and_strips_internal_flags(m
         not {"kardecagent_ephemeral", "kardecagent_context_source", "kardecagent_canonical"}.intersection(item)
         for item in prepared
     )
+
+
+
+def test_ollama_client_requests_json_mode_for_structured_plan(monkeypatch):
+    calls = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"message": {"role": "assistant", "content": '{"summary":"x"}'}}
+
+    def fake_post(url, **kwargs):
+        calls["payload"] = kwargs["json"]
+        return FakeResponse()
+
+    monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
+    client = OllamaClient()
+    response = client.chat([
+        {"role": "system", "content": "KARDECAGENT_TOOL_JSON Return only a JSON object."},
+        {"role": "user", "content": "Create a plan."},
+    ])
+
+    assert response.content == '{"summary":"x"}'
+    assert calls["payload"]["format"] == "json"
