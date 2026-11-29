@@ -629,3 +629,60 @@ def test_empty_model_response_uses_approved_single_file_plan_fallback(tmp_path: 
     assert plan is not None
     assert "calculadora.py" in plan.summary
     assert any(event.event_type == "plan_fallback_created" for event in state.events)
+
+
+def test_deterministic_plan_resolves_file_from_recent_user_history():
+    plan = _deterministic_simple_file_plan(
+        "quero que você altere esse código para virar uma calculadora simples",
+        conversation_history=[
+            {"role": "user", "content": "oque tem dentro do arquivo loucura.py?"},
+            {"role": "assistant", "content": "O arquivo contém a = 5+5"},
+        ],
+    )
+    assert plan is not None
+    assert "loucura.py" in plan.summary
+    assert "Inspecionar" in plan.steps[0]
+    assert "reler o arquivo" in plan.steps[1]
+
+
+def test_deterministic_plan_resolves_referential_edit_from_active_editor():
+    plan = _deterministic_simple_file_plan(
+        "altere esse código para virar uma calculadora",
+        active_editor_context={"path": "src/loucura.py", "content": "a = 5 + 5", "dirty": False},
+    )
+    assert plan is not None
+    assert "src/loucura.py" in plan.summary
+
+
+def test_single_file_edit_skips_model_planning_and_preserves_approval_gate(tmp_path: Path):
+    class ContextLimitedLLM:
+        model = "lfm3:latest"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise RuntimeError(
+                "Ollama model 'qwen2.5-coder:3b' has insufficient safe output-token headroom "
+                "(0 tokens; prompt=9675, working_limit=4096)."
+            )
+
+    loop = AgentLoop(ContextLimitedLLM(), Settings(max_iterations=2))
+    state = TaskState(
+        "quero que você altere esse código para virar uma calculadora simples",
+        str(tmp_path),
+    )
+    plan = loop._create_plan(
+        tmp_path,
+        state.task,
+        state,
+        conversation_history=[
+            {"role": "user", "content": "oque tem dentro do arquivo loucura.py?"},
+        ],
+    )
+    assert plan is not None
+    assert "loucura.py" in plan.summary
+    assert any(
+        event.event_type == "plan_fallback_created"
+        and event.data.get("planning_mode") == "deterministic_single_file"
+        and event.data.get("requires_user_approval") is True
+        for event in state.events
+    )
+    assert not any(event.event_type == "plan_response" for event in state.events)
