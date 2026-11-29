@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from kardecagent.agent.loop import AgentLoop
+from kardecagent.agent.loop import AgentLoop, _deterministic_simple_file_plan
 from kardecagent.agent.plan import ExecutionPlan, PlanTracker
 from kardecagent.agent.recovery import RecoveryResult
 from kardecagent.agent.state import TaskState, TaskStatus
@@ -584,3 +584,48 @@ def test_integrated_review_does_not_correct_scope_expansion_findings(tmp_path: P
     assert state.status is TaskStatus.FAILED
     assert correction_calls == []
     assert any(event.event_type == "integrated_review_correction_blocked" for event in state.events)
+
+
+
+def test_deterministic_plan_fallback_handles_explicit_single_file_create():
+    plan = _deterministic_simple_file_plan(
+        "crie um arquivo chamado calculadora.py e coloque o código da calculadora dentro dele"
+    )
+    assert plan is not None
+    assert "calculadora.py" in plan.summary
+    assert len(plan.steps) == 2
+    assert "calculadora.py" in plan.steps[0]
+    assert "calculadora.py" in plan.steps[1]
+    assert any("aprovação" in risk for risk in plan.risks)
+
+
+def test_deterministic_plan_fallback_handles_single_file_edit():
+    plan = _deterministic_simple_file_plan(
+        "substitua o conteúdo do arquivo loucura.py por uma calculadora"
+    )
+    assert plan is not None
+    assert "loucura.py" in plan.summary
+    assert plan.steps[0].startswith("Atualizar loucura.py")
+
+
+def test_deterministic_plan_fallback_rejects_general_or_multi_file_requests():
+    assert _deterministic_simple_file_plan("crie um plano de implementação para o projeto") is None
+    assert _deterministic_simple_file_plan("refatore toda a aplicação e altere vários arquivos") is None
+
+
+def test_empty_model_response_uses_approved_single_file_plan_fallback(tmp_path: Path):
+    class EmptyPlanningLLM:
+        model = "lfm3:latest"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise RuntimeError("Ollama model 'lfm3:latest' returned an empty response (done_reason=length).")
+
+    loop = AgentLoop(EmptyPlanningLLM(), Settings(max_iterations=2))
+    state = TaskState(
+        "crie um arquivo chamado calculadora.py e coloque o código da calculadora dentro dele",
+        str(tmp_path),
+    )
+    plan = loop._create_plan(tmp_path, state.task, state)
+    assert plan is not None
+    assert "calculadora.py" in plan.summary
+    assert any(event.event_type == "plan_fallback_created" for event in state.events)
