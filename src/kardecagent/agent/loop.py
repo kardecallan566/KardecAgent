@@ -277,6 +277,7 @@ class AgentLoop:
             verification=(verification_event.data.get("verification") if verification_event else None),
             review=(review_event.data.get("review") if review_event else None),
             board=board,
+            workspace_root=state.project_root,
         )
         state.record(
             "execution_report",
