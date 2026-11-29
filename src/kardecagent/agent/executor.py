@@ -249,7 +249,23 @@ class AgentExecutor:
             {"role": "user", "content": json.dumps(payload, ensure_ascii=False, default=str)},
         ]
         for _ in range(2):
-            response = self.llm.chat(messages)
+            try:
+                response = self.llm.chat(messages)
+            except Exception as exc:
+                return {
+                    "status": "findings",
+                    "summary": "Independent reviewer was unavailable; completion is blocked.",
+                    "findings": [{
+                        "severity": "high",
+                        "category": "review_unavailable",
+                        "message": "The independent review call could not be completed.",
+                        "evidence": type(exc).__name__ + ": " + str(exc)[:500],
+                        "rationale": "A missing review result cannot authorize task completion.",
+                        "recommendation": "Restore local model availability and resume the approved task.",
+                        "path": None,
+                        "line": None,
+                    }],
+                }
             try:
                 review = parse_independent_review(response.content).as_dict()
                 if allowed_scope is not None:
@@ -847,7 +863,9 @@ class AgentExecutor:
         no_progress_count = 0
         no_progress_limit = 3
         verification_failure_count = 0
-        independent_review_attempts = 0
+        independent_review_attempts = sum(
+            1 for event in state.events if event.event_type == "independent_review"
+        )
         verification_repair_mode = False
         protocol_escalation_attempted = False
 
