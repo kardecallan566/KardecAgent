@@ -22,6 +22,7 @@ from .plan import ExecutionPlan
 from .recovery import RecoveryManager
 from .retry_policy import RetryPolicy
 from .specialist_handoff import SpecialistHandoff, SpecialistOutcome
+from .failure_routing import SpecialistFailureRouter
 from .state import TaskStatus
 from ..tasks import Subtask, SubtaskManager, TaskBoard, SubtaskStatus
 
@@ -375,6 +376,15 @@ class Orchestrator:
                             diagnostic=result.diagnostic,
                             resume_step=result.resume_step,
                             board=board.as_dict(),
+                        )
+                        route = SpecialistFailureRouter.recommend(
+                            result.diagnostic, current_role=subtask.role
+                        )
+                        parent_state.record(
+                            "specialist_failure_route_recommended",
+                            "A specialist role was recommended for triage; no reassignment or model change was performed.",
+                            subtask_id=subtask.id,
+                            recommendation=route.as_dict(),
                         )
                         prior_retries = sum(
                             1 for event in parent_state.events
