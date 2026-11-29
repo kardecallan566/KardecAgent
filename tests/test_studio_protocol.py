@@ -954,7 +954,7 @@ def test_chat_failed_includes_classified_recovery_guidance_for_empty_model_respo
         "command_id": "chat-empty-model",
         "payload": {"message": "oi"},
     }
-    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\\n"))
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
     output = io.StringIO()
     monkeypatch.setattr(studio_protocol.sys, "stdout", output)
 
