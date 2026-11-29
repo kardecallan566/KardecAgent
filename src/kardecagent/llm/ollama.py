@@ -74,6 +74,10 @@ class OllamaClient:
         # Some local model templates return HTTP 200 with an empty body when
         # constrained JSON mode is unsupported or incompatible. Retry once
         # without the provider-side format constraint, preserving the prompt.
+        empty_length_observed = False
+        if not content.strip():
+            initial_reason = data.get("done_reason") or message.get("done_reason") or "unknown"
+            empty_length_observed = str(initial_reason).casefold() == "length"
         if not content.strip() and payload.get("format") == "json":
             retry_payload = dict(payload)
             retry_payload.pop("format", None)
@@ -91,7 +95,7 @@ class OllamaClient:
         length_retry = None
         if not content.strip():
             done_reason = data.get("done_reason") or message.get("done_reason") or "unknown"
-            if str(done_reason).casefold() == "length":
+            if empty_length_observed or str(done_reason).casefold() == "length":
                 # Retry exactly once on the same model and same prepared prompt.
                 # The larger generation budget is bounded by measured context
                 # headroom and a conservative fraction of the model working limit.
