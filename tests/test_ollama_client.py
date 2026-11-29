@@ -475,3 +475,94 @@ def test_ollama_client_requests_json_mode_for_structured_plan(monkeypatch):
 
     assert response.content == '{"summary":"x"}'
     assert calls["payload"]["format"] == "json"
+
+
+
+def test_ollama_json_mode_retries_once_without_format_after_empty_response(monkeypatch):
+    payloads = []
+
+    class FakeResponse:
+        def __init__(self, content):
+            self.content = content
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"message": {"role": "assistant", "content": self.content}}
+
+    def fake_post(url, **kwargs):
+        payloads.append(kwargs["json"])
+        return FakeResponse("" if len(payloads) == 1 else '{"summary":"ok"}')
+
+    client = OllamaClient()
+    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+        "output_reserve": 512, "context_window": None, "working_limit": 512,
+    }))
+    monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
+
+    response = client.chat([
+        {"role": "system", "content": "KARDECAGENT_TOOL_JSON Return JSON."},
+        {"role": "user", "content": "Create a plan."},
+    ])
+
+    assert response.content == '{"summary":"ok"}'
+    assert payloads[0]["format"] == "json"
+    assert "format" not in payloads[1]
+
+
+def test_ollama_chat_with_tools_falls_back_to_json_protocol_on_empty_native_result(monkeypatch):
+    payloads = []
+
+    class FakeResponse:
+        def __init__(self, data):
+            self.data = data
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.data
+
+    def fake_post(url, **kwargs):
+        payloads.append(kwargs["json"])
+        if "tools" in kwargs["json"]:
+            return FakeResponse({"message": {"role": "assistant", "content": ""}})
+        return FakeResponse({"message": {
+            "role": "assistant",
+            "content": '{"tool":"list_files","arguments":{"limit":10},"plan_step":1}',
+        }})
+
+    client = OllamaClient()
+    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+        "output_reserve": 512, "context_window": None, "working_limit": 512,
+    }))
+    monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
+
+    response = client.chat_with_tools(
+        [{"role": "system", "content": "KARDECAGENT_TOOL_JSON Return a JSON tool action."}],
+        [{"type": "function", "function": {"name": "list_files", "parameters": {"type": "object"}}}],
+    )
+
+    assert response.content.startswith('{"tool":"list_files"')
+    assert "tools" in payloads[0]
+    assert "tools" not in payloads[1]
+
+
+def test_ollama_chat_reports_empty_model_response_with_model_and_done_reason(monkeypatch):
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"done_reason": "length", "message": {"role": "assistant", "content": ""}}
+
+    client = OllamaClient(model="lfm3:latest")
+    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+        "output_reserve": 512, "context_window": None, "working_limit": 512,
+    }))
+    monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", lambda *args, **kwargs: FakeResponse())
+
+    import pytest
+    with pytest.raises(RuntimeError, match="lfm3:latest.*done_reason=length"):
+        client.chat([{"role": "user", "content": "Hello"}])
