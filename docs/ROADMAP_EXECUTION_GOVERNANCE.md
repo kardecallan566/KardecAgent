@@ -279,3 +279,12 @@ Subtask execution now receives an immutable typed handoff containing its special
 ### M3 approval-gated specialist failure routing (incremental)
 
 Classified subtask failures now produce a deterministic specialist-role recommendation (for example, verification to tester, tool execution to debugger, context exhaustion to planner). The recommendation is journaled for coordinator/UI review. This is advisory only: it does not reassign the task, switch the local model, activate Skills, retry, or change permissions. Any future reassignment requires a separate explicit user approval flow. Studio approval/resume integration and real Ollama failure validation remain open.
+
+
+### M3/M4 reliable single-file editing and evidence-grounded chat confirmations
+
+A clearly scoped one-file edit now uses a deterministic inspect/edit/read-back plan instead of spending a model call on a predictable planning envelope. The target path is resolved from the current instruction, the active editor when the request is referential, or the most recent user turn that explicitly named one file. The deterministic path still goes through the existing plan-approval gate and does not write files or grant permissions.
+
+The Studio runtime also retains a bounded in-memory summary of recent task outcomes. Follow-up questions such as "então conseguiu?" are answered from the task status and append-only execution events, not from a free-form model response. A file edit is only reported as verified when the journal contains a file-change event followed by a later read_file result for that same path. Failed or incomplete tasks are never described as successful. These outcomes are process-local; after a runtime restart, the assistant conservatively says it cannot confirm unless a durable task record is explicitly loaded.
+
+This increment addresses the observed planner context exhaustion for simple edits and the false-success conversational response. It does not claim that every local model can reliably produce valid tool calls: the existing tool schema, approval gates, bounded recovery, scope checks, and post-write verification remain authoritative. End-to-end Studio testing with LFM3 and smaller local models remains an exit criterion.
