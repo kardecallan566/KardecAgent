@@ -123,3 +123,31 @@ def test_catalog_limit_is_enforced(tmp_path):
         (catalog.root / f"entry-{index}").mkdir()
     with pytest.raises(SkillError, match="limit"):
         catalog.discover()
+
+
+def test_bundled_native_skills_are_discovered_without_project_packages(tmp_path):
+    catalog = SkillCatalog(tmp_path)
+    available = {item["id"]: item for item in catalog.list_available()}
+    assert {
+        "project-analysis", "safe-file-editing", "python-engineering",
+        "frontend-engineering", "testing-debugging", "git-workflow",
+        "security-review",
+    }.issubset(available)
+    assert available["python-engineering"]["source"] == "builtin"
+    assert available["python-engineering"]["editable"] is False
+    assert available["python-engineering"]["requires_approval"] is True
+
+
+def test_bundled_native_skill_requires_approval_and_loads_dependency_chain(tmp_path):
+    catalog = SkillCatalog(tmp_path)
+    with pytest.raises(SkillError, match="explicit user approval"):
+        catalog.load("python-engineering")
+    loaded = catalog.load("python-engineering", approved=True)
+    assert [item.manifest.id for item in loaded] == ["safe-file-editing", "python-engineering"]
+    assert all("untrusted reference material" in item.prompt_section() for item in loaded)
+
+
+def test_project_skill_cannot_shadow_bundled_native_skill(tmp_path):
+    add_skill(tmp_path, "python-engineering")
+    with pytest.raises(SkillError, match="cannot shadow a bundled native skill"):
+        SkillCatalog(tmp_path).discover()
