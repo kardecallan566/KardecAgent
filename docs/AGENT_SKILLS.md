@@ -34,6 +34,29 @@ Loaded text is always marked as untrusted reference material and cannot override
 the agent's system, developer, or user instructions. Discovery reads metadata;
 instruction bodies are read only when a skill is explicitly loaded.
 
+## Bundled native skills
+
+The IDE distribution includes a read-only native catalog under
+`src/kardecagent/native_skills/<skill-id>/`. These packages are included in
+Python distributions through setuptools package data and are merged with the
+workspace catalog at runtime.
+
+Initial native packages:
+
+- `project-analysis`: repository mapping and evidence-first architecture discovery.
+- `safe-file-editing`: bounded file creation and editing with read-back verification.
+- `python-engineering`: Python implementation and compatibility guidance.
+- `frontend-engineering`: accessible, responsive UI engineering.
+- `testing-debugging`: hypothesis-driven debugging and loop prevention.
+- `git-workflow`: small, auditable Git changes and review workflow.
+- `security-review`: trust boundaries, filesystem, command and permission review.
+
+Native packages are marked with `source=builtin` and `editable=false` in the
+Studio catalog. They cannot be shadowed, overwritten, or deleted by workspace
+skills. Workspace skills may depend on native skills. Native skills still
+require explicit session approval; bundled status does not grant tool
+permissions, bypass approval, or make their instructions trusted.
+
 ## Studio manager and approval lifecycle
 
 The Studio's Skills view sends bounded JSONL commands to the already workspace-bound Core:
