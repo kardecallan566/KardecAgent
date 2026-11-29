@@ -1,0 +1,21 @@
+{
+  "id": "safe-file-editing",
+  "name": "Edição segura de arquivos",
+  "description": "Executa alterações mínimas, rastreáveis e verificadas em arquivos do workspace.",
+  "version": "1.0.0",
+  "tags": [
+    "arquivo",
+    "arquivos",
+    "file",
+    "files",
+    "editar",
+    "edição",
+    "edit",
+    "create",
+    "criar",
+    "modificar",
+    "refactor",
+    "patch"
+  ],
+  "dependencies": []
+}
