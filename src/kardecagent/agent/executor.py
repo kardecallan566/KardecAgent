@@ -34,6 +34,7 @@ from .independent_review import (
     IndependentReviewError, independent_review_instructions, parse_independent_review,
 )
 from .state import TaskState, TaskStatus
+from .role_context import build_shared_task_context, build_role_handoff
 from .telemetry import extract_model_usage, process_metrics
 from .tools_schema import GIT_MUTATING_TOOLS, ToolCallError, parse_tool_call, tool_definitions, tool_instructions
 from .verification import evaluate_completion_evidence, summarize_check_results
@@ -233,7 +234,16 @@ class AgentExecutor:
                 "findings": [],
                 "review_mode": "no_workspace_changes",
             }
+        shared_context = build_shared_task_context(
+            task,
+            root,
+            plan,
+            state,
+            recipient_role="reviewer",
+            approved_scope=allowed_scope,
+        )
         payload = {
+            "shared_task_context": shared_context.as_dict(),
             "task": task,
             "approved_plan": plan.as_dict(),
             "changed_files": list(changed_files.values()),
@@ -268,6 +278,12 @@ class AgentExecutor:
                 }
             try:
                 review = parse_independent_review(response.content).as_dict()
+                review["role_handoff"] = build_role_handoff(
+                    shared_context,
+                    from_role="reviewer",
+                    outcome=review["status"],
+                    output=review,
+                ).as_dict()
                 if allowed_scope is not None:
                     for finding in review["findings"]:
                         path = finding.get("path")
