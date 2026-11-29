@@ -558,7 +558,8 @@ class Orchestrator:
                             elif event.event_type in {
                                 "model_request_started", "model_response_received",
                                 "model_request_failed", "tool_started", "tool_result",
-                                "tool_error",
+                                "tool_error", "file_change", "integrity_change",
+                                "plan_step_completed", "verification", "verification_failed",
                             }:
                                 parent_state.record(
                                     event.event_type,
