@@ -10,6 +10,111 @@ def _latest_event(state, event_type: str) -> dict[str, Any] | None:
     return None
 
 
+def _normalize_criteria_evidence(state) -> list[dict[str, Any]]:
+    evidence: list[dict[str, Any]] = []
+    for event in state.events:
+        if event.event_type != "completed":
+            continue
+        for item in event.data.get("criteria_evidence", []):
+            if isinstance(item, str):
+                evidence.append({"criterion": None, "evidence": item.strip()})
+            elif isinstance(item, dict):
+                criterion = item.get("criterion")
+                value = item.get("evidence")
+                evidence.append({
+                    "criterion": criterion.strip() if isinstance(criterion, str) else None,
+                    "evidence": value.strip() if isinstance(value, str) else None,
+                })
+    return evidence
+
+
+def _reconcile_completion(plan, state, completed_steps, criteria_evidence,
+                          verification, review, board_complete) -> dict[str, Any]:
+    reasons: list[str] = []
+    expected_steps = list(getattr(plan, "steps", []) or []) if plan is not None else []
+    completed_step_numbers = {
+        item.get("step") for item in completed_steps
+        if type(item.get("step")) is int and item["step"] > 0
+    }
+    missing_steps = [
+        index for index in range(1, len(expected_steps) + 1)
+        if index not in completed_step_numbers
+    ]
+
+    expected_criteria = [
+        str(item).strip() for item in (getattr(plan, "completion_criteria", []) or [])
+        if str(item).strip()
+    ] if plan is not None else []
+    evidence_by_criterion: dict[str, list[str]] = {}
+    malformed_evidence = 0
+    for item in criteria_evidence:
+        criterion, evidence = item.get("criterion"), item.get("evidence")
+        if not isinstance(criterion, str) or not criterion.strip() or not isinstance(evidence, str) or not evidence.strip():
+            malformed_evidence += 1
+            continue
+        evidence_by_criterion.setdefault(criterion.strip().casefold(), []).append(evidence.strip())
+    missing_criteria = [
+        criterion for criterion in expected_criteria
+        if len(evidence_by_criterion.get(criterion.casefold(), [])) != 1
+    ]
+    unexpected_criteria = [
+        criterion for criterion in evidence_by_criterion
+        if criterion not in {value.casefold() for value in expected_criteria}
+    ]
+    duplicate_criteria = [
+        criterion for criterion, values in evidence_by_criterion.items()
+        if len(values) > 1
+    ]
+
+    verification_passed = isinstance(verification, dict) and verification.get("verified") is True
+    review_passed = (
+        isinstance(review, dict)
+        and review.get("status") == "pass"
+        and not review.get("findings")
+    )
+
+    if state.status.value == "completed":
+        if plan is None:
+            reasons.append("approved_plan_missing")
+        if missing_steps:
+            reasons.append("plan_steps_missing_completion_events")
+        if not expected_criteria:
+            reasons.append("completion_criteria_missing")
+        if missing_criteria:
+            reasons.append("completion_criteria_missing_or_ambiguous_evidence")
+        if malformed_evidence:
+            reasons.append("malformed_completion_evidence")
+        if unexpected_criteria:
+            reasons.append("evidence_for_unapproved_criteria")
+        if duplicate_criteria:
+            reasons.append("duplicate_completion_criteria_evidence")
+        if not verification_passed:
+            reasons.append("verification_not_passed")
+        if not review_passed:
+            reasons.append("independent_review_not_passed")
+        if board_complete is False:
+            reasons.append("subtask_board_incomplete")
+
+    return {
+        "completion_consistent": state.status.value != "completed" or not reasons,
+        "blocking_reasons": reasons,
+        "approved_plan_available": plan is not None,
+        "planned_steps_total": len(expected_steps),
+        "completed_step_numbers": sorted(completed_step_numbers),
+        "missing_step_numbers": missing_steps,
+        "completion_criteria_total": len(expected_criteria),
+        "completion_criteria_evidence_count": len(criteria_evidence),
+        "missing_criteria": missing_criteria,
+        "unexpected_criteria": unexpected_criteria,
+        "duplicate_criteria": duplicate_criteria,
+        "malformed_evidence_count": malformed_evidence,
+        "verification_passed": verification_passed if verification is not None else None,
+        "independent_review_status": review.get("status") if isinstance(review, dict) else None,
+        "independent_review_passed": review_passed if review is not None else None,
+        "subtask_board_complete": board_complete,
+    }
+
+
 def build_execution_report(
     task: str,
     plan,
@@ -47,18 +152,7 @@ def build_execution_report(
         for event in state.events
         if event.event_type in {"plan_step_completed", "review_correction_plan_step_completed"}
     ]
-    criteria_evidence = []
-    for event in state.events:
-        if event.event_type != "completed":
-            continue
-        for item in event.data.get("criteria_evidence", []):
-            if isinstance(item, str):
-                criteria_evidence.append({"criterion": None, "evidence": item})
-            elif isinstance(item, dict):
-                criteria_evidence.append({
-                    "criterion": item.get("criterion"),
-                    "evidence": item.get("evidence"),
-                })
+    criteria_evidence = _normalize_criteria_evidence(state)
 
     checks = verification.get("checks", []) if isinstance(verification, dict) else []
     model_events = [
@@ -85,27 +179,13 @@ def build_execution_report(
     board_complete = (
         board.completed if board is not None and hasattr(board, "completed") else None
     )
-    review_status = review.get("status") if isinstance(review, dict) else None
-    verified = bool(verification.get("verified")) if isinstance(verification, dict) else None
-    reconciliation = {
-        "plan_available": plan is not None,
-        "completed_step_events": len(completed_steps),
-        "completion_criteria_evidence_count": len(criteria_evidence),
-        "subtask_board_complete": board_complete,
-        "verification_passed": verified,
-        "independent_review_status": review_status,
-        "completion_consistent": (
-            state.status.value != "completed"
-            or (
-                verified is True
-                and review_status == "pass"
-                and board_complete in {True, None}
-            )
-        ),
-    }
+    reconciliation = _reconcile_completion(
+        plan, state, completed_steps, criteria_evidence,
+        verification, review, board_complete,
+    )
 
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "task": task,
         "status": state.status.value,
         "plan": plan.as_dict() if plan is not None else None,
@@ -113,6 +193,7 @@ def build_execution_report(
         "completion_criteria_evidence": criteria_evidence,
         "changed_files": sorted(changed_files.values(), key=lambda item: item.get("path", "")),
         "verification": verification,
+        "verification_checks": checks,
         "independent_review": review,
         "subtask_board": board_data,
         "reconciliation": reconciliation,
