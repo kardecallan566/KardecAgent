@@ -116,8 +116,8 @@ def _bounded_chat_history(
     history: list,
     *,
     max_messages: int = 8,
-    max_total_chars: int = 6000,
-    max_message_chars: int = 1500,
+    max_total_chars: int = 700,
+    max_message_chars: int = 350,
 ) -> list[dict[str, str]]:
     """Keep only recent, valid turns within a strict character budget."""
     if not isinstance(history, list):
