@@ -908,6 +908,8 @@ def test_simple_chat_does_not_scan_or_attach_workspace_snapshot(monkeypatch, tmp
 
     assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
     messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    failures = [item for item in messages if item["type"] == "chat.failed"]
+    assert not failures, f"Chat falhou inesperadamente: {failures}"
     answer = next(item for item in messages if item["type"] == "assistant.response")
     assert answer["payload"]["message"] == "Olá! Como posso ajudar?"
 
