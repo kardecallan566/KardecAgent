@@ -650,3 +650,48 @@ def test_ollama_chat_does_not_retry_empty_non_length_response(monkeypatch):
     with pytest.raises(RuntimeError, match="done_reason=stop"):
         client.chat([{"role": "user", "content": "oi"}])
     assert len(calls) == 1
+
+
+def test_ollama_chat_with_tools_rejects_malformed_native_arguments(monkeypatch):
+    import pytest
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"message": {"tool_calls": [{
+                "function": {"name": "read_file", "arguments": "{not-json"},
+            }]}}
+
+    client = OllamaClient()
+    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+        "output_reserve": 512, "context_window": None, "working_limit": 512,
+    }))
+    monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", lambda *args, **kwargs: FakeResponse())
+
+    with pytest.raises(RuntimeError, match="arguments are not valid JSON"):
+        client.chat_with_tools([{"role": "user", "content": "inspect"}], [])
+
+
+def test_ollama_chat_with_tools_rejects_multiple_native_actions(monkeypatch):
+    import pytest
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"message": {"tool_calls": [
+                {"function": {"name": "read_file", "arguments": {"path": "a.py"}}},
+                {"function": {"name": "write_file", "arguments": {"path": "b.py", "content": "x"}}},
+            ]}}
+
+    client = OllamaClient()
+    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+        "output_reserve": 512, "context_window": None, "working_limit": 512,
+    }))
+    monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", lambda *args, **kwargs: FakeResponse())
+
+    with pytest.raises(RuntimeError, match="exactly one action"):
+        client.chat_with_tools([{"role": "user", "content": "inspect"}], [])
