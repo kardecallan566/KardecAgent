@@ -980,3 +980,65 @@ def test_chat_failed_includes_classified_recovery_guidance_for_empty_model_respo
     assert failure["payload"]["failure_diagnostic"]["recovery_strategy"] == "stop_and_report_empty_model_output"
     assert "não repita o mesmo pedido indefinidamente" in failure["payload"]["failure_diagnostic"]["recovery_guidance"]
     assert "Orientação de recuperação" in failure["payload"]["message"]
+
+
+def test_chat_completion_confirmation_reports_failed_task_without_claiming_success():
+    reply = studio_protocol._task_confirmation_reply(
+        "então conseguiu?",
+        [{
+            "instruction": "alterar loucura.py para calculadora",
+            "status": "failed",
+            "changed_paths": [],
+            "readback_paths": [],
+        }],
+    )
+    assert reply is not None
+    assert reply.startswith("Não.")
+    assert "failed" in reply
+    assert "não posso afirmar" in reply
+
+
+def test_chat_completion_confirmation_requires_post_write_readback():
+    completed_without_readback = studio_protocol._task_confirmation_reply(
+        "então conseguiu?",
+        [{
+            "instruction": "alterar loucura.py",
+            "status": "completed",
+            "changed_paths": ["loucura.py"],
+            "readback_paths": [],
+        }],
+    )
+    assert completed_without_readback is not None
+    assert "não encontrei leitura posterior" in completed_without_readback
+
+    completed_with_readback = studio_protocol._task_confirmation_reply(
+        "então conseguiu?",
+        [{
+            "instruction": "alterar loucura.py",
+            "status": "completed",
+            "changed_paths": ["loucura.py"],
+            "readback_paths": ["loucura.py"],
+        }],
+    )
+    assert completed_with_readback is not None
+    assert completed_with_readback.startswith("Sim.")
+    assert "loucura.py" in completed_with_readback
+
+
+def test_task_outcome_ignores_readback_that_happened_before_write():
+    state = SimpleNamespace(
+        status=SimpleNamespace(value="completed"),
+        events=[
+            SimpleNamespace(
+                event_type="tool_result", sequence=1,
+                data={"tool": "read_file", "path": "loucura.py"},
+            ),
+            SimpleNamespace(
+                event_type="file_change", sequence=2,
+                data={"files": [{"path": "loucura.py"}]},
+            ),
+        ],
+    )
+    outcome = studio_protocol._task_outcome_from_state("alterar loucura.py", state)
+    assert outcome["changed_paths"] == ["loucura.py"]
+    assert outcome["readback_paths"] == []
