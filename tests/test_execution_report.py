@@ -135,3 +135,33 @@ def test_workspace_reconciliation_rejects_path_escape(tmp_path):
     report = build_execution_report("implement feature", plan, state, board=board, workspace_root=tmp_path)
     assert report["workspace_reconciliation"]["verified"] is False
     assert "workspace_path_unverifiable" in report["reconciliation"]["blocking_reasons"]
+
+
+def test_completed_report_aggregates_subtask_evidence_from_parent_journal(tmp_path):
+    plan, state, _ = _completed_state(tmp_path)
+    board_data = {
+        "completed": True,
+        "subtasks": [{"id": "unit-a", "title": "Implement unit A", "status": "completed",
+                      "plan_steps": [1], "evidence": ["unit A tests passed"]}],
+    }
+    state.record("subtask_completed", "Subtask completed.", subtask_id="unit-a",
+                 plan_steps=[1], evidence=["unit A tests passed"])
+    board = SimpleNamespace(completed=True, as_dict=lambda: board_data)
+    report = build_execution_report("implement feature", plan, state, board=board)
+    assert report["subtask_evidence"]["consistent"] is True
+    assert report["subtask_evidence"]["items"][0]["journal_event_present"] is True
+    assert report["subtask_evidence"]["items"][0]["board_evidence_matches_journal"] is True
+
+
+def test_completed_report_blocks_subtask_without_durable_matching_evidence(tmp_path):
+    plan, state, _ = _completed_state(tmp_path)
+    board_data = {
+        "completed": True,
+        "subtasks": [{"id": "unit-a", "title": "Implement unit A", "status": "completed",
+                      "plan_steps": [1], "evidence": ["claimed success"]}],
+    }
+    board = SimpleNamespace(completed=True, as_dict=lambda: board_data)
+    report = build_execution_report("implement feature", plan, state, board=board)
+    assert report["subtask_evidence"]["consistent"] is False
+    assert report["reconciliation"]["completion_consistent"] is False
+    assert "subtask_evidence_missing_or_inconsistent" in report["reconciliation"]["blocking_reasons"]
