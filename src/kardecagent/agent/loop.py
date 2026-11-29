@@ -532,12 +532,22 @@ class AgentLoop:
                         "User declined the selected skills; execution continues without them.",
                         skill_ids=list(skill_preparation.candidate_ids),
                     )
-                elif skill_preparation.approval_status == "approved":
+                elif skill_preparation.approval_status in {"approved", "partially_approved"}:
                     state.record(
                         "skills_loaded",
                         "Approved skills were loaded as untrusted reference instructions.",
                         skill_ids=list(skill_preparation.loaded_ids),
+                        approval_status=skill_preparation.approval_status,
                     )
+                    if skill_preparation.approval_status == "partially_approved":
+                        state.record(
+                            "skill_approval_partial",
+                            "Some relevant skills were not authorized and were excluded from the task context.",
+                            skipped_skill_ids=[
+                                item for item in skill_preparation.candidate_ids
+                                if item not in skill_preparation.loaded_ids
+                            ],
+                        )
             else:
                 unmatched_terms = sorted(SkillOrchestrator._tokens(task))
                 if unmatched_terms:
