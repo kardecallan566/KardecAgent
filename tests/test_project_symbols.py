@@ -27,7 +27,7 @@ def test_symbol_index_extracts_definitions_imports_and_references(tmp_path):
     assert "AccountService" in names
     assert "AccountService.load_user" in names
     assert result["indexed_files"] == 2
-    assert result["symbol_count"] == 3
+    assert result["symbol_count"] == 4
     assert any(item["path"] == "app/services.py" and item["name"] == "User" for item in result["references"])
 
 
