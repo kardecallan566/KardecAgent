@@ -794,6 +794,10 @@ def test_literal_file_microtask_completes_without_model_inference(tmp_path: Path
         and event.data["verification"]["checks"][0]["kind"] == "file_readback"
         for event in state.events
     )
+    report_event = next(event for event in state.events if event.event_type == "execution_report")
+    assert report_event.data["report"]["reconciliation"]["completion_consistent"] is True
+    assert report_event.data["report"]["reconciliation"]["review_required"] is False
+
 
 
 def test_literal_file_microtask_does_not_write_without_plan_approval(tmp_path: Path):
