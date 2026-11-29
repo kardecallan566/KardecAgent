@@ -784,7 +784,7 @@ def test_literal_file_microtask_completes_without_model_inference(tmp_path: Path
     )
 
     assert state.status is TaskStatus.COMPLETED
-    assert target.read_text(encoding="utf-8") == 'print(\\'antes\\')\nprint("kardec")\n'
+    assert target.read_text(encoding="utf-8") == "print('antes')\\nprint(\"kardec\")\\n"
     completed = [event for event in state.events if event.event_type == "deterministic_microtask_completed"]
     assert len(completed) == 1
     assert completed[0].data["model_inference_used"] is False
