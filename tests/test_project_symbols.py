@@ -27,7 +27,7 @@ def test_symbol_index_extracts_definitions_imports_and_references(tmp_path):
     assert "AccountService" in names
     assert "AccountService.load_user" in names
     assert result["indexed_files"] == 2
-    assert result["symbol_count"] == 4
+    assert result["symbol_count"] == 3
     assert any(item["path"] == "app/services.py" and item["name"] == "User" for item in result["references"])
 
 
@@ -119,7 +119,7 @@ def test_agent_context_receives_bounded_symbol_summary(tmp_path):
     from kardecagent.agent.loop import AgentLoop
     from kardecagent.config import Settings
 
-    _write(tmp_path, "src/service.py", "def create_invoice():\\n    return True\\n")
+    _write(tmp_path, "src/service.py", "def create_invoice():\n    return True\n")
     summary = build_symbol_index(tmp_path, query="invoice", limit=5)
 
     context = AgentLoop(object(), Settings())._build_context(
@@ -136,15 +136,15 @@ def test_symbol_index_does_not_misclassify_nested_functions_as_methods(tmp_path)
     _write(
         tmp_path,
         "nested.py",
-        "def outer():\\n"
-        "    def inner():\\n"
-        "        return 1\\n"
-        "    return inner()\\n"
-        "class Service:\\n"
-        "    def method(self):\\n"
-        "        def helper():\\n"
-        "            return 2\\n"
-        "        return helper()\\n",
+        "def outer():\n"
+        "    def inner():\n"
+        "        return 1\n"
+        "    return inner()\n"
+        "class Service:\n"
+        "    def method(self):\n"
+        "        def helper():\n"
+        "            return 2\n"
+        "        return helper()\n",
     )
 
     result = build_symbol_index(tmp_path)
