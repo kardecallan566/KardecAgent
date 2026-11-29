@@ -1156,6 +1156,8 @@ class AgentLoop:
                         "path": path,
                         "sha256_before": before_fingerprint["sha256"],
                         "sha256_after": after_fingerprint["sha256"],
+                        "exists_before": True,
+                        "exists_after": True,
                         "tool": "append_file",
                         "plan_step": 2,
                         "subtask": False,
@@ -1199,6 +1201,16 @@ class AgentLoop:
                 "The requested literal line is present in the target file.",
                 verification=verification, changed_paths=[] if already_present else [path],
                 readback_paths=[path], model_inference_used=False,
+                criteria_evidence=[
+                    {
+                        "criterion": plan.completion_criteria[0],
+                        "evidence": f"Read-back confirmed the exact line in {path}.",
+                    },
+                    {
+                        "criterion": plan.completion_criteria[1],
+                        "evidence": f"UTF-8 read-back completed; SHA-256: {after_fingerprint['sha256']}.",
+                    },
+                ],
             )
             state.record(
                 "deterministic_microtask_completed",
