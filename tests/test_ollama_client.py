@@ -695,3 +695,51 @@ def test_ollama_chat_with_tools_rejects_multiple_native_actions(monkeypatch):
 
     with pytest.raises(RuntimeError, match="exactly one action"):
         client.chat_with_tools([{"role": "user", "content": "inspect"}], [])
+
+
+def test_chat_adapts_output_reserve_to_measured_prompt_headroom(monkeypatch):
+    calls = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"message": {"role": "assistant", "content": "oi"}}
+
+    client = OllamaClient(model="lfm3:latest")
+    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+        "output_reserve": 1024,
+        "effective_output_reserve": 384,
+        "prompt_tokens": 3000,
+        "working_limit": 4096,
+        "context_window": None,
+    }))
+
+    def fake_post(url, **kwargs):
+        calls["payload"] = kwargs["json"]
+        return FakeResponse()
+
+    monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
+    response = client.chat([{"role": "user", "content": "oi"}])
+
+    assert response.content == "oi"
+    assert calls["payload"]["options"]["num_predict"] == 384
+
+
+def test_chat_fails_before_request_when_safe_output_headroom_is_too_small(monkeypatch):
+    client = OllamaClient(model="lfm3:latest")
+    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+        "output_reserve": 1024,
+        "effective_output_reserve": 12,
+        "prompt_tokens": 4000,
+        "working_limit": 4096,
+    }))
+    monkeypatch.setattr(
+        "kardecagent.llm.ollama.httpx.post",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not call Ollama")),
+    )
+
+    import pytest
+    with pytest.raises(RuntimeError, match="insufficient safe output-token headroom"):
+        client.chat([{"role": "user", "content": "oi"}])
