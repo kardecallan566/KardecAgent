@@ -21,6 +21,7 @@ from .loop import AgentLoop
 from .plan import ExecutionPlan
 from .recovery import RecoveryManager
 from .retry_policy import RetryPolicy
+from .specialist_handoff import SpecialistHandoff, SpecialistOutcome
 from .state import TaskStatus
 from ..tasks import Subtask, SubtaskManager, TaskBoard, SubtaskStatus
 
@@ -50,6 +51,7 @@ class SubtaskExecutionResult:
     evidence: list[str]
     resume_step: int = 1
     diagnostic: dict | None = None
+    specialist_outcome: dict | None = None
 
 class Orchestrator:
     """Decomposes approved plans and runs scoped subtasks on consented model clients."""
@@ -584,6 +586,14 @@ class Orchestrator:
                 return SubtaskExecutionResult(
                     subtask.id, "failed", message, [], diagnostic=diagnostic
                 )
+            handoff = SpecialistHandoff.build(parent_task, parent_plan, subtask, board)
+            if parent_state is not None:
+                with self._progress_lock:
+                    parent_state.record(
+                        "specialist_handoff_created",
+                        "Typed specialist handoff created within the approved plan and declared scope.",
+                        handoff=handoff.as_dict(),
+                    )
             subplan = self._subtask_plan(parent_plan, subtask)
             from .state import TaskState
             state = TaskState(
@@ -654,6 +664,7 @@ class Orchestrator:
                     "parent_plan": parent_plan.as_dict(),
                     "subtask": subtask.as_dict(),
                     "specialist_role": subtask.role,
+                    "specialist_handoff": handoff.as_dict(),
                     "skill_prompt_sections": combined_skill_sections,
                 },
                 allowed_scope=subtask.scope,
@@ -804,10 +815,22 @@ class Orchestrator:
                     fallback_message=summary,
                 ).as_dict()
                 summary = summary + " Diagnostic: " + diagnostic["message"]
+            outcome = SpecialistOutcome.validate(
+                handoff, subtask_id=subtask.id, status=result_state.status.value,
+                summary=summary, evidence=evidence[-10:],
+            )
+            if parent_state is not None:
+                with self._progress_lock:
+                    parent_state.record(
+                        "specialist_handoff_returned",
+                        "Specialist returned a typed outcome for coordinator reconciliation.",
+                        outcome=outcome.as_dict(),
+                    )
             return SubtaskExecutionResult(
                 subtask.id, result_state.status.value, summary, evidence[-10:],
                 resume_step=result_state.active_plan_step,
                 diagnostic=diagnostic,
+                specialist_outcome=outcome.as_dict(),
             )
 
         return self.execute_sequentially(
