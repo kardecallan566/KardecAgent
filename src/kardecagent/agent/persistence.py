@@ -129,9 +129,12 @@ class TaskJournal:
         return records
 
     def _validate_record(self, record: dict, line_number: int, previous: dict | None) -> None:
+        if not isinstance(record, dict):
+            raise PersistenceError(f"journal record must be an object at line {line_number}")
         if record.get("version") != self.VERSION:
             raise PersistenceError(f"unsupported journal version at line {line_number}")
-        if int(record["sequence"]) != line_number:
+        sequence = record.get("sequence")
+        if type(sequence) is not int or sequence != line_number:
             raise PersistenceError(f"journal sequence mismatch at line {line_number}")
         expected_previous = previous["checksum"] if previous else ""
         if record.get("previous_checksum", "") != expected_previous:
@@ -139,13 +142,29 @@ class TaskJournal:
         supplied = record.get("checksum")
         unsigned = dict(record)
         unsigned.pop("checksum", None)
-        if supplied != hashlib.sha256(self._canonical(unsigned)).hexdigest():
+        if not isinstance(supplied, str) or supplied != hashlib.sha256(self._canonical(unsigned)).hexdigest():
             raise PersistenceError(f"journal checksum mismatch at line {line_number}")
-        event = record["event"]
-        if int(event["sequence"]) != line_number:
+        event = record.get("event")
+        if not isinstance(event, dict):
+            raise PersistenceError(f"journal event must be an object at line {line_number}")
+        if type(event.get("sequence")) is not int or event["sequence"] != line_number:
             raise PersistenceError(f"journal event sequence mismatch at line {line_number}")
-        if not record.get("task"):
+        if type(event.get("iteration")) is not int or event["iteration"] < 0:
+            raise PersistenceError(f"journal event iteration is invalid at line {line_number}")
+        if not isinstance(event.get("event_type"), str) or not event["event_type"].strip():
+            raise PersistenceError(f"journal event type is invalid at line {line_number}")
+        if not isinstance(event.get("message"), str):
+            raise PersistenceError(f"journal event message is invalid at line {line_number}")
+        if not isinstance(event.get("data", {}), dict):
+            raise PersistenceError(f"journal event data is invalid at line {line_number}")
+        if type(record.get("iteration")) is not int or record["iteration"] < 0:
+            raise PersistenceError(f"journal iteration is invalid at line {line_number}")
+        if not isinstance(record.get("task"), str) or not record["task"].strip():
             raise PersistenceError(f"journal task missing at line {line_number}")
+        try:
+            TaskStatus(record.get("status"))
+        except (TypeError, ValueError) as exc:
+            raise PersistenceError(f"journal status is invalid at line {line_number}") from exc
 
     def _truncate_to_valid_lines(self, lines: list[bytes], records: list[dict]) -> None:
         valid_bytes = b"".join(lines[:len(records)])
@@ -435,20 +454,60 @@ class TaskStore:
 def _board_from_dict(payload: dict | None) -> TaskBoard | None:
     if payload is None:
         return None
+    if not isinstance(payload, dict) or not isinstance(payload.get("subtasks"), list):
+        raise PersistenceError("persisted subtask board must contain a subtasks list")
+
+    def string_list(value, field_name: str) -> tuple[str, ...]:
+        if not isinstance(value, list) or any(
+            not isinstance(item, str) or not item.strip() for item in value
+        ):
+            raise PersistenceError(f"persisted subtask {field_name} must be a list of non-empty strings")
+        return tuple(item.strip() for item in value)
+
     board = TaskBoard()
-    for item in payload.get("subtasks", []):
+    for item in payload["subtasks"]:
+        if not isinstance(item, dict):
+            raise PersistenceError("persisted subtask entry must be an object")
+        for field_name in ("id", "title", "objective"):
+            value = item.get(field_name)
+            if not isinstance(value, str) or not value.strip():
+                raise PersistenceError(f"persisted subtask {field_name} is invalid")
+        plan_steps = item.get("plan_steps", [])
+        if not isinstance(plan_steps, list) or any(
+            type(step) is not int or step < 1 for step in plan_steps
+        ):
+            raise PersistenceError("persisted subtask plan_steps must contain positive integers")
+        iterations = item.get("iterations", 0)
+        current_step = item.get("current_step", 1)
+        if type(iterations) is not int or iterations < 0:
+            raise PersistenceError("persisted subtask iterations must be a non-negative integer")
+        if type(current_step) is not int or current_step < 1:
+            raise PersistenceError("persisted subtask current_step must be a positive integer")
+        try:
+            status = SubtaskStatus(item.get("status", "pending"))
+        except (TypeError, ValueError) as exc:
+            raise PersistenceError("persisted subtask status is invalid") from exc
+        role = item.get("role", "developer")
+        if not isinstance(role, str) or not role.strip():
+            raise PersistenceError("persisted subtask role is invalid")
+        result = item.get("result")
+        if result is not None and not isinstance(result, str):
+            raise PersistenceError("persisted subtask result must be text or null")
+        evidence = string_list(item.get("evidence", []), "evidence")
         board.add(Subtask(
-            id=item["id"], title=item["title"], objective=item["objective"],
-            role=item.get("role", "developer"),
-            scope=tuple(item.get("scope", [])),
-            dependencies=tuple(item.get("dependencies", [])),
-            completion_criteria=tuple(item.get("completion_criteria", [])),
-            plan_steps=tuple(item.get("plan_steps", [])),
-            status=SubtaskStatus(item.get("status", "pending")),
-            result=item.get("result"),
-            evidence=list(item.get("evidence", [])),
-            iterations=int(item.get("iterations", 0)),
-            current_step=max(1, int(item.get("current_step", 1))),
+            id=item["id"].strip(),
+            title=item["title"].strip(),
+            objective=item["objective"].strip(),
+            role=role,
+            scope=string_list(item.get("scope", []), "scope"),
+            dependencies=string_list(item.get("dependencies", []), "dependencies"),
+            completion_criteria=string_list(item.get("completion_criteria", []), "completion_criteria"),
+            plan_steps=tuple(plan_steps),
+            status=status,
+            result=result,
+            evidence=list(evidence),
+            iterations=iterations,
+            current_step=current_step,
         ))
     return board
 
