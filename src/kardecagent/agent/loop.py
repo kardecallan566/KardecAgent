@@ -780,11 +780,37 @@ class AgentLoop:
             "Adaptive Intelligence evaluated task complexity after plan approval.",
             assessment=adaptive_assessment.as_dict(),
         )
-        deterministic_single_file = any(
-            event.event_type == "plan_fallback_created"
+        deterministic_single_file_event = next((
+            event for event in reversed(state.events)
+            if event.event_type == "plan_fallback_created"
             and event.data.get("planning_mode") == "deterministic_single_file"
-            for event in state.events
-        )
+        ), None)
+        deterministic_single_file = deterministic_single_file_event is not None
+        if deterministic_single_file:
+            target_path = deterministic_single_file_event.data.get("target_path")
+            # A one-file operation has a fixed inspect/edit/read-back workflow.
+            # Do not burden a small local model with unrelated project inventory,
+            # symbol maps, conversation history, or skill catalogs.
+            context = {
+                "task": task,
+                "project": context.get("project", {}),
+                "project_files": [target_path] if isinstance(target_path, str) and target_path else [],
+                "project_map": {
+                    "total_files": inventory.get("total_files", 0),
+                    "truncated": False,
+                },
+            }
+            state.record(
+                "small_model_context_compacted",
+                "Optional project context was excluded for a deterministic single-file operation.",
+                mode="single_file_minimal",
+                target_path=target_path,
+                excluded_sources=[
+                    "conversation_history", "project_symbols", "project_memory",
+                    "project_brief", "active_editor", "available_skills",
+                ],
+                preserved_sources=["task", "project", "target_file", "approved_plan", "execution_policy"],
+            )
         if not deterministic_single_file and orchestrator.should_decompose(
             plan, root, assessment=adaptive_assessment,
             project_file_count=inventory["total_files"],
