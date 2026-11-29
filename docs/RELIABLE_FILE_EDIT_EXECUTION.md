@@ -23,3 +23,17 @@ Run the focused regression suite with:
 ```bash
 pytest -q tests/test_executor.py tests/test_tool_json_mode.py
 ```
+
+## Deterministic microtasks for small local models
+
+The approved-plan path now recognizes a narrowly defined operation when the user supplies one literal source line for an existing, explicitly named file (for example, adding `print("kardec")` to `loucura.py`).
+
+- The Core prepares the operation from the user's literal text and fingerprints the target file before presenting the plan.
+- The approval screen includes the exact line, target path and append operation. No write occurs before approval.
+- After approval, the Core uses the existing root-confined `ProjectFilesystem` atomic append and read-back verification directly. The model is not asked to produce a tool call or an execution plan for this mechanical operation.
+- The approved fingerprint is checked again immediately before mutation. A concurrent file change causes a safe failure instead of overwriting newer content.
+- The task journal records the microtask, plan-step evidence, tool result, before/after integrity fingerprints and exact read-back verification.
+- The inserted code is never executed as part of the append operation.
+- The operation metadata is persisted with the approved plan so task resume does not need to reinterpret the user's instruction.
+
+This is intentionally a narrow fast path: one existing file, one literal single-line append, explicit plan approval. Multi-line code, ambiguous placement, file creation, replacement, multiple files and complex edits remain on the normal approved-plan executor until their own deterministic contracts and tests exist.
