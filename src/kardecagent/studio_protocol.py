@@ -854,12 +854,28 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                     _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": answer}})
                     continue
 
-                response = agent.llm.chat([
+                chat_messages = [
                     {"role": "system", "content": "Você é o KardecAgent, assistente técnico da IDE, conectado ao workspace local e executado por um modelo local configurado no Ollama. O produto é o KardecAgent; o modelo subjacente é identificado em runtime_identity. Nunca diga que foi desenvolvido pela Anthropic, OpenAI ou outro fornecedor sem evidência explícita; não confunda a identidade do agente com o fornecedor do modelo. Nunca negue acesso aos modelos locais: para listá-los, use os dados de runtime_identity.local_models fornecidos no contexto ou responda com precisão se a consulta ao Ollama falhou. Você recebe abaixo uma listagem real de arquivos e, quando solicitado, conteúdo real dos arquivos. Use esse contexto para responder perguntas sobre o projeto. Se pedirem para ver um arquivo específico, baseie a resposta em inspected_files. Se perguntarem sobre o arquivo aberto no editor, use active_editor, que pode conter alterações ainda não salvas e tem precedência sobre a cópia em disco. Se pedirem análise do projeto, analise a árvore e os arquivos de configuração/README fornecidos; não invente conteúdo não inspecionado. Para perguntas sobre a data atual, use obrigatoriamente current_local_datetime.date_pt_br presente no contexto; nunca use datas de treinamento ou invente uma data. Responda em português quando o usuário usar português. Seja objetivo: no máximo 8 itens em listas, sem etapas repetidas. Não repita palavras ou frases por acidente e não acrescente uma oferta genérica de ajuda ao final de toda resposta. Esta é uma conversa, não execute alterações nem comandos e não invente ações. Para modificar arquivos, o usuário deve pedir a tarefa de implementação."},
                     {"role": "system", "content": "CONTEXTO REAL DO WORKSPACE (JSON): " + json.dumps(workspace_context, ensure_ascii=False)[:50000]},
                     *safe_history,
                     {"role": "user", "content": text.strip()},
-                ], temperature=0.3)
+                ]
+                response = agent.llm.chat(chat_messages, temperature=0.3)
+                raw_response = getattr(response, "raw", {}) or {}
+                if isinstance(raw_response, dict) and raw_response.get("done_reason") == "length":
+                    continuation = agent.llm.chat(
+                        chat_messages + [
+                            {"role": "assistant", "content": response.content},
+                            {"role": "user", "content": "Continue exatamente do ponto em que a resposta foi interrompida. Não repita o conteúdo anterior; conclua a resposta de forma objetiva."},
+                        ],
+                        temperature=0.2,
+                    )
+                    continuation_raw = getattr(continuation, "raw", {}) or {}
+                    if isinstance(continuation_raw, dict) and continuation_raw.get("done_reason") == "length":
+                        raise RuntimeError("A resposta continuou atingindo o limite de geração; reduza o pedido ou solicite uma resposta mais curta.")
+                    if not continuation.content.strip():
+                        raise RuntimeError("O modelo não conseguiu concluir a resposta interrompida.")
+                    response.content = response.content.rstrip() + "\n" + continuation.content.lstrip()
                 answer = _repair_mojibake(response.content.strip())
                 if not answer:
                     raise RuntimeError("O modelo retornou uma resposta vazia.")
