@@ -358,3 +358,18 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Retomar somente subtarefa em falha, preservando cursor e dependências concluídas; limpar resultado/evidências da tentativa anterior para não mascarar a nova execução.
 - [ ] Validar fluxo ponta a ponta com reinicialização do Core, recuperação de workspace e modelos Ollama reais.
 - [ ] Validar a experiência com execução real usando Ollama e modelos locais pequenos.
+
+
+### M6 implementation notes — small-model deterministic file microtasks
+
+- [x] Route explicit chat file mutations through the approval-gated task pipeline.
+- [x] Compact optional execution context for deterministic single-file operations.
+- [x] Prepare a literal one-line append operation from explicit user-supplied source text.
+- [x] Include exact target path and source line in the approval plan.
+- [x] Persist the deterministic operation and its pre-approval file fingerprint.
+- [x] Apply the approved append through the root-confined atomic filesystem implementation.
+- [x] Reject concurrent file changes before mutation.
+- [x] Verify the exact UTF-8 file contents by reading the file back.
+- [x] Record microtask, plan-step, tool and integrity evidence without model inference.
+- [ ] Extend deterministic contracts to exact text replacement, bounded multi-line patches and safe file creation.
+- [ ] Validate real local-model behavior in Studio with LFM3 and Qwen 3.5 4B.
