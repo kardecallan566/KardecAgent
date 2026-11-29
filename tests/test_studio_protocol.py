@@ -895,7 +895,7 @@ def test_simple_chat_does_not_scan_or_attach_workspace_snapshot(monkeypatch, tmp
             assert '"workspace_context_included": false' in encoded
             assert '"project_files":' not in encoded
             assert '"inspected_files":' not in encoded
-            assert len(encoded) < 5000
+            assert len(encoded) < 12000
             return SimpleNamespace(content="Olá! Como posso ajudar?", raw={})
 
     class FakeAgent:
@@ -910,3 +910,27 @@ def test_simple_chat_does_not_scan_or_attach_workspace_snapshot(monkeypatch, tmp
     messages = [json.loads(line) for line in output.getvalue().splitlines()]
     answer = next(item for item in messages if item["type"] == "assistant.response")
     assert answer["payload"]["message"] == "Olá! Como posso ajudar?"
+
+
+def test_bounded_chat_history_limits_messages_and_total_characters():
+    history = []
+    for index in range(30):
+        history.append({"role": "user" if index % 2 == 0 else "assistant", "content": f"{index}:" + ("x" * 4000)})
+    bounded = studio_protocol._bounded_chat_history(history)
+    assert len(bounded) <= 8
+    assert sum(len(item["content"]) for item in bounded) <= 6000
+    assert bounded[-1]["content"].startswith("29:")
+    assert bounded[0]["role"] in {"user", "assistant"}
+
+
+def test_bounded_chat_history_ignores_invalid_items_and_preserves_recent_turns():
+    bounded = studio_protocol._bounded_chat_history([
+        {"role": "user", "content": "old"},
+        None,
+        {"role": "system", "content": "not a chat turn"},
+        {"role": "assistant", "content": "latest"},
+    ])
+    assert bounded == [
+        {"role": "user", "content": "old"},
+        {"role": "assistant", "content": "latest"},
+    ]
