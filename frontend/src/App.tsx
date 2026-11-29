@@ -45,6 +45,32 @@ type GitFileChange = { path: string; status: string; staged: boolean; unstaged: 
 type GitStatus = { is_repo: boolean; branch: string; ahead: number; behind: number; files: GitFileChange[]; truncated: boolean };
 type GitDiff = { staged: string; working: string };
 type RuntimeEventItem = { id: string; type: string; message: string; timestamp?: string; data?: Record<string, unknown> };
+type RuntimeFailureDiagnostic = { category: string; strategy: string; guidance: string };
+const FAILURE_CATEGORY_LABELS: Record<string, string> = {
+  model_context_exhausted: "Contexto insuficiente",
+  model_empty_response: "Resposta vazia do modelo",
+  model_output_truncated: "Geração interrompida",
+  tool_protocol: "Contrato de ferramenta inválido",
+  model_provider: "Falha do provedor",
+  model_protocol: "Falha de protocolo",
+  tool_execution: "Falha de ferramenta",
+  verification: "Falha na verificação",
+  recovery_conflict: "Conflito no workspace",
+  iteration_limit: "Limite de iterações",
+  plan: "Falha no planejamento",
+};
+function runtimeFailureDiagnostic(event: RuntimeEventItem): RuntimeFailureDiagnostic | null {
+  const raw = event.data?.failure_diagnostic;
+  if (!raw || typeof raw !== "object") return null;
+  const value = raw as Record<string, unknown>;
+  if (typeof value.category !== "string" || typeof value.recovery_strategy !== "string" || typeof value.recovery_guidance !== "string") return null;
+  return {
+    category: FAILURE_CATEGORY_LABELS[value.category] || value.category,
+    strategy: value.recovery_strategy,
+    guidance: value.recovery_guidance,
+  };
+}
+
 type RuntimeFileChange = {
   path: string; operation: string; status: string; change_kind: string;
   added_lines: number; removed_lines: number; diff: string | null;
@@ -2296,7 +2322,7 @@ function App() {
               {runtimeError && <div className="manager-runtime-error" role="alert">{runtimeError}</div>}
               <section className="manager-event-list">
                 <div className="process-section-title"><strong>Atividade do gestor</strong><span>{filteredEvents.length}/{runtimeEvents.length} eventos</span></div><input className="event-search" aria-label="Filtrar eventos" placeholder="Filtrar por tipo ou mensagem..." value={eventSearch} onChange={event => setEventSearch(event.target.value)} />
-                {runtimeEvents.length === 0 ? <p className="manager-no-events">As instruções recebidas e as atualizações do core aparecerão aqui.</p> : filteredEvents.slice().reverse().map(item => <div className="manager-event" key={item.id}><span>{item.type}</span><p>{item.message}</p></div>)}
+                {runtimeEvents.length === 0 ? <p className="manager-no-events">As instruções recebidas e as atualizações do core aparecerão aqui.</p> : filteredEvents.slice().reverse().map(item => <div className="manager-event" key={item.id}><span>{item.type}</span><p>{item.message}</p>{runtimeFailureDiagnostic(item) && <div className="manager-event-recovery"><strong>{runtimeFailureDiagnostic(item)!.category}</strong><small>{runtimeFailureDiagnostic(item)!.strategy}</small><p>{runtimeFailureDiagnostic(item)!.guidance}</p></div>}</div>)}
               </section>
               <div className="manager-inbox-note"><ShieldCheck size={15}/> Conversas são somente leitura; alterações no projeto exigem aprovação do plano.</div>
             </div>
