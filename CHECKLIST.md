@@ -115,7 +115,8 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [~] Reviewer findings (severity, category, evidence, rationale, recommendation and optional file/line provenance)
 - [~] Reviewer → coder feedback (one bounded correction/re-review cycle; unresolved findings block completion)
 - [~] Final verification (existing deterministic checks plus review gate; independent scope/evidence reconciliation remains)
-- [ ] Final report
+- [x] Final report contract: versioned report generated from the task journal with plan, completed steps, criteria evidence, changed files, checks, review, model/context/resource events.
+- [~] Final independent reconciliation: completed tasks are blocked as inconsistent when approved steps, criteria evidence, verification, review or required subtask completion are missing; workspace-state reconciliation and full runtime validation remain.
 
 ## M3 — Multi-Agent
 - [x] Planner role
