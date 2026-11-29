@@ -251,7 +251,8 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] P1 integration: Ollama model metadata, request assembly and task telemetry.
 - [x] P1 integration: model-scaled source budgets for ranked project paths, conversation history and skill metadata.
 - [x] P1 integration: token-aware execution-history compaction with canonical evidence preservation.
-- [ ] P1 verification: regression and synthetic large-context benchmarks.
+- [x] P1 integration: derive Ollama output-token reservation from measured prompt headroom and reject requests below the minimum safe generation budget.
+- [ ] P1 verification: validate adaptive output headroom against LFM3 and other small local models with regression and synthetic large-context benchmarks.
 
 - [x] P1 integration: Ollama `/api/show` context and parameter metadata with unknown-state fallback.
 - [x] P1 integration: per-request context measurement and bounded `num_ctx`/`num_predict` when metadata is authoritative.
