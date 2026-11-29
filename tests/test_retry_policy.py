@@ -284,4 +284,4 @@ def test_model_failure_classes_with_manual_recovery_strategies_are_never_blindly
             base_iteration_limit=8,
         )
         assert decision.allowed is False
-        assert "not retryable" in decision.reason
+        assert "not blindly retried" in decision.reason
