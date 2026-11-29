@@ -29,7 +29,8 @@ def _normalize_criteria_evidence(state) -> list[dict[str, Any]]:
 
 
 def _reconcile_completion(plan, state, completed_steps, criteria_evidence,
-                          verification, review, board_complete) -> dict[str, Any]:
+                          verification, review, board_complete,
+                          subtask_evidence_consistent=True) -> dict[str, Any]:
     reasons: list[str] = []
     expected_steps = list(getattr(plan, "steps", []) or []) if plan is not None else []
     completed_step_numbers = {
@@ -94,6 +95,8 @@ def _reconcile_completion(plan, state, completed_steps, criteria_evidence,
             reasons.append("independent_review_not_passed")
         if board_complete is False:
             reasons.append("subtask_board_incomplete")
+        if subtask_evidence_consistent is False:
+            reasons.append("subtask_evidence_missing_or_inconsistent")
 
     return {
         "completion_consistent": state.status.value != "completed" or not reasons,
@@ -164,6 +167,59 @@ def _reconcile_workspace_snapshot(state, workspace_root) -> dict[str, Any]:
     return {"available": True, "verified": not blockers, "files": results,
             "blocking_reasons": sorted(set(blockers))}
 
+
+def _aggregate_subtask_evidence(state, board_data) -> dict[str, Any]:
+    """Reconcile completed board entries with durable parent-journal evidence."""
+    if not isinstance(board_data, dict):
+        return {"available": False, "consistent": None, "items": [], "blocking_reasons": []}
+    board_items = board_data.get("subtasks", [])
+    if not isinstance(board_items, list):
+        return {"available": True, "consistent": False, "items": [],
+                "blocking_reasons": ["subtask_board_malformed"]}
+    completed_events: dict[str, dict[str, Any]] = {}
+    for event in state.events:
+        if event.event_type == "subtask_completed":
+            identifier = event.data.get("subtask_id")
+            if isinstance(identifier, str) and identifier.strip():
+                completed_events[identifier] = dict(event.data)
+    items, blockers = [], []
+    known_ids = set()
+    for item in board_items:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            blockers.append("subtask_board_malformed")
+            continue
+        identifier = item["id"]
+        known_ids.add(identifier)
+        if item.get("status") != "completed":
+            continue
+        event = completed_events.get(identifier)
+        event_evidence = event.get("evidence") if isinstance(event, dict) else None
+        board_evidence = item.get("evidence")
+        valid_event = isinstance(event_evidence, list) and bool(event_evidence) and all(
+            isinstance(value, str) and value.strip() for value in event_evidence
+        )
+        valid_board = isinstance(board_evidence, list) and bool(board_evidence) and all(
+            isinstance(value, str) and value.strip() for value in board_evidence
+        )
+        matched = valid_event and valid_board and event_evidence == board_evidence
+        if not matched:
+            blockers.append("subtask_evidence_missing_or_inconsistent")
+        items.append({
+            "subtask_id": identifier,
+            "title": item.get("title"),
+            "status": item.get("status"),
+            "plan_steps": list(item.get("plan_steps", [])) if isinstance(item.get("plan_steps"), list) else [],
+            "evidence": list(event_evidence) if valid_event else [],
+            "journal_event_present": isinstance(event, dict),
+            "board_evidence_matches_journal": bool(matched),
+        })
+    return {
+        "available": True,
+        "consistent": not blockers,
+        "items": items,
+        "blocking_reasons": sorted(set(blockers)),
+    }
+
 def build_execution_report(
     task: str,
     plan,
@@ -229,9 +285,11 @@ def build_execution_report(
     board_complete = (
         board.completed if board is not None and hasattr(board, "completed") else None
     )
+    subtask_evidence = _aggregate_subtask_evidence(state, board_data)
     reconciliation = _reconcile_completion(
         plan, state, completed_steps, criteria_evidence,
         verification, review, board_complete,
+        subtask_evidence_consistent=subtask_evidence.get("consistent"),
     )
     workspace_reconciliation = _reconcile_workspace_snapshot(state, workspace_root)
     if state.status.value == "completed" and workspace_reconciliation["available"] and not workspace_reconciliation["verified"]:
@@ -252,6 +310,7 @@ def build_execution_report(
         "verification_checks": checks,
         "independent_review": review,
         "subtask_board": board_data,
+        "subtask_evidence": subtask_evidence,
         "reconciliation": reconciliation,
         "workspace_reconciliation": workspace_reconciliation,
         "model_activity": model_events,
