@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from kardecagent.agent.loop import AgentLoop, _deterministic_simple_file_plan, _validate_specialist_reassignment
-from kardecagent.agent.plan import ExecutionPlan, PlanTracker
+from kardecagent.agent.loop import AgentLoop, _deterministic_literal_append_operation, _deterministic_simple_file_plan, _validate_specialist_reassignment
+from kardecagent.agent.plan import ExecutionPlan, PlanTracker, parse_plan
 from kardecagent.agent.recovery import RecoveryResult
 from kardecagent.agent.state import TaskState, TaskStatus
 from kardecagent.agent.tools_schema import ToolCall
@@ -722,6 +722,115 @@ def test_single_file_execution_uses_minimal_context_after_plan_approval(tmp_path
     assert len(compacted) == 1
     assert compacted[0].data["mode"] == "single_file_minimal"
     assert compacted[0].data["target_path"] == "loucura.py"
+
+
+def test_literal_append_microtask_prepares_exact_content_and_fingerprint(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("print('antes')\n", encoding="utf-8")
+
+    operation = _deterministic_literal_append_operation(
+        tmp_path,
+        'coloque dentro do arquivo loucura.py o seguinte comando print("kardec")',
+        "loucura.py",
+    )
+
+    assert operation is not None
+    assert operation["kind"] == "append_line"
+    assert operation["path"] == "loucura.py"
+    assert operation["line"] == 'print("kardec")'
+    assert operation["append_text"] == 'print("kardec")\n'
+    assert len(operation["expected_sha256"]) == 64
+
+
+def test_literal_append_microtask_rejects_multiline_and_missing_files(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("print('antes')\n", encoding="utf-8")
+    assert _deterministic_literal_append_operation(
+        tmp_path,
+        "adicione o seguinte comando print('a')\nprint('b')",
+        "loucura.py",
+    ) is None
+    assert _deterministic_literal_append_operation(
+        tmp_path, "adicione o comando print('a')", "missing.py"
+    ) is None
+
+
+def test_plan_roundtrip_preserves_deterministic_operation(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("print('antes')\n", encoding="utf-8")
+    loop = AgentLoop(FakeLLM([]), Settings(max_iterations=1))
+    state = TaskState("coloque dentro do arquivo loucura.py o comando print('kardec')", str(tmp_path))
+    plan = loop._create_plan(tmp_path, state.task, state)
+    assert plan is not None
+    restored = parse_plan(__import__("json").dumps(plan.as_dict(), ensure_ascii=False))
+    assert restored.deterministic_operation == plan.deterministic_operation
+
+
+def test_literal_file_microtask_completes_without_model_inference(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("print('antes')\n", encoding="utf-8")
+
+    class NoModelInference:
+        model = "lfm3:latest"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise AssertionError("A deterministic literal append must not call the model.")
+
+    loop = AgentLoop(NoModelInference(), Settings(max_iterations=1))
+    state = loop.run(
+        tmp_path,
+        'eu quero que voce coloque dentro do arquivo loucura.py o seguinte comando print("kardec")',
+        approval_callback=lambda _plan: True,
+    )
+
+    assert state.status is TaskStatus.COMPLETED
+    assert target.read_text(encoding="utf-8") == 'print(\\'antes\\')\nprint("kardec")\n'
+    completed = [event for event in state.events if event.event_type == "deterministic_microtask_completed"]
+    assert len(completed) == 1
+    assert completed[0].data["model_inference_used"] is False
+    assert completed[0].data["readback_verified"] is True
+    assert any(
+        event.event_type == "verification"
+        and event.data["verification"]["checks"][0]["kind"] == "file_readback"
+        for event in state.events
+    )
+
+
+def test_literal_file_microtask_does_not_write_without_plan_approval(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = "print('antes')\n"
+    target.write_text(original, encoding="utf-8")
+    loop = AgentLoop(FakeLLM([]), Settings(max_iterations=1))
+
+    state = loop.run(
+        tmp_path,
+        'coloque dentro do arquivo loucura.py o comando print("kardec")',
+        approval_callback=lambda _plan: False,
+    )
+
+    assert state.status is TaskStatus.FAILED
+    assert target.read_text(encoding="utf-8") == original
+    assert not any(event.event_type == "deterministic_microtask_started" for event in state.events)
+
+
+def test_literal_file_microtask_refuses_concurrent_file_changes(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("print('antes')\n", encoding="utf-8")
+    loop = AgentLoop(FakeLLM([]), Settings(max_iterations=1))
+
+    def approve_after_external_change(_plan):
+        target.write_text("print('alterado por fora')\n", encoding="utf-8")
+        return True
+
+    state = loop.run(
+        tmp_path,
+        'adicione dentro do arquivo loucura.py o comando print("kardec")',
+        approval_callback=approve_after_external_change,
+    )
+
+    assert state.status is TaskStatus.FAILED
+    assert target.read_text(encoding="utf-8") == "print('alterado por fora')\n"
+    assert any(event.event_type == "deterministic_microtask_failed" for event in state.events)
 
 
 def test_deterministic_single_file_plan_rejects_multiple_explicit_paths():
