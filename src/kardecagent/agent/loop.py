@@ -22,6 +22,7 @@ from .project_brief import build_project_brief, project_brief_instructions
 from .project_memory import ProjectMemoryStore
 from .skills import SkillCatalog, SkillError
 from .skill_orchestrator import SkillOrchestrator
+from .specialist_handoff import SPECIALIST_ROLES
 from .adaptive_intelligence import AdaptiveIntelligenceEngine
 from ..llm.cleaner import extract_json_payload
 from ..harness import load_registry
@@ -814,7 +815,7 @@ class AgentLoop:
         return result
 
     def resume(self, project_root: Path, task: str, *, event_callback=None,
-               model_switch_approval_callback=None) -> TaskState:
+               model_switch_approval_callback=None, specialist_reassignment: dict | None = None) -> TaskState:
         """Resume an approved persisted task without creating a new plan or approval gate."""
         root = project_root.resolve()
         setter = getattr(self.llm, "set_approval_callback", None)
@@ -825,6 +826,46 @@ class AgentLoop:
         state.event_callback = event_callback
         if state.status is TaskStatus.COMPLETED:
             return state
+
+        reassignment = None
+        if specialist_reassignment is not None:
+            if not isinstance(specialist_reassignment, dict) or specialist_reassignment.get("approved") is not True:
+                raise PersistenceError("specialist reassignment requires an explicit user approval.")
+            subtask_id = specialist_reassignment.get("subtask_id")
+            requested_role = specialist_reassignment.get("role")
+            if not isinstance(subtask_id, str) or not subtask_id.strip():
+                raise PersistenceError("specialist reassignment requires a subtask_id.")
+            if requested_role not in SPECIALIST_ROLES:
+                raise PersistenceError("specialist reassignment requested an unsupported role.")
+            if board is None or subtask_id not in board.subtasks:
+                raise PersistenceError("specialist reassignment does not match a persisted subtask.")
+            subtask = board.get(subtask_id)
+            if subtask.status.value != "failed":
+                raise PersistenceError("only a failed subtask can be reassigned.")
+            recommendation_event = next((
+                event for event in reversed(state.events)
+                if event.event_type == "specialist_failure_route_recommended"
+                and event.data.get("subtask_id") == subtask_id
+            ), None)
+            recommendation = (
+                recommendation_event.data.get("recommendation")
+                if recommendation_event is not None else None
+            )
+            if not isinstance(recommendation, dict):
+                raise PersistenceError("no persisted specialist recommendation exists for this subtask.")
+            if (
+                recommendation.get("requires_user_approval") is not True
+                or recommendation.get("automatic_reassignment") is not False
+                or recommendation.get("current_role") != subtask.role
+                or recommendation.get("suggested_role") != requested_role
+            ):
+                raise PersistenceError("specialist reassignment does not match the latest approved recommendation.")
+            reassignment = {
+                "subtask_id": subtask_id,
+                "previous_role": subtask.role,
+                "new_role": requested_role,
+                "recommendation_sequence": recommendation_event.sequence,
+            }
 
         if state.status is TaskStatus.RECOVERING:
             recovery = self.recovery.resume_pending_recovery(
@@ -854,6 +895,18 @@ class AgentLoop:
             state.transition(TaskStatus.RUNNING, reason="Persisted task had not started.")
         elif state.status is not TaskStatus.RUNNING and state.status is not TaskStatus.RESUMING:
             raise PersistenceError(f"cannot resume task from status {state.status.value}")
+
+        if reassignment is not None and board is not None:
+            board.reassign_failed(reassignment["subtask_id"], role=reassignment["new_role"])
+            state.record(
+                "specialist_reassignment_approved",
+                "User explicitly approved the recommended specialist reassignment before task resume.",
+                **reassignment,
+                user_approved=True,
+                model_switch_performed=False,
+                skill_activation_performed=False,
+            )
+            store.save(state, plan=plan, board=board, approved=True)
 
         state.record("resume_started", "Resuming previously approved persisted task.")
         if board is not None:
