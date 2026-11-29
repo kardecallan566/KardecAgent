@@ -982,7 +982,7 @@ function App() {
         const failureId = "chat-error-" + (message.command_id || crypto.randomUUID());
         setChatMessages(items => [...items, { id: failureId, role: "assistant" as const, text: failure, createdAt: new Date().toISOString(), status: "failed" as const }].slice(-100));
         setRuntimeError(null);
-        setRuntimeEvents(items => [...items, { id: failureId, type: "chat.failed", message: failure }].slice(-100));
+        setRuntimeEvents(items => [...items, { id: failureId, type: "chat.failed", message: failure, data: { failure_diagnostic: message.payload?.failure_diagnostic } }].slice(-100));
       } else if (message.type === "assistant.response") {
         const responseText = message.payload?.message || "Não consegui formular uma resposta para essa mensagem.";
         const responseId = "chat-" + (message.command_id || crypto.randomUUID());
