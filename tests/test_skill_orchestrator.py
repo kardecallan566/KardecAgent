@@ -43,7 +43,7 @@ def test_prepare_calls_approval_with_dependency_closure(tmp_path):
     result = SkillOrchestrator(SkillCatalog(tmp_path)).prepare(
         "python testing", approval_callback=lambda ids: approved.append(ids) or True
     )
-    assert approved == [("base", "python-tests")]
+    assert approved == [("base",), ("base", "python-tests")]
     assert result.loaded_ids == ("base", "python-tests")
     assert len(result.prompt_sections) == 2
 
@@ -66,3 +66,14 @@ def test_outcome_is_auditable(tmp_path):
         "skill_ids": ["python-tests"], "success": True,
         "approval_status": "approved", "evaluation": "verified_success",
     }
+
+
+def test_prepare_loads_approved_skill_even_when_other_candidates_are_not_approved(tmp_path):
+    add_skill(tmp_path, "python-tests", name="Python testing", tags=["python", "testing"])
+    result = SkillOrchestrator(SkillCatalog(tmp_path), max_skills=3).prepare(
+        "python tests",
+        approval_callback=lambda ids: ids == ("python-tests",),
+    )
+    assert "python-tests" in result.loaded_ids
+    assert result.approval_status == "partially_approved"
+    assert len(result.prompt_sections) == 1
