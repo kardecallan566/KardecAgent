@@ -1,12 +1,13 @@
 from pathlib import Path
 
-from kardecagent.agent.loop import AgentLoop, _deterministic_simple_file_plan
+from kardecagent.agent.loop import AgentLoop, _deterministic_simple_file_plan, _validate_specialist_reassignment
 from kardecagent.agent.plan import ExecutionPlan, PlanTracker
 from kardecagent.agent.recovery import RecoveryResult
 from kardecagent.agent.state import TaskState, TaskStatus
 from kardecagent.agent.tools_schema import ToolCall
 from kardecagent.config import Settings
 from kardecagent.llm.client import LLMResponse
+from kardecagent.tasks import Subtask, SubtaskStatus, TaskBoard
 
 
 class FakeLLM:
@@ -693,3 +694,79 @@ def test_deterministic_single_file_plan_rejects_multiple_explicit_paths():
     assert _deterministic_simple_file_plan(
         "altere os arquivos app.py e tests/test_app.py"
     ) is None
+
+
+def _failed_specialist_board():
+    board = TaskBoard()
+    board.add(Subtask(
+        id="sub-1", title="Implement API", objective="Implement API",
+        role="developer", scope=("src/api.py",), plan_steps=(1,),
+        status=SubtaskStatus.FAILED, current_step=2,
+    ))
+    return board
+
+
+def _specialist_recommendation_state():
+    state = TaskState("implement API", ".")
+    state.record(
+        "specialist_failure_route_recommended",
+        "A specialist role was recommended.",
+        subtask_id="sub-1",
+        recommendation={
+            "failure_category": "tool_execution",
+            "current_role": "developer",
+            "suggested_role": "debugger",
+            "requires_user_approval": True,
+            "automatic_reassignment": False,
+        },
+    )
+    return state
+
+
+def test_specialist_reassignment_requires_explicit_approval_and_exact_recommendation():
+    state = _specialist_recommendation_state()
+    board = _failed_specialist_board()
+    with pytest.raises(Exception, match="explicit user approval"):
+        _validate_specialist_reassignment(
+            state, board, {"subtask_id": "sub-1", "role": "debugger"}
+        )
+    with pytest.raises(Exception, match="does not match"):
+        _validate_specialist_reassignment(
+            state, board, {"approved": True, "subtask_id": "sub-1", "role": "tester"}
+        )
+    approved = _validate_specialist_reassignment(
+        state, board, {"approved": True, "subtask_id": "sub-1", "role": "debugger"}
+    )
+    assert approved == {
+        "subtask_id": "sub-1",
+        "previous_role": "developer",
+        "new_role": "debugger",
+        "recommendation_sequence": state.events[-1].sequence,
+    }
+
+
+def test_specialist_reassignment_rejects_non_failed_or_unknown_subtask():
+    state = _specialist_recommendation_state()
+    board = _failed_specialist_board()
+    with pytest.raises(Exception, match="persisted subtask"):
+        _validate_specialist_reassignment(
+            state, board, {"approved": True, "subtask_id": "missing", "role": "debugger"}
+        )
+    board.get("sub-1").status = SubtaskStatus.COMPLETED
+    with pytest.raises(Exception, match="only a failed subtask"):
+        _validate_specialist_reassignment(
+            state, board, {"approved": True, "subtask_id": "sub-1", "role": "debugger"}
+        )
+
+
+def test_task_board_reassignment_preserves_cursor_but_clears_failed_result():
+    board = _failed_specialist_board()
+    board.get("sub-1").result = "failed attempt"
+    board.get("sub-1").evidence = ["partial evidence"]
+    board.reassign_failed("sub-1", role="debugger")
+    subtask = board.get("sub-1")
+    assert subtask.status is SubtaskStatus.PENDING
+    assert subtask.role == "debugger"
+    assert subtask.current_step == 2
+    assert subtask.result is None
+    assert subtask.evidence == []
