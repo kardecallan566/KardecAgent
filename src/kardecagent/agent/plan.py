@@ -19,9 +19,10 @@ class ExecutionPlan:
     completion_criteria: list[str] = field(default_factory=list)
     security_level: str = "normal"
     security_requirements: list[str] = field(default_factory=list)
+    deterministic_operation: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {"summary": self.summary, "steps": self.steps, "step_semantics": classify_steps(self.steps), "validation": self.validation, "risks": self.risks, "completion_criteria": self.completion_criteria, "security_level": self.security_level, "security_requirements": self.security_requirements}
+        return {"summary": self.summary, "steps": self.steps, "step_semantics": classify_steps(self.steps), "validation": self.validation, "risks": self.risks, "completion_criteria": self.completion_criteria, "security_level": self.security_level, "security_requirements": self.security_requirements, "deterministic_operation": self.deterministic_operation}
 
     def format_for_review(self) -> str:
         lines = ["PLANO DE EXECUÇÃO", "", self.summary, "", "Etapas:"]
@@ -37,6 +38,11 @@ class ExecutionPlan:
         lines.append("")
         lines.append("Critérios de conclusão:")
         lines.extend(f"- {item}" for item in self.completion_criteria)
+        if self.deterministic_operation:
+            operation = self.deterministic_operation
+            lines.extend(["", "Microtarefa determinística aprovada:"])
+            lines.append(f"- Operação: {operation.get('kind')} em {operation.get('path')}")
+            lines.append(f"- Conteúdo: {operation.get('line')}")
         if self.risks:
             lines.extend(["", "Riscos / observações:"])
             lines.extend(f"- {item}" for item in self.risks)
@@ -127,6 +133,7 @@ def parse_plan(content: str) -> ExecutionPlan:
     raw_risks = payload.get("risks")
     raw_criteria = payload.get("completion_criteria")
     raw_requirements = payload.get("security_requirements")
+    raw_operation = payload.get("deterministic_operation")
     security_level = payload.get("security_level", "normal")
 
     steps = _normalize_text_list(raw_steps)
@@ -156,6 +163,27 @@ def parse_plan(content: str) -> ExecutionPlan:
         raise PlanError("security_requirements must be a list of textual requirements")
     if security_level in {"sensitive", "high_risk"} and not security_requirements:
         raise PlanError("security-sensitive plans require security_requirements")
+    deterministic_operation = None
+    if raw_operation is not None:
+        if not isinstance(raw_operation, dict) or set(raw_operation) != {
+            "kind", "path", "line", "append_text", "expected_sha256"
+        }:
+            raise PlanError("deterministic_operation has an invalid shape")
+        if (
+            raw_operation.get("kind") != "append_line"
+            or not isinstance(raw_operation.get("path"), str)
+            or not raw_operation["path"]
+            or not isinstance(raw_operation.get("line"), str)
+            or not raw_operation["line"]
+            or not isinstance(raw_operation.get("append_text"), str)
+            or not raw_operation["append_text"]
+            or not isinstance(raw_operation.get("expected_sha256"), str)
+            or not re.fullmatch(r"[a-f0-9]{64}", raw_operation["expected_sha256"])
+            or "\\n" in raw_operation["line"]
+            or "\\r" in raw_operation["line"]
+        ):
+            raise PlanError("deterministic_operation contains unsupported values")
+        deterministic_operation = dict(raw_operation)
     return ExecutionPlan(
         summary.strip(),
         steps,
@@ -164,6 +192,7 @@ def parse_plan(content: str) -> ExecutionPlan:
         completion_criteria,
         security_level,
         security_requirements,
+        deterministic_operation,
     )
 
 def plan_instructions() -> str:
