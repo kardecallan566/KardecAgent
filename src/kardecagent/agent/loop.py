@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from ..config import Settings
@@ -25,6 +26,53 @@ from .adaptive_intelligence import AdaptiveIntelligenceEngine
 from ..llm.cleaner import extract_json_payload
 from ..harness import load_registry
 from ..harness.registry import compose_system_prompt
+
+_SIMPLE_FILE_CREATE = re.compile(
+    r"\\b(?:crie|criar|cria|create|add|write)\\s+(?:(?:um|uma|o|a)\\s+)?"
+    r"(?:(?:novo|nova)\\s+)?arquivo(?:\\s+chamado|\\s+com\\s+nome)?\\s+"
+    r"[`\\\"]?((?:[\\w.-]+/)*[\\w.-]+\\.[A-Za-z0-9]{1,8})",
+    re.IGNORECASE,
+)
+_SIMPLE_FILE_EDIT = re.compile(
+    r"\\b(?:altere|alterar|modifique|modificar|substitua|substituir|edite|editar|"
+    r"update|modify|replace)\\s+(?:o\\s+)?(?:conte[uú]do\\s+)?(?:do\\s+)?"
+    r"arquivo\\s+[`\\\"]?((?:[\\w.-]+/)*[\\w.-]+\\.[A-Za-z0-9]{1,8})",
+    re.IGNORECASE,
+)
+
+
+def _deterministic_simple_file_plan(task: str) -> ExecutionPlan | None:
+    """Build a reviewable fallback plan only for an explicit single-file request."""
+    if not isinstance(task, str) or not task.strip():
+        return None
+    matches = [
+        (_SIMPLE_FILE_CREATE.search(task), "create"),
+        (_SIMPLE_FILE_EDIT.search(task), "edit"),
+    ]
+    matched = [(match, action) for match, action in matches if match is not None]
+    if len(matched) != 1:
+        return None
+    match, action = matched[0]
+    path = match.group(1).strip().strip("`'\\"")
+    if not path or path in {".", ".."}:
+        return None
+    operation = "Criar" if action == "create" else "Atualizar"
+    summary = f"{operation} o arquivo {path} conforme a solicitação do usuário."
+    steps = [
+        f"{operation} {path} com a implementação solicitada, sem alterar arquivos fora do escopo.",
+        f"Ler {path} novamente e conferir se o conteúdo gravado corresponde à solicitação.",
+    ]
+    return ExecutionPlan(
+        summary=summary,
+        steps=steps,
+        validation=[f"Confirmar a existência e o conteúdo de {path} por leitura após a gravação."],
+        risks=["Plano de contingência determinístico por indisponibilidade de resposta do modelo; requer aprovação do usuário antes da execução."],
+        completion_criteria=[
+            f"{path} existe no workspace e foi alterado somente dentro do escopo aprovado.",
+            f"O conteúdo de {path} foi lido novamente e corresponde à implementação solicitada.",
+        ],
+    )
+
 
 SYSTEM_PROMPT = (
     "You are KardecAgent, a local software engineering agent. "
@@ -304,6 +352,21 @@ class AgentLoop:
                     model=getattr(self.llm, "model", None),
                     failure_kind="empty_or_unavailable_model_response",
                 )
+                if "empty response" in str(exc).casefold():
+                    fallback_plan = _deterministic_simple_file_plan(task)
+                    if fallback_plan is not None:
+                        state.record(
+                            "plan_fallback_created",
+                            "A bounded deterministic single-file plan was created after an empty model response.",
+                            fallback_kind="single_file_operation",
+                            target_path=next(
+                                (step.split()[1] for step in fallback_plan.steps if step.startswith(("Criar ", "Atualizar "))),
+                                None,
+                            ),
+                            model=getattr(self.llm, "model", None),
+                            requires_user_approval=True,
+                        )
+                        return fallback_plan
                 return None
             raw_response = getattr(response, "raw", {}) or {}
             context_budget = raw_response.get("_kardecagent_context_budget") if isinstance(raw_response, dict) else None
