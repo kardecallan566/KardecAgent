@@ -892,9 +892,14 @@ def test_simple_chat_does_not_scan_or_attach_workspace_snapshot(monkeypatch, tmp
     class FakeLLM:
         def chat(self, messages, **kwargs):
             encoded = json.dumps(messages, ensure_ascii=False)
-            assert '"workspace_context_included": false' in encoded
-            assert '"project_files":' not in encoded
-            assert '"inspected_files":' not in encoded
+            workspace_message = next(
+                item["content"] for item in messages
+                if item["role"] == "system" and "CONTEXTO REAL DO WORKSPACE (JSON): " in item["content"]
+            )
+            workspace_payload = json.loads(workspace_message.split("CONTEXTO REAL DO WORKSPACE (JSON): ", 1)[1])
+            assert workspace_payload["workspace_context_included"] is False
+            assert "project_files" not in workspace_payload
+            assert "inspected_files" not in workspace_payload
             assert len(encoded) < 12000
             return SimpleNamespace(content="Olá! Como posso ajudar?", raw={})
 
