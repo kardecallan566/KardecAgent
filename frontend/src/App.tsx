@@ -365,7 +365,7 @@ function App() {
   const [qualityOutput, setQualityOutput] = useState<{ file: string; language: string; tool: string; available: boolean; exit_code: number; output: string; fixed: boolean } | null>(null);
   const [openTabs, setOpenTabs] = useState<Array<{ path: string; name: string; content: string; dirty: boolean }>>([]);
   const [instructionDraft, setInstructionDraft] = useState("");
-  const [chatMessages, setChatMessages] = useState<Array<{ id: string; commandId?: string; role: "user" | "assistant"; text: string; createdAt?: string; status?: "sending" | "sent" | "rejected" }>>([]);
+  const [chatMessages, setChatMessages] = useState<Array<{ id: string; commandId?: string; role: "user" | "assistant"; text: string; createdAt?: string; status?: "sending" | "sent" | "rejected" | "failed" }>>([]);
   const chatHistoryRef = useRef<HTMLDivElement | null>(null);
   const [collapsedChatDates, setCollapsedChatDates] = useState<Record<string, boolean>>({});
   const pendingInstructionCommandId = useRef<string | null>(null);
@@ -921,7 +921,8 @@ function App() {
             id: message.event_id || crypto.randomUUID(),
             role: "assistant" as const,
             text: summary,
-            createdAt: message.timestamp || new Date().toISOString()
+            createdAt: message.timestamp || new Date().toISOString(),
+            status: message.type === "task.failed" ? "failed" as const : undefined
           }].slice(-100));
           setPendingApproval(null);
           setApprovalSubmitting(false);
@@ -952,7 +953,7 @@ function App() {
         setRuntimeBusy(false);
         const failure = message.payload?.message || "Falha ao responder. Tente novamente.";
         const failureId = "chat-error-" + (message.command_id || crypto.randomUUID());
-        setChatMessages(items => [...items, { id: failureId, role: "assistant" as const, text: failure, createdAt: new Date().toISOString() }].slice(-100));
+        setChatMessages(items => [...items, { id: failureId, role: "assistant" as const, text: failure, createdAt: new Date().toISOString(), status: "failed" as const }].slice(-100));
         setRuntimeError(null);
         setRuntimeEvents(items => [...items, { id: failureId, type: "chat.failed", message: failure }].slice(-100));
       } else if (message.type === "assistant.response") {
@@ -1989,7 +1990,7 @@ function App() {
       const explicitPlanExecution = /\b(use|siga|continue|implemente|execute|comece|inicie|fa[cç]a a cria[cç][aã]o|construa|desenvolva)\b/.test(normalizedInstruction) && /\b(plano|planejamento|jogo|projeto|implementa[cç][aã]o)\b/.test(normalizedInstruction);
       const asksHow = /^(como|por que|porque|o que|qual|quais|explique|me explique|analise|analisa)\b/.test(normalizedInstruction);
       const actionRequest = explicitPlanExecution || (explicitAction && !asksHow && !/\b(fazer|montar|criar) um plano\b/.test(normalizedInstruction));
-      const history = chatMessages.slice(-16).map(item => ({ role: item.role, content: item.text.slice(0, 4000) }));
+      const history = chatMessages.filter(item => item.status !== "failed" && !item.id.startsWith("chat-error-")).slice(-16).map(item => ({ role: item.role, content: item.text.slice(0, 4000) }));
       const taskHistory = [...history.slice(-15), { role: "user" as const, content: instruction.slice(0, 4000) }];
       await invoke("send_runtime_command", { message: actionRequest ? {
         type: "task.submit", schema_version: 1, command_id: commandId,
@@ -2496,7 +2497,7 @@ function App() {
                   return <section className="chat-date-group" key={key}>
                     <button className="chat-date-heading" onClick={() => setCollapsedChatDates(current => ({ ...current, [key]: !collapsed }))} aria-expanded={!collapsed}><span>{label}</span><small>{messages.length} mensagem(ns)</small><ChevronDown size={13} className={collapsed ? "collapsed" : ""}/></button>
                     {!collapsed && messages.map(message => <article className={`agent-chat-message role-${message.role} ${message.status || ""}`} key={message.id}>
-                      <span>{message.role === "user" ? "Você" : "KardecAgent"}{message.status === "sending" ? " · enviando" : message.status === "sent" ? " · recebida" : message.status === "rejected" ? " · não enviada" : ""}<time>{message.createdAt && !Number.isNaN(Date.parse(message.createdAt)) ? new Date(message.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "—"}</time></span>
+                      <span>{message.role === "user" ? "Você" : "KardecAgent"}{message.status === "sending" ? " · enviando" : message.status === "sent" ? " · recebida" : message.status === "rejected" ? " · não enviada" : message.status === "failed" ? " · falha" : ""}<time>{message.createdAt && !Number.isNaN(Date.parse(message.createdAt)) ? new Date(message.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "—"}</time></span>
                       {renderChatMessage(message.text)}
                     </article>)}
                   </section>;
