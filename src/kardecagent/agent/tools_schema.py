@@ -12,6 +12,7 @@ class ToolCall:
     tool: str
     arguments: dict[str, Any]
     plan_step: int | None = None
+    plan_step_inferred: bool = False
 
 TOOL_SCHEMAS = {
     "list_files": {"required": [], "types": {}, "optional": {"path": str, "limit": int}},
@@ -112,7 +113,14 @@ def _validate_arguments(tool: str, arguments: Any) -> dict[str, Any]:
         if key in arguments and arguments[key] < 1: raise ToolCallError(f"argument '{key}' must be at least 1")
     return arguments
 
-def parse_tool_call(content: str) -> ToolCall:
+def parse_tool_call(content: str, *, expected_plan_step: int | None = None) -> ToolCall:
+    """Parse an action and bind step-scoped tools to the executor's active step.
+
+    Small local models sometimes omit plan_step or copy the human-readable step
+    description into that field. The executor already knows the authoritative
+    active step, so it may supply that value for step-scoped actions. Explicit
+    integer step numbers are never rewritten; the executor still rejects jumps.
+    """
     try:
         payload = extract_json_payload(content)
     except Exception as exc:
@@ -122,10 +130,23 @@ def parse_tool_call(content: str) -> ToolCall:
     if not isinstance(tool, str) or not tool: raise ToolCallError("missing string field 'tool'")
     if tool not in TOOL_SCHEMAS: raise ToolCallError("unknown tool: " + tool)
     plan_step = payload.get("plan_step")
+    plan_step_inferred = False
+    if tool in STEP_REQUIRED_TOOLS and (
+        plan_step is None or isinstance(plan_step, str)
+    ) and expected_plan_step is not None:
+        if isinstance(expected_plan_step, bool) or not isinstance(expected_plan_step, int) or expected_plan_step < 1:
+            raise ToolCallError("executor expected_plan_step must be a positive integer")
+        plan_step = expected_plan_step
+        plan_step_inferred = True
     if plan_step is not None and (isinstance(plan_step, bool) or not isinstance(plan_step, int) or plan_step < 1):
         raise ToolCallError("plan_step must be a positive integer when provided")
     if tool in STEP_REQUIRED_TOOLS and plan_step is None: raise ToolCallError("plan_step is required for this tool")
-    return ToolCall(tool, _validate_arguments(tool, payload.get("arguments", {})), plan_step)
+    return ToolCall(
+        tool,
+        _validate_arguments(tool, payload.get("arguments", {})),
+        plan_step,
+        plan_step_inferred,
+    )
 
 def tool_definitions() -> list[dict[str, Any]]:
     """Build provider-neutral OpenAI/Ollama native function declarations."""
