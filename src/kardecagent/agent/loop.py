@@ -185,24 +185,33 @@ class AgentLoop:
             directory_count=len(inventory.get("directory_map", [])),
             **inventory.get("index_cache", {}),
         )
-        symbol_index = build_symbol_index(root, query=task, limit=24)
-        state.record(
-            "project_symbols_indexed",
-            "Incremental static Python symbol index is ready for task-aware retrieval.",
-            total_python_files=symbol_index["total_python_files"],
-            indexed_files=symbol_index["indexed_files"],
-            reused_files=symbol_index["reused_files"],
-            changed_files=symbol_index["changed_files"],
-            removed_files=symbol_index["removed_files"],
-            symbol_count=symbol_index["symbol_count"],
-            returned_symbols=len(symbol_index["symbols"]),
-            returned_references=len(symbol_index["references"]),
-            syntax_error_files=symbol_index["syntax_error_files"],
-            skipped_files=symbol_index["skipped_files"],
-            persisted=symbol_index["persisted"],
-            truncated=symbol_index["truncated"],
-        )
-        symbol_context = dict(symbol_index)
+        try:
+            symbol_index = build_symbol_index(root, query=task, limit=24)
+        except Exception as exc:
+            symbol_context = {"status": "unavailable", "error_type": type(exc).__name__}
+            state.record(
+                "project_symbols_index_failed",
+                "Static symbol indexing failed; continuing with the hierarchical project inventory.",
+                error_type=type(exc).__name__,
+            )
+        else:
+            state.record(
+                "project_symbols_indexed",
+                "Incremental static Python symbol index is ready for task-aware retrieval.",
+                total_python_files=symbol_index["total_python_files"],
+                indexed_files=symbol_index["indexed_files"],
+                reused_files=symbol_index["reused_files"],
+                changed_files=symbol_index["changed_files"],
+                removed_files=symbol_index["removed_files"],
+                symbol_count=symbol_index["symbol_count"],
+                returned_symbols=len(symbol_index["symbols"]),
+                returned_references=len(symbol_index["references"]),
+                syntax_error_files=symbol_index["syntax_error_files"],
+                skipped_files=symbol_index["skipped_files"],
+                persisted=symbol_index["persisted"],
+                truncated=symbol_index["truncated"],
+            )
+            symbol_context = dict(symbol_index)
         brief = build_project_brief(task, profile, inventory["files"])
         state.record(
             "project_brief_created",
