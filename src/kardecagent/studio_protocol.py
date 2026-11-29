@@ -11,8 +11,10 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 from .agent.loop import AgentLoop
+from .agent.diagnostics import diagnose_failure
 from .agent.memory_catalog import AgentMemoryCatalog
 from .agent.plan import ExecutionPlan
 from .agent.skills import SkillCatalog, SkillError, SkillManifest
@@ -1016,8 +1018,29 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                     raise RuntimeError("O modelo retornou uma resposta vazia.")
                 _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": answer[:12000]}})
             except Exception as exc:
-                reason = "timeout" if "timeout" in type(exc).__name__.lower() else "model_error"
-                _write({"type": "chat.failed", "schema_version": 1, "command_id": command_identifier, "payload": {"reason": reason, "message": f"Falha na conversa ({reason}): {exc}", "retryable": reason == "timeout"}})
+                failure_event = SimpleNamespace(
+                    event_type="model_request_failed",
+                    message=str(exc),
+                    data={"error": str(exc)},
+                    iteration=0,
+                )
+                diagnostic = diagnose_failure([failure_event], "failed")
+                reason = diagnostic.category.value
+                failure_message = (
+                    f"Falha na conversa ({reason}): {exc}\n\n"
+                    f"Orientação de recuperação: {diagnostic.recovery_guidance}"
+                )
+                _write({
+                    "type": "chat.failed",
+                    "schema_version": 1,
+                    "command_id": command_identifier,
+                    "payload": {
+                        "reason": reason,
+                        "message": failure_message,
+                        "retryable": diagnostic.retryable,
+                        "failure_diagnostic": diagnostic.as_dict(),
+                    },
+                })
             continue
         if message.get("schema_version") == 1 and message.get("type") in {"files.restore.preview", "files.restore.apply", "files.restore.cancel", "files.restore.undo"}:
             command_identifier = message.get("command_id")
