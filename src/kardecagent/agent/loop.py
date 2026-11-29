@@ -87,6 +87,32 @@ class AgentLoop:
             return False
         return True
 
+    def _record_execution_report(self, state: TaskState, plan: ExecutionPlan, board=None) -> dict:
+        from .execution_report import build_execution_report
+
+        verification_event = next(
+            (event for event in reversed(state.events) if event.event_type == "verification"),
+            None,
+        )
+        review_event = next(
+            (event for event in reversed(state.events) if event.event_type == "independent_review"),
+            None,
+        )
+        report = build_execution_report(
+            state.task,
+            plan,
+            state,
+            verification=(verification_event.data.get("verification") if verification_event else None),
+            review=(review_event.data.get("review") if review_event else None),
+            board=board,
+        )
+        state.record(
+            "execution_report",
+            "Evidence-backed execution and delivery report generated from the task journal.",
+            report=report,
+        )
+        return report
+
     def _build_context(self, root: Path, task: str, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None, project_inventory_data: dict | None = None, project_symbol_data: dict | None = None) -> dict:
         profile = detect_project(root)
         inventory = (
@@ -412,6 +438,8 @@ class AgentLoop:
                     state.transition(TaskStatus.FAILED, reason="At least one required subtask did not complete.")
                     state.record("subtask_execution_failed", "At least one required subtask did not complete.")
                     record_skill_outcome(state, success=False, board=board)
+                    self._record_execution_report(state, plan, board)
+                    store.save(state, plan=plan, board=board, approved=True)
                     return state
                 state.transition(TaskStatus.VERIFYING, reason="Parent verification after subtask execution started.")
                 verification = self.executor.verify(
@@ -422,9 +450,13 @@ class AgentLoop:
                     state.transition(TaskStatus.FAILED, reason="Parent verification failed after subtask integration.")
                     state.record("verification_failed", "Parent verification failed after subtask integration.")
                     record_skill_outcome(state, success=False, board=board)
+                    self._record_execution_report(state, plan, board)
+                    store.save(state, plan=plan, board=board, approved=True)
                     return state
                 if not self._review_subtask_integration(root, task, plan, state, verification, board):
                     record_skill_outcome(state, success=False, board=board)
+                    store.save(state, plan=plan, board=board, approved=True)
+                    self._record_execution_report(state, plan, board)
                     store.save(state, plan=plan, board=board, approved=True)
                     return state
                 state.transition(TaskStatus.VERIFIED, reason="Parent verification after subtask execution passed.")
@@ -432,6 +464,8 @@ class AgentLoop:
                 state.record("completed", "Task completed through logical subtasks and verified.",
                              subtask_board=board.as_dict(), verification=verification)
                 record_skill_outcome(state, success=True, board=board)
+                self._record_execution_report(state, plan, board)
+                store.save(state, plan=plan, board=board, approved=True)
                 return state
             except OrchestrationError as exc:
                 state.record("subtask_decomposition_failed", str(exc))
@@ -445,6 +479,8 @@ class AgentLoop:
             result,
             success=result.status in {TaskStatus.VERIFIED, TaskStatus.COMPLETED},
         )
+        self._record_execution_report(result, plan)
+        store.save(result, plan=plan, approved=True)
         return result
 
     def resume(self, project_root: Path, task: str, *, event_callback=None,
@@ -532,6 +568,7 @@ class AgentLoop:
                 root, task, plan, state,
                 persistence_callback=lambda s, p: store.save(s, plan=p, approved=True),
             )
+        self._record_execution_report(state, plan, board)
         store.save(state, plan=plan, board=board, approved=True)
         state.record("resume_finished", "Persisted task resume finished.", status=state.status.value)
         store.save(state, plan=plan, board=board, approved=True)
