@@ -80,7 +80,9 @@ class RoleHandoff:
             raise ValueError("handoff requires context identity and output digest")
 
     def as_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        payload = asdict(self)
+        payload["evidence_sequences"] = list(self.evidence_sequences)
+        return payload
 
 
 def build_shared_task_context(
