@@ -1,0 +1,22 @@
+{
+  "id": "performance-profiling",
+  "name": "Performance e profiling",
+  "description": "Investiga gargalos de CPU, memória, I/O e latência com medições reproduzíveis.",
+  "version": "1.0.0",
+  "tags": [
+    "performance",
+    "profiling",
+    "benchmark",
+    "latencia",
+    "memoria",
+    "cpu",
+    "gpu",
+    "otimizacao",
+    "optimization"
+  ],
+  "dependencies": [
+    "project-analysis",
+    "python-engineering",
+    "testing-debugging"
+  ]
+}
