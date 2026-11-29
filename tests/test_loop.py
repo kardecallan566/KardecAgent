@@ -392,3 +392,66 @@ def test_project_index_metrics_are_recorded_in_task_events(tmp_path, monkeypatch
     assert event.data["directory_count"] == 1
     assert event.data["hashed_files"] == 1
     assert event.data["persisted"] is True
+
+
+def test_integrated_subtask_review_blocks_completion_on_findings(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+
+    loop = AgentLoop(FakeLLM([]), Settings())
+    plan = ExecutionPlan("Approved", ["Implement feature"], ["tests"], [], ["feature works"])
+    state = TaskState("integrated task", str(tmp_path))
+    state.transition(TaskStatus.RUNNING)
+    state.transition(TaskStatus.VERIFYING)
+    board = SimpleNamespace(subtasks={
+        "one": SimpleNamespace(scope=("src/feature",)),
+        "two": SimpleNamespace(scope=("tests/feature",)),
+    })
+    monkeypatch.setattr(loop.executor, "_independent_review", lambda *args: {
+        "status": "findings",
+        "summary": "Integrated result has an unresolved issue.",
+        "findings": [{"severity": "high", "message": "Missing integration behavior"}],
+    })
+
+    passed = loop._review_subtask_integration(
+        tmp_path, "integrated task", plan, state,
+        {"verified": True, "checks": []}, board,
+    )
+
+    assert passed is False
+    assert state.status is TaskStatus.FAILED
+    event = next(e for e in state.events if e.event_type == "independent_review")
+    assert event.data["review_stage"] == "subtask_integration"
+    assert event.data["review"]["status"] == "findings"
+    assert any(e.event_type == "independent_review_findings" for e in state.events)
+
+
+def test_integrated_subtask_review_accepts_pass_and_uses_aggregate_scope(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+
+    loop = AgentLoop(FakeLLM([]), Settings())
+    plan = ExecutionPlan("Approved", ["Implement feature"], ["tests"], [], ["feature works"])
+    state = TaskState("integrated task", str(tmp_path))
+    state.transition(TaskStatus.RUNNING)
+    state.transition(TaskStatus.VERIFYING)
+    board = SimpleNamespace(subtasks={
+        "one": SimpleNamespace(scope=("src/feature",)),
+        "two": SimpleNamespace(scope=("tests/feature",)),
+    })
+    captured = {}
+
+    def review(root, task, approved_plan, current_state, verification, allowed_scope):
+        captured["scope"] = allowed_scope
+        return {"status": "pass", "summary": "Integrated result is correct.", "findings": []}
+
+    monkeypatch.setattr(loop.executor, "_independent_review", review)
+
+    passed = loop._review_subtask_integration(
+        tmp_path, "integrated task", plan, state,
+        {"verified": True, "checks": []}, board,
+    )
+
+    assert passed is True
+    assert state.status is TaskStatus.VERIFYING
+    assert captured["scope"] == ("src/feature", "tests/feature")
+    event = next(e for e in state.events if e.event_type == "independent_review")
+    assert event.data["review_stage"] == "subtask_integration"
