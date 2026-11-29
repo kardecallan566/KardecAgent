@@ -1061,3 +1061,81 @@ def test_task_outcome_accepts_readback_only_after_file_change():
     outcome = studio_protocol._task_outcome_from_state("alterar loucura.py", state)
     assert outcome["changed_paths"] == ["loucura.py"]
     assert outcome["readback_paths"] == ["loucura.py"]
+
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        'eu quero que voce coloque dentro do arquivo loucura.py o seguinte comando print("kardec")',
+        "adicione uma linha em src/main.py",
+        "modifique o arquivo app.ts",
+    ],
+)
+def test_explicit_file_mutation_request_is_detected(message):
+    assert studio_protocol._is_explicit_file_mutation_request(message) is True
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "oi",
+        "o que tem dentro do arquivo loucura.py?",
+        "me explique como modificar o arquivo loucura.py",
+        "voce consegue ler o arquivo loucura.py?",
+    ],
+)
+def test_non_mutating_file_conversation_is_not_routed_as_task(message):
+    assert studio_protocol._is_explicit_file_mutation_request(message) is False
+
+
+def test_chat_file_mutation_uses_approval_gated_task_pipeline(monkeypatch, tmp_path):
+    command = {
+        "type": "chat.message",
+        "schema_version": 1,
+        "command_id": "chat-file-mutation",
+        "payload": {
+            "message": 'eu quero que voce coloque dentro do arquivo loucura.py o seguinte comando print("kardec")',
+        },
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+    monkeypatch.setattr(studio_protocol, "_approval", lambda *args, **kwargs: True)
+
+    class FakeLLM:
+        def chat(self, *args, **kwargs):
+            raise AssertionError("File mutation must use task execution, not ordinary chat inference.")
+
+    class FakeAgent:
+        settings = SimpleNamespace(
+            max_iterations=4, max_command_output_chars=1200,
+            llm_timeout_seconds=30.0, command_timeout_seconds=15.0,
+            llm_model="lfm3:latest",
+        )
+        llm = FakeLLM()
+
+        def __init__(self):
+            self.calls = []
+
+        def run(self, root, instruction, **kwargs):
+            self.calls.append((root, instruction, kwargs))
+            kwargs["event_callback"](AgentEvent(
+                1, "plan_fallback_created", "Deterministic one-file plan created.",
+                {"planning_mode": "deterministic_single_file"}, sequence=1,
+            ))
+            return SimpleNamespace(status=TaskStatus.COMPLETED, events=[])
+
+    fake_agent = FakeAgent()
+    assert studio_protocol.run_stdio(tmp_path, fake_agent) == 0
+    assert len(fake_agent.calls) == 1
+    assert fake_agent.calls[0][1] == command["payload"]["message"]
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert any(item["type"] == "task.created" and item["payload"].get("routed_from_chat") for item in messages)
+    assert any(
+        item["type"] == "core.event"
+        and item["payload"]["event_type"] == "plan_fallback_created"
+        for item in messages
+    )
+    assert any(item["type"] == "task.completed" for item in messages)
+    assert not any(item["type"] == "assistant.response" for item in messages)
