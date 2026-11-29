@@ -173,3 +173,11 @@ def test_diagnose_invalid_tool_envelope_is_distinct_from_provider_failure():
     ], "failed")
     assert result.category is FailureCategory.TOOL_PROTOCOL
     assert result.recovery_strategy == "inspect_tool_contract_once"
+
+
+def test_diagnose_generation_limit_in_portuguese_is_classified():
+    result = diagnose_failure([
+        event("model_error", "A resposta continuou atingindo o limite de geração.")
+    ], "failed")
+    assert result.category is FailureCategory.MODEL_OUTPUT_TRUNCATED
+    assert "divida a saída" in result.recovery_guidance
