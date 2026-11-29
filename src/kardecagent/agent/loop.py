@@ -814,6 +814,7 @@ class AgentLoop:
                 resume_step=recovery.resume_step,
                 rolled_back_files=list(recovery.rolled_back_files),
                 conflict_paths=list(recovery.conflict_paths),
+                failure_diagnostic=failure.as_dict(),
             )
             decision = self.retry_policy.decide(
                 events=result.events,
@@ -833,6 +834,8 @@ class AgentLoop:
                 attempt=decision.attempt,
                 iteration_limit=decision.iteration_limit,
                 failure_category=failure.category.value,
+                recovery_strategy=failure.recovery_strategy,
+                failure_diagnostic=failure.as_dict(),
             )
             if persistence_callback is not None:
                 persistence_callback(result, plan)
