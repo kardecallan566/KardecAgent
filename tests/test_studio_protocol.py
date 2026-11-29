@@ -114,6 +114,9 @@ def test_run_stdio_restores_persisted_task_history_without_resuming(monkeypatch,
 
     assert restored["task_id"] == "persisted-task-id"
     assert restored["payload"]["restored"] is True
+    ready = next(index for index, item in enumerate(messages) if item["type"] == "runtime.ready")
+    restored_index = next(index for index, item in enumerate(messages) if item["type"] == "task.created")
+    assert ready > restored_index, "runtime.ready must be emitted only after persisted task restoration"
     assert restored_event["payload"]["event_type"] == "plan_created"
     assert restored_event["payload"]["restored"] is True
     assert terminal["payload"]["recoverable"] is True
