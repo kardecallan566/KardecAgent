@@ -1,0 +1,225 @@
+# KardecAgent — Roadmap Execution Governance
+
+This document defines how the implementation roadmap is sequenced, decomposed, validated and reported. `CHECKLIST.md` remains the single source of truth for item-level completion. This document provides the dependency order and exit gates; it does not replace the checklist or mark work complete by declaration.
+
+## Non-negotiable architecture constraints
+
+- **100% local AI inference.** All agent reasoning and model inference run on models installed and served locally (currently through the local runtime). No hosted inference APIs, cloud model fallback, remote coding harnesses or subscription-based inference.
+- **No MCP and no external-agent connections.** The KardecAgent may use approved information-retrieval tools, including future web research, but those tools do not delegate reasoning to external agents or models.
+- **One source of truth per domain.** Task state, approved plans, evidence, project index, memory and settings must each have a clear owner and stable contracts. Avoid parallel stores that disagree.
+- **Architecture before dependencies.** External repositories are research references, not frameworks to transplant. New dependencies require a concrete gap, license/security review, maintenance assessment and measured benefit.
+- **Approval boundaries remain explicit.** Model switching, scope expansion, sensitive operations, plan changes and other approval-gated actions cannot be silently authorized by complexity scores, skills, routing or agent coordination.
+- **Observable claims only.** Tokens, RAM/VRAM, energy, latency, test status and resource use must be measured or clearly marked unavailable/estimated. Never fabricate telemetry.
+
+## Execution method
+
+Every implementation increment must include:
+
+1. **Roadmap mapping:** identify its milestone, sub-item and prerequisite work in `CHECKLIST.md`.
+2. **Baseline:** inspect current branch, source contracts, existing tests, open stacked PRs and CI before editing.
+3. **Small scope:** one cohesive capability per PR/increment; separate refactors from behavior changes where possible.
+4. **Acceptance criteria:** define observable behavior, failure behavior, security boundaries and compatibility expectations before coding.
+5. **Tests:** unit tests, integration/regression tests and negative/security cases appropriate to the capability.
+6. **Documentation:** update the relevant architecture document and `CHECKLIST.md`; distinguish completed foundations from remaining work.
+7. **Validation:** run CI and inspect every job. A local edit or a created test is not evidence that tests passed.
+8. **Delivery:** report changed files/capabilities, test counts and CI links, limitations, branch/PR relationships and whether anything was merged. Never merge without explicit user authorization.
+
+A milestone is complete only when its exit gate is satisfied, not when its first component lands.
+
+## Dependency-ordered roadmap
+
+### Wave 0 — Stabilize the current implementation stack
+
+**Scope:** finish reviewing the current stacked work before building further layers.
+
+- PR #78: hierarchical project inventory (L0/L1).
+- PR #79: Studio reliability, local model identity, task deletion, memory list/forget and Activity Center.
+- PR #80: incremental Python symbol index (initial L2).
+
+**Exit gate:**
+- Review stacked base/head relationships and conflicts.
+- Confirm each PR's current CI and test evidence.
+- Confirm cache paths, invalidation, corruption recovery and project-root boundaries.
+- Keep all PRs unmerged until the user explicitly authorizes merge.
+- Reconcile checklist claims with the actual current code and user-visible Studio behavior.
+
+### Wave 1 — M2: Reliable planning, review and final verification (highest priority)
+
+**Goal:** every approved task has a verifiable lifecycle from plan to independent review and final report.
+
+Implementation sequence:
+1. Define a stable review contract and reviewer input containing the approved plan, changed-file inventory, relevant diffs, tool evidence and validation results.
+2. Add an independent review phase after implementation and before finalization. The reviewer must not inherit the coder's unverified claims as facts.
+3. Produce structured findings with severity, file/line provenance, evidence, rationale and actionable correction.
+4. Add a bounded reviewer-to-coder feedback cycle. Revisions must stay inside approved scope; scope changes still require the existing approval flow.
+5. Re-run affected checks after corrections; preserve failed and superseded evidence rather than overwriting history.
+6. Add a final verification gate that independently checks completion criteria, changed-file scope, test/check outcomes and unresolved findings.
+7. Produce a structured final report: completed work, changed files, checks run and outcomes, review findings, unresolved risks and limitations.
+
+**Exit gate:**
+- A task cannot finalize while required review or verification is missing.
+- A reviewer finding cannot be marked fixed without new source/validation evidence.
+- Failed checks, unavailable checks and skipped checks remain distinct.
+- Feedback loops have explicit attempt limits and stop safely when blocked.
+- Regression tests cover clean completion, finding/fix/re-review, unresolved critical finding, out-of-scope finding, unavailable check and exhausted review budget.
+
+### Wave 2 — M3: Local specialist coordination
+
+**Goal:** coordinate specialized roles without creating external-agent dependencies or duplicating task truth.
+
+Implementation sequence:
+1. Shared immutable task context plus explicit role-owned outputs.
+2. Role contracts and prompts for planner, implementer, tester, reviewer and security reviewer.
+3. Typed handoffs with provenance, scope, expected output and acceptance criteria.
+4. Failure routing based on structured failure classes and evidence.
+5. Context/execution tracing per role, including local model identity and measured usage when available.
+6. Safe parallelism only for dependency-independent workspaces/outputs, with conflict detection and a deterministic integration gate.
+
+**Exit gate:**
+- All specialists use local models only.
+- Parent approved plan remains the source of truth.
+- No specialist can expand permissions or scope.
+- Handoffs are durable, attributable and resumable.
+- Parallel work cannot race on the same mutable files without explicit isolation/coordination.
+- Failure, cancellation and recovery tests cover partial completion.
+
+### Wave 3 — M4: Persistent project memory
+
+**Goal:** preserve useful project knowledge with provenance, review and controlled updates.
+
+Implementation sequence:
+1. Project profile and architecture facts with source references.
+2. Coding conventions, decisions and rationale.
+3. Known issues and validated task history.
+4. Retrieval by project/task relevance with freshness and provenance.
+5. Candidate memory extraction separated from approved memory writes.
+6. User review/approval, edit and forget workflows.
+7. Invalidation when source facts change; conflict and stale-memory handling.
+
+**Exit gate:**
+- No unreviewed model output becomes authoritative memory.
+- Each fact has provenance, timestamp/version and confidence/state.
+- User can inspect, approve, correct and forget records.
+- Memory never overrides current source code, user instructions or approved plan.
+- Profile memory and project memory remain clearly separated.
+
+### Wave 4 — M5: Studio and operational observability
+
+**Goal:** make the actual execution state understandable and controllable.
+
+Implementation sequence:
+1. Live event stream with stable event contracts and reconnection behavior.
+2. Task queue, cancellation, resume and clear task lifecycle.
+3. Activity Center timeline and filters with measured counters.
+4. Plan/step/subtask visualization, approvals and review findings.
+5. Context/model/resource telemetry with exact-vs-estimated and unavailable states.
+6. Project selector, diff viewer and local API/dashboard only after Core contracts are stable.
+7. IDE integrations only after a separate architecture and maintenance assessment.
+
+**Exit gate:**
+- UI state is reconciled with Core acknowledgements and durable storage.
+- No optimistic UI action can falsely claim persistence.
+- Cancellation and reconnect do not corrupt task state.
+- Metrics are sourced from actual events/runtime measurements.
+- Accessibility, error, loading and empty states are tested.
+
+### Wave 5 — M6: Adaptive execution and autonomy
+
+**Goal:** improve efficiency and recovery without relaxing user control.
+
+Implementation sequence:
+1. Deterministic task/failure classification.
+2. Context ranking and source-aware compression with canonical evidence preservation.
+3. Model capability profiles based on observed/declared metadata, not model-name guesses.
+4. Local model routing and model-switch proposal requiring user approval.
+5. Retry/recovery policy with bounded attempts and idempotency protection.
+6. Safe parallel task scheduling after M3 isolation and conflict detection.
+7. Benchmark-based adaptation for small local models.
+
+**Exit gate:**
+- Model changes always request approval.
+- No automatic permission or scope expansion.
+- Canonical instructions, tool results and approved evidence are never silently discarded.
+- Every retry has a reason, limit and trace.
+- Performance improvements are demonstrated by reproducible benchmarks.
+
+### Wave 6 — M7: Project Intelligence Index
+
+**Goal:** move from bounded path context to precise, incremental code navigation for large projects and small local models.
+
+Implementation sequence:
+1. L0/L1 workspace and directory inventory (foundation already implemented; validate).
+2. L2 Python definitions/imports/references (initial foundation in PR #80; validate).
+3. Native symbol-search tool with bounded results and file/line provenance.
+4. On-demand symbol expansion and focused source-range retrieval.
+5. More language parsers (initial candidates: TypeScript/JavaScript and Rust), selected by repository evidence and dependency review.
+6. Better symbol identity, import resolution, reference resolution and candidate dependency graph; clearly distinguish lexical matches from semantically resolved edges.
+7. Incremental invalidation and cache integrity/recovery tests.
+8. Synthetic and real-project benchmarks at 1k/10k/50k files, measuring scan time, incremental time, memory, prompt reduction, retrieval precision and task success.
+
+**Exit gate:**
+- Indexing is deterministic, incremental, bounded and rebuildable.
+- Project code is never executed during indexing.
+- Cache corruption or parser failures degrade safely to native file/search tools.
+- Search results always include source provenance and bounded output.
+- No language is advertised as supported until parser tests and benchmarks exist.
+- Small-model performance is measured against a baseline.
+
+### Wave 7 — M8: IDE code intelligence
+
+**Goal:** integrate project intelligence into the existing IDE rather than replacing the editor/framework.
+
+Implementation sequence:
+1. Audit current editor architecture and extension points.
+2. Share the Core project index through a stable local contract.
+3. Add symbol navigation, references, diagnostics and code context where the current editor supports them.
+4. Evaluate LSP, Tree-sitter, SCIP or other technologies individually against concrete gaps.
+5. Add incremental refresh, cancellation, stale-result handling and project switching.
+6. Consider debugger/terminal/editor enhancements only after the baseline is documented.
+
+**Exit gate:**
+- No editor/framework migration without separate user approval.
+- IDE and Agent use one project-index source of truth.
+- Indexing does not block editing or destabilize the Core.
+- Navigation results are versioned and stale results are detectable.
+
+### Wave 8 — M9: Security and controlled execution
+
+**Goal:** strengthen isolation and auditability as capabilities grow.
+
+Implementation sequence:
+1. Threat model for filesystem, shell, network, credentials, plugins and project content.
+2. Explicit capability grants and least-privilege tool policy.
+3. Process cancellation, timeouts and resource ceilings.
+4. Workspace isolation and side-effect monitoring for commands/subtasks.
+5. Secret handling, redaction and audit log hardening.
+6. Dependency/license/supply-chain review for new parsers and integrations.
+7. Adversarial tests for prompt injection, path traversal, symlinks, malicious project files and approval bypass.
+
+**Exit gate:**
+- No unrestricted OS access.
+- Sensitive/high-risk operations retain explicit approvals.
+- Isolation claims match tested enforcement; workspace separation alone is not described as a sandbox.
+- Security events are auditable and recovery is tested.
+
+## Cross-cutting work that must not disappear from the roadmap
+
+- **M0/M1 exit criteria:** real local-model end-to-end workflow, inspect/modify/test/fix loop, configurable iteration stop and final report; post-task checkpoint and process cancellation/resource limits remain tracked until verified.
+- **Small-model readiness:** context-budget regression tests, synthetic large-context benchmarks, model metadata correctness and local hardware measurements.
+- **Skills:** metadata-only ranking; instruction loading only after explicit user approval. Skills do not grant permissions.
+- **Memory:** user-controlled capture/approval, review and forget.
+- **Testing:** unit, integration, security, regression and benchmark coverage, with CI evidence attached to the relevant PR.
+- **Documentation:** architecture contracts and roadmap updated with every cohesive increment.
+
+## Current priority queue
+
+1. Review/validate the open stacked PRs #78, #79 and #80; no merge without authorization.
+2. Complete M2 reviewer → coder feedback → final verification/report lifecycle.
+3. Complete M3 local shared context and typed handoffs.
+4. Continue M4 controlled project memory.
+5. Advance M5 Activity Center and task observability.
+6. Continue M6 adaptive local execution under approval gates.
+7. Resume M7 symbol search and multi-language indexing, with benchmarks.
+8. Evolve M8 IDE integration and M9 security in dependency order.
+
+The priority queue is reviewed after each milestone based on test evidence, user feedback and architectural dependencies. It is not permission to skip approval gates or silently change the roadmap.
