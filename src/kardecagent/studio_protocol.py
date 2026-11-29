@@ -1480,10 +1480,15 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                         },
                     })
 
-                state = agent.resume(root, persisted_state.task, event_callback=forward_resumed_event,
-                                         model_switch_approval_callback=lambda request: _approval(
-                                             identifier, execution_id, request, kind="model_switch"
-                                         ), specialist_reassignment=payload.get("specialist_reassignment"))
+                resume_kwargs = {
+                    "event_callback": forward_resumed_event,
+                    "model_switch_approval_callback": lambda request: _approval(
+                        identifier, execution_id, request, kind="model_switch"
+                    ),
+                }
+                if payload.get("specialist_reassignment") is not None:
+                    resume_kwargs["specialist_reassignment"] = payload["specialist_reassignment"]
+                state = agent.resume(root, persisted_state.task, **resume_kwargs)
                 summary = state.events[-1].message if state.events else f"Task ended with status {state.status.value}."
                 completed = state.status.value == "completed"
                 _write({
