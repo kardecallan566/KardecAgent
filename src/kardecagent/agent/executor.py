@@ -1031,7 +1031,19 @@ class AgentExecutor:
                              **escalation)
             state.record("model_response", response.content)
             try:
-                action = parse_tool_call(response.content)
+                action = parse_tool_call(
+                    response.content,
+                    expected_plan_step=active_step_number(),
+                )
+                if action.plan_step_inferred:
+                    state.record(
+                        "tool_plan_step_inferred",
+                        "Bound an omitted or descriptive model plan_step to the active approved step.",
+                        tool=action.tool,
+                        plan_step=action.plan_step,
+                        active_step_description=active_step_description(),
+                        model=model_name,
+                    )
             except ToolCallError as exc:
                 signature = (str(exc), response.content.strip())
                 repeated_invalid_count = repeated_invalid_count + 1 if signature == last_invalid_signature else 1
