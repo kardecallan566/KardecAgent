@@ -348,3 +348,11 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Manter aprovação explícita do plano antes de qualquer mutação; o caminho determinístico não concede permissões nem executa ferramentas por conta própria.
 - [x] Responder perguntas de confirmação usando o resultado da tarefa e o journal, exigindo leitura posterior à mutação para confirmar edição.
 - [ ] Validar o fluxo ponta a ponta no Studio com LFM3 e modelos locais pequenos, incluindo aprovação, escrita, releitura, falha de escrita e reinicialização do Core.
+
+
+## M3 — visibilidade de especialistas no Activity Center
+- [x] Exibir handoffs tipados registrados pelo Core com papel, objetivo, escopo declarado e status.
+- [x] Exibir retorno do especialista com resumo e evidências associadas.
+- [x] Exibir recomendação de roteamento de falha, categoria e razão sem permitir reatribuição automática.
+- [ ] Adicionar aprovação explícita e retomada segura de subtarefa no Studio, com persistência do estado e prevenção de repetição de etapas concluídas.
+- [ ] Validar a experiência com execução real usando Ollama e modelos locais pequenos.
