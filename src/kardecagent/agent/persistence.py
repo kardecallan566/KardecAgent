@@ -479,38 +479,38 @@ def journal_cursor_from_event(
     data = event.data
     if event.event_type == "plan_step_started":
         step = data.get("step")
-        if isinstance(step, int) and step > 0:
+        if type(step) is int and step > 0:
             plan_step = step
     elif event.event_type == "plan_step_completed":
         step = data.get("step")
-        if isinstance(step, int) and step > 0:
+        if type(step) is int and step > 0:
             plan_step = step + 1
     elif event.event_type in {"recovery_completed", "subtask_resume_retry_started"}:
         step = data.get("resume_step")
-        if isinstance(step, int) and step > 0:
+        if type(step) is int and step > 0:
             plan_step = step
     if event.event_type == "subtask_started":
         value = data.get("subtask_id")
         subtask_id = value if isinstance(value, str) else None
         subtask_step = 1
         steps = data.get("plan_steps")
-        if isinstance(steps, list) and steps and isinstance(steps[0], int) and steps[0] > 0:
+        if isinstance(steps, list) and steps and type(steps[0]) is int and steps[0] > 0:
             plan_step = steps[0]
     elif event.event_type == "subtask_progress":
         if data.get("subtask_id") == subtask_id:
             step = data.get("plan_step")
-            if isinstance(step, int) and step > 0:
+            if type(step) is int and step > 0:
                 subtask_step = step
             parent_step = data.get("parent_plan_step")
-            if isinstance(parent_step, int) and parent_step > 0:
+            if type(parent_step) is int and parent_step > 0:
                 plan_step = parent_step
     elif event.event_type == "subtask_retry_started":
         if data.get("subtask_id") == subtask_id:
             step = data.get("resume_step")
-            if isinstance(step, int) and step > 0:
+            if type(step) is int and step > 0:
                 subtask_step = step
             parent_step = data.get("parent_plan_step")
-            if isinstance(parent_step, int) and parent_step > 0:
+            if type(parent_step) is int and parent_step > 0:
                 plan_step = parent_step
     elif event.event_type in {"subtask_completed", "subtask_failed", "subtask_blocked"}:
         if data.get("subtask_id") == subtask_id:
