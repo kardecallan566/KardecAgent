@@ -605,3 +605,51 @@ def test_resume_step_requires_positive_integer(tmp_path, value):
             lambda subtask: SubtaskExecutionResult(subtask.id, "completed", "done", ["verified"]),
             resume_step=value,
         )
+
+
+def test_typed_specialist_handoff_contains_only_approved_scope_and_context(tmp_path):
+    from kardecagent.agent.specialist_handoff import SpecialistHandoff, SpecialistHandoffError
+
+    board = TaskBoard()
+    dependency = Subtask("base", "Base", "Build base", scope=("src/base",), plan_steps=(1,))
+    dependency.status = SubtaskStatus.COMPLETED
+    dependency.result = "Base implemented"
+    dependency.evidence = ["base tests passed"]
+    board.add(dependency)
+    target = Subtask("tests", "Test base", "Validate base", role="tester", scope=("tests/base",), dependencies=("base",), plan_steps=(2,))
+    board.add(target)
+    handoff = SpecialistHandoff.build("Project task", make_plan(2), target, board)
+    payload = handoff.as_dict()
+    assert payload["role"] == "tester"
+    assert payload["approved_plan_steps"] == [2]
+    assert payload["allowed_paths"] == ["tests/base"]
+    assert payload["dependencies"] == [{"subtask_id": "base", "summary": "Base implemented", "evidence": ["base tests passed"]}]
+    assert payload["permissions_granted"] == []
+    assert payload["authority"] == "approved_plan_and_declared_scope_only"
+    dependency.status = SubtaskStatus.FAILED
+    with pytest.raises(SpecialistHandoffError, match="not completed"):
+        SpecialistHandoff.build("Project task", make_plan(2), target, board)
+
+
+def test_specialist_outcome_rejects_wrong_subtask_and_unsubstantiated_success(tmp_path):
+    from kardecagent.agent.specialist_handoff import SpecialistHandoff, SpecialistOutcome, SpecialistHandoffError
+    board = TaskBoard()
+    subtask = Subtask("one", "Work", "Do work", role="developer", scope=("src",), plan_steps=(1,))
+    board.add(subtask)
+    handoff = SpecialistHandoff.build("Project", make_plan(1), subtask, board)
+    with pytest.raises(SpecialistHandoffError, match="does not match"):
+        SpecialistOutcome.validate(handoff, subtask_id="other", status="completed", summary="done", evidence=["verified"])
+    with pytest.raises(SpecialistHandoffError, match="requires evidence"):
+        SpecialistOutcome.validate(handoff, subtask_id="one", status="completed", summary="done", evidence=[])
+    outcome = SpecialistOutcome.validate(handoff, subtask_id="one", status="completed", summary="done", evidence=["tests passed"])
+    assert outcome.handoff_id == handoff.handoff_id
+    assert outcome.as_dict()["role"] == "developer"
+
+
+def test_decomposition_accepts_security_and_documentation_specialists(tmp_path):
+    response = '{"subtasks":['
+    response += '{"id":"1","title":"Security review","objective":"Review security","role":"security_reviewer","scope":["src"],"dependencies":[],"completion_criteria":["review"],"plan_steps":[1]},'
+    response += '{"id":"2","title":"Docs","objective":"Document API","role":"documenter","scope":["docs"],"dependencies":[],"completion_criteria":["docs"],"plan_steps":[2]}]}'
+    board = Orchestrator(FakeLLM(response), Settings()).decompose(make_plan(2), tmp_path)
+    assert board.get("1").role == "security_reviewer"
+    assert board.get("2").role == "documenter"
