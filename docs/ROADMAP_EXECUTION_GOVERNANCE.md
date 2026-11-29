@@ -288,3 +288,8 @@ A clearly scoped one-file edit now uses a deterministic inspect/edit/read-back p
 The Studio runtime also retains a bounded in-memory summary of recent task outcomes. Follow-up questions such as "então conseguiu?" are answered from the task status and append-only execution events, not from a free-form model response. A file edit is only reported as verified when the journal contains a file-change event followed by a later read_file result for that same path. Failed or incomplete tasks are never described as successful. These outcomes are process-local; after a runtime restart, the assistant conservatively says it cannot confirm unless a durable task record is explicitly loaded.
 
 This increment addresses the observed planner context exhaustion for simple edits and the false-success conversational response. It does not claim that every local model can reliably produce valid tool calls: the existing tool schema, approval gates, bounded recovery, scope checks, and post-write verification remain authoritative. End-to-end Studio testing with LFM3 and smaller local models remains an exit criterion.
+
+
+### M3 specialist visibility in the Activity Center (incremental)
+
+The Studio Activity Center now derives a read-only specialist view from the existing append-only Core events. It presents typed handoff role, objective, declared path scope, returned status/summary/evidence, and conservative failure-routing recommendations. The view does not create approvals, reassign specialists, switch models, activate Skills, or resume tasks. This is an observability increment only; explicit approval and safe subtask resume remain separate work and continue to be required before any reassignment can occur.
