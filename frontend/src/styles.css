@@ -912,3 +912,28 @@ body { min-width:900px; }
 .task-telemetry-breakdown>div span{font-size:11px;color:#d4d8e2;overflow-wrap:anywhere}
 .task-telemetry-breakdown>div small{font-size:10px;color:#9299a7;text-align:right;white-space:nowrap}
 @media(max-width:1050px){.task-telemetry-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.task-telemetry-breakdown>div{align-items:flex-start;flex-direction:column}.task-telemetry-breakdown>div small{text-align:left;white-space:normal}}
+
+
+.manager-event-recovery {
+  margin: 8px 0 2px;
+  padding: 9px 11px;
+  border-left: 2px solid var(--accent, #6b8afd);
+  border-radius: 6px;
+  background: var(--panel-subtle, rgba(127, 127, 127, 0.08));
+}
+.manager-event-recovery strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 650;
+}
+.manager-event-recovery small {
+  display: block;
+  margin-top: 3px;
+  opacity: 0.7;
+  overflow-wrap: anywhere;
+}
+.manager-event-recovery p {
+  margin: 5px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
