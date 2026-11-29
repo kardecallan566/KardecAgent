@@ -257,3 +257,10 @@ The execution report is now schema version 2 and is assembled from the durable t
 For tasks marked completed, reconciliation now blocks a consistent-success result when approved plan steps are missing completion events, completion criteria lack exactly one matching non-empty evidence item, evidence references unapproved criteria, verification did not pass, independent review did not pass, or a present subtask board is incomplete. Non-completed tasks retain diagnostic reports without being misrepresented as successful.
 
 Remaining M2 work: reconcile journal file-change claims against a fresh workspace snapshot and artifact fingerprints at report time; add subtask-parent evidence aggregation coverage; validate persisted reports after restart and exercise the contract with real local-model runs. This increment does not claim the M2 exit gate is complete.
+
+
+### M2 workspace snapshot reconciliation and specialist Skills
+
+Execution reports now optionally receive the task workspace root and compare every journaled file change against its latest integrity fingerprint on disk. Missing fingerprints, mismatched content, path escapes and symlink traversal are reported as blockers for completed tasks. This is a read-only final snapshot check; it does not repair, overwrite or roll back workspace files. The report preserves per-file expected and observed SHA-256 values when safely measurable.
+
+Five additional native instruction-only Skills cover backend/API engineering, database engineering, DevOps/CI, performance profiling and technical documentation. They reuse existing foundational Skill dependencies and do not add tools, permissions, network access or automatic execution. Packaging/Studio validation and local runtime tests remain open.
