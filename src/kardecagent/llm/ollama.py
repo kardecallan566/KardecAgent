@@ -39,9 +39,19 @@ class OllamaClient:
         temperature: float = 0.2,
     ) -> OllamaResponse:
         prepared, budget_info = self.prepare_context(messages)
+        effective_output_reserve = budget_info.get(
+            "effective_output_reserve", budget_info["output_reserve"]
+        )
+        if effective_output_reserve < 64:
+            raise RuntimeError(
+                f"Ollama model {self.model!r} has insufficient safe output-token headroom "
+                f"({effective_output_reserve} tokens; prompt={budget_info.get('prompt_tokens', 'unknown')}, "
+                f"working_limit={budget_info.get('working_limit', 'unknown')}). "
+                "Reduce optional context or start a fresh conversation."
+            )
         options = {
             "temperature": temperature,
-            "num_predict": budget_info["output_reserve"],
+            "num_predict": effective_output_reserve,
         }
         if budget_info["context_window"] is not None:
             # Apply a bounded runtime context only when /api/show supplies an
@@ -160,9 +170,19 @@ class OllamaClient:
     ) -> OllamaResponse:
         """Use Ollama's native function-calling interface and normalize its first call."""
         prepared, budget_info = self.prepare_context(messages)
+        effective_output_reserve = budget_info.get(
+            "effective_output_reserve", budget_info["output_reserve"]
+        )
+        if effective_output_reserve < 64:
+            raise RuntimeError(
+                f"Ollama model {self.model!r} has insufficient safe output-token headroom "
+                f"({effective_output_reserve} tokens; prompt={budget_info.get('prompt_tokens', 'unknown')}, "
+                f"working_limit={budget_info.get('working_limit', 'unknown')}). "
+                "Reduce optional context or start a fresh conversation."
+            )
         options = {
             "temperature": temperature,
-            "num_predict": budget_info["output_reserve"],
+            "num_predict": effective_output_reserve,
         }
         if budget_info["context_window"] is not None:
             options["num_ctx"] = budget_info["working_limit"]
@@ -322,6 +342,16 @@ class OllamaClient:
             clean.pop("kardecagent_context_source", None)
             clean.pop("kardecagent_canonical", None)
             api_messages.append(clean)
+        available_output_tokens = max(
+            0,
+            final_measurement.budget.working_limit
+            - final_measurement.prompt_tokens
+            - final_measurement.budget.safety_margin,
+        )
+        effective_output_reserve = min(
+            final_measurement.budget.output_reserve,
+            available_output_tokens,
+        )
         info = {
             "model": self.model,
             "context_window": profile.get("context_window"),
@@ -337,6 +367,8 @@ class OllamaClient:
             ),
             "input_limit": final_measurement.budget.input_limit,
             "output_reserve": final_measurement.budget.output_reserve,
+            "effective_output_reserve": effective_output_reserve,
+            "available_output_tokens": available_output_tokens,
             "safety_margin": final_measurement.budget.safety_margin,
             "overflow_tokens": final_measurement.overflow_tokens,
             "removed_ephemeral_message_indexes": list(removed),
