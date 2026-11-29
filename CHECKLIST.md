@@ -122,9 +122,9 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Coder role
 - [x] Tester role
 - [x] Reviewer role
-- [ ] Shared task context
+- [~] Shared task context (immutable reviewer context snapshot with approved plan, scope and journal provenance; rollout to all roles remains)
 - [ ] Role prompts
-- [ ] Agent handoffs
+- [~] Agent handoffs (typed reviewer handoff with context identity and output digest; other specialist roles remain)
 - [ ] Failure routing
 - [ ] Context/execution tracking
 
