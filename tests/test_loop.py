@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from kardecagent.agent.loop import AgentLoop, _deterministic_simple_file_plan, _validate_specialist_reassignment
 from kardecagent.agent.plan import ExecutionPlan, PlanTracker
 from kardecagent.agent.recovery import RecoveryResult
