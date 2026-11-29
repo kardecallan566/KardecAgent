@@ -53,6 +53,10 @@ class SkillOrchestrator:
             names = tokens & self._tokens(item.name + " " + item.id.replace("-", " "))
             descriptions = tokens & self._tokens(item.description)
             raw = 3 * len(tags) + 2 * len(names) + len(descriptions)
+            # Prefer an explicitly installed workspace specialization over a
+            # similarly scored generic bundled guide.
+            if item.source == "project":
+                raw += 1.5
             if raw:
                 scored.append((item.id, raw / max(1, 3 * len(tokens))))
         scored.sort(key=lambda pair: (-pair[1], pair[0]))
