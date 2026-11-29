@@ -186,17 +186,31 @@ class OllamaClient:
         data = response.json()
         message = data.get("message") or {}
         calls = message.get("tool_calls") or []
+        if not isinstance(calls, list):
+            raise RuntimeError("Ollama returned native tool_calls in an invalid non-list format.")
+        if len(calls) > 1:
+            raise RuntimeError(
+                f"Ollama model {self.model!r} returned {len(calls)} native tool calls; "
+                "KardecAgent accepts exactly one action per execution turn."
+            )
         if calls:
-            function = calls[0].get("function") or {}
+            call = calls[0]
+            if not isinstance(call, dict):
+                raise RuntimeError("Ollama returned a malformed native tool call.")
+            function = call.get("function") or {}
+            if not isinstance(function, dict):
+                raise RuntimeError("Ollama returned a malformed native tool function.")
             name = function.get("name")
+            if not isinstance(name, str) or not name.strip():
+                raise RuntimeError("Ollama native tool call is missing a valid function name.")
             arguments = function.get("arguments", {})
             if isinstance(arguments, str):
                 try:
                     arguments = __import__("json").loads(arguments)
-                except ValueError:
-                    arguments = {}
+                except ValueError as exc:
+                    raise RuntimeError("Ollama native tool arguments are not valid JSON.") from exc
             if not isinstance(arguments, dict):
-                arguments = {}
+                raise RuntimeError("Ollama native tool arguments must be a JSON object.")
             args = dict(arguments)
             plan_step = args.pop("plan_step", None)
             normalized = {"tool": name, "arguments": args}
