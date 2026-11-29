@@ -226,6 +226,13 @@ class AgentExecutor:
                     "message": event.message[:500],
                     "iteration": event.iteration,
                 })
+        if not changed_files and not diff.strip():
+            return {
+                "status": "pass",
+                "summary": "No workspace changes were made; implementation review was not applicable.",
+                "findings": [],
+                "review_mode": "no_workspace_changes",
+            }
         payload = {
             "task": task,
             "approved_plan": plan.as_dict(),
