@@ -412,7 +412,7 @@ class AgentLoop:
                 "plan_fallback_created",
                 "A bounded single-file plan was created without a model planning call.",
                 fallback_kind="single_file_operation",
-                target_path=deterministic_plan.steps[0].split()[4],
+                target_path=deterministic_plan.steps[0].split(" de ", 1)[1].split(" ", 1)[0],
                 planning_mode="deterministic_single_file",
                 reason="A one-file edit has a fixed inspect-edit-readback workflow; model-generated planning is unnecessary.",
                 requires_user_approval=True,
