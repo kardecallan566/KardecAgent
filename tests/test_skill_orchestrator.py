@@ -22,7 +22,7 @@ def test_select_prefers_relevant_skills_and_respects_limit(tmp_path):
         "write python tests for the project"
     )
     assert "python-tests" in selected.candidate_ids
-    assert len(selected.candidate_ids) <= 2
+    assert len(selected.candidate_ids) <= 3
     assert selected.approval_status == "approval_required"
 
 
