@@ -131,6 +131,10 @@ def parse_tool_call(content: str, *, expected_plan_step: int | None = None) -> T
     if tool not in TOOL_SCHEMAS: raise ToolCallError("unknown tool: " + tool)
     plan_step = payload.get("plan_step")
     plan_step_inferred = False
+    # Some small models serialize integer fields as decimal strings. Preserve
+    # an explicit numeric step so the executor can still reject future-step jumps.
+    if isinstance(plan_step, str) and plan_step.strip().lstrip("-").isdigit():
+        plan_step = int(plan_step.strip())
     if tool in STEP_REQUIRED_TOOLS and (
         plan_step is None or isinstance(plan_step, str)
     ) and expected_plan_step is not None:
