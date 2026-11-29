@@ -112,6 +112,24 @@ def _is_date_question(message: str) -> bool:
     return bool(re.search(r"\b(?:que dia [eé] hoje|qual [eé] a data de hoje|data de hoje|dia de hoje|que data [eé] hoje)\b", normalized))
 
 
+def _requires_workspace_context(message: str) -> bool:
+    """Only inspect and attach the project when the user asks about workspace data."""
+    normalized = " ".join(message.casefold().split())
+    file_reference = re.search(
+        r"(?<![\w])(?:[\w.-]+[\\/])*[\w.-]+\.[a-z0-9_-]{1,10}",
+        normalized,
+    )
+    workspace_intent = re.search(
+        r"\b(?:arquivo|arquivos|ficheiro|ficheiros|projeto|workspace|pasta|diret[oó]rio|"
+        r"c[oó]digo|implementa[cç][aã]o|fun[cç][aã]o|classe|m[oó]dulo|script|"
+        r"estrutura|reposit[oó]rio|editor|aba aberta|conte[uú]do|ler|leia|abrir|"
+        r"modificar|alterar|editar|substituir|criar|apagar|excluir|renomear|"
+        r"corrigir|depurar|debugar|compilar|testar)\b",
+        normalized,
+    )
+    return bool(file_reference or workspace_intent)
+
+
 def _project_inventory_reply(project_files: list[str], inspected: list[dict]) -> str:
     if not project_files:
         return "A pasta do workspace está acessível, mas não encontrei arquivos nela."
@@ -730,8 +748,11 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 from .tools.filesystem import ProjectFilesystem
                 from .project.context import project_snapshot
                 import re
-                fs = ProjectFilesystem(root)
-                project_files = project_snapshot(root, limit=250)
+                needs_workspace_context = _requires_workspace_context(text)
+                fs = ProjectFilesystem(root) if needs_workspace_context else None
+                # Greetings and ordinary conversation must not serialize the
+                # project tree into the prompt or exhaust the model context.
+                project_files = project_snapshot(root, limit=120) if needs_workspace_context else []
                 if _is_date_question(text):
                     answer = "Hoje é " + _local_date_context()["date_pt_br"] + "."
                     _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": answer}})
@@ -817,6 +838,8 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 inspected = []
                 for relative in inspect_paths[:8]:
                     try:
+                        if fs is None:
+                            raise ValueError("Workspace context was not requested.")
                         content = fs.read_file(relative)
                         inspected.append({"path": relative, "content": content[:12000], "truncated": len(content) > 12000})
                     except (OSError, ValueError):
@@ -830,11 +853,14 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                         "provider": "Ollama",
                         "active_model": str(configured_model),
                     },
-                    "workspace_root": str(root),
-                    "project_files": project_files,
-                    "inspected_files": inspected,
-                    "active_editor": active_editor,
-                    "instruction": "Estes dados foram lidos diretamente do workspace ativo. Use-os como evidência; nunca diga que não tem acesso aos arquivos. Se um arquivo não estiver listado ou não puder ser lido, informe isso com precisão.",
+                    "workspace_context_included": needs_workspace_context,
+                    **({
+                        "workspace_root": str(root),
+                        "project_files": project_files,
+                        "inspected_files": inspected,
+                        "active_editor": active_editor,
+                        "instruction": "Estes dados foram lidos diretamente do workspace ativo. Use-os como evidência; nunca diga que não tem acesso aos arquivos. Se um arquivo não estiver listado ou não puder ser lido, informe isso com precisão.",
+                    } if needs_workspace_context else {}),
                 }
                 if analysis_request:
                     answer = _project_inventory_reply(project_files, inspected)
@@ -855,7 +881,7 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                     continue
 
                 chat_messages = [
-                    {"role": "system", "content": "Você é o KardecAgent, assistente técnico da IDE, conectado ao workspace local e executado por um modelo local configurado no Ollama. O produto é o KardecAgent; o modelo subjacente é identificado em runtime_identity. Nunca diga que foi desenvolvido pela Anthropic, OpenAI ou outro fornecedor sem evidência explícita; não confunda a identidade do agente com o fornecedor do modelo. Nunca negue acesso aos modelos locais: para listá-los, use os dados de runtime_identity.local_models fornecidos no contexto ou responda com precisão se a consulta ao Ollama falhou. Você recebe abaixo uma listagem real de arquivos e, quando solicitado, conteúdo real dos arquivos. Use esse contexto para responder perguntas sobre o projeto. Se pedirem para ver um arquivo específico, baseie a resposta em inspected_files. Se perguntarem sobre o arquivo aberto no editor, use active_editor, que pode conter alterações ainda não salvas e tem precedência sobre a cópia em disco. Se pedirem análise do projeto, analise a árvore e os arquivos de configuração/README fornecidos; não invente conteúdo não inspecionado. Para perguntas sobre a data atual, use obrigatoriamente current_local_datetime.date_pt_br presente no contexto; nunca use datas de treinamento ou invente uma data. Responda em português quando o usuário usar português. Seja objetivo: no máximo 8 itens em listas, sem etapas repetidas. Não repita palavras ou frases por acidente e não acrescente uma oferta genérica de ajuda ao final de toda resposta. Esta é uma conversa, não execute alterações nem comandos e não invente ações. Para modificar arquivos, o usuário deve pedir a tarefa de implementação."},
+                    {"role": "system", "content": "Você é o KardecAgent, assistente técnico da IDE, conectado ao workspace local e executado por um modelo local configurado no Ollama. O produto é o KardecAgent; o modelo subjacente é identificado em runtime_identity. Nunca diga que foi desenvolvido pela Anthropic, OpenAI ou outro fornecedor sem evidência explícita; não confunda a identidade do agente com o fornecedor do modelo. Nunca negue acesso aos modelos locais: para listá-los, use os dados de runtime_identity.local_models fornecidos no contexto ou responda com precisão se a consulta ao Ollama falhou. Quando houver dados de workspace no contexto, use-os como evidência para perguntas sobre o projeto. Se pedirem para ver um arquivo específico, baseie a resposta em inspected_files. Se perguntarem sobre o arquivo aberto no editor, use active_editor, que pode conter alterações ainda não salvas e tem precedência sobre a cópia em disco. Se pedirem análise do projeto, analise a árvore e os arquivos de configuração/README fornecidos; não invente conteúdo não inspecionado. Em conversas comuns sem contexto de workspace, responda diretamente sem inventar detalhes do projeto. Para perguntas sobre a data atual, use obrigatoriamente current_local_datetime.date_pt_br presente no contexto; nunca use datas de treinamento ou invente uma data. Responda em português quando o usuário usar português. Seja objetivo: no máximo 8 itens em listas, sem etapas repetidas. Não repita palavras ou frases por acidente e não acrescente uma oferta genérica de ajuda ao final de toda resposta. Esta é uma conversa, não execute alterações nem comandos e não invente ações. Para modificar arquivos, o usuário deve pedir a tarefa de implementação."},
                     {"role": "system", "content": "CONTEXTO REAL DO WORKSPACE (JSON): " + json.dumps(workspace_context, ensure_ascii=False)[:50000]},
                     *safe_history,
                     {"role": "user", "content": text.strip()},
