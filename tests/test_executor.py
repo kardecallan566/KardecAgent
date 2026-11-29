@@ -7,6 +7,31 @@ from kardecagent.config import Settings
 from kardecagent.llm.client import LLMResponse
 
 
+
+
+import pytest
+
+from kardecagent.agent.executor import AgentExecutor
+
+
+@pytest.fixture(autouse=True)
+def _stub_independent_reviewer_for_execution_fixtures(monkeypatch):
+    """Keep deterministic execution tests independent from reviewer prompt calls.
+
+    The reviewer contract and failure modes are covered in test_independent_review.py.
+    These modules focus on execution behavior and use scripted implementer responses.
+    """
+    monkeypatch.setattr(
+        AgentExecutor,
+        "_independent_review",
+        lambda self, root, task, plan, state, verification, allowed_scope: {
+            "status": "pass",
+            "summary": "Deterministic reviewer fixture approved the verified test artifact.",
+            "findings": [],
+        },
+    )
+
+
 class FakeLLM:
     def __init__(self, responses: list[str]) -> None:
         self.responses = iter(responses)
