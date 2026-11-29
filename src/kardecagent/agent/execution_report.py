@@ -73,6 +73,17 @@ def _reconcile_completion(plan, state, completed_steps, criteria_evidence,
         and review.get("status") == "pass"
         and not review.get("findings")
     )
+    deterministic_microtask_passed = bool(
+        plan is not None
+        and getattr(plan, "deterministic_operation", None) is not None
+        and any(
+            event.event_type == "deterministic_microtask_completed"
+            and event.data.get("readback_verified") is True
+            and event.data.get("model_inference_used") is False
+            for event in state.events
+        )
+    )
+    review_required = not deterministic_microtask_passed
 
     if state.status.value == "completed":
         if plan is None:
@@ -91,7 +102,7 @@ def _reconcile_completion(plan, state, completed_steps, criteria_evidence,
             reasons.append("duplicate_completion_criteria_evidence")
         if not verification_passed:
             reasons.append("verification_not_passed")
-        if not review_passed:
+        if review_required and not review_passed:
             reasons.append("independent_review_not_passed")
         if board_complete is False:
             reasons.append("subtask_board_incomplete")
@@ -114,6 +125,12 @@ def _reconcile_completion(plan, state, completed_steps, criteria_evidence,
         "verification_passed": verification_passed if verification is not None else None,
         "independent_review_status": review.get("status") if isinstance(review, dict) else None,
         "independent_review_passed": review_passed if review is not None else None,
+        "review_required": review_required,
+        "review_gate_status": (
+            "not_required_deterministic_microtask"
+            if deterministic_microtask_passed
+            else "passed" if review_passed else "pending_or_failed"
+        ),
         "subtask_board_complete": board_complete,
     }
 
