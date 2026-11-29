@@ -34,6 +34,7 @@ class FailureDiagnostic:
     plan_step: int | None = None
     details: dict[str, Any] = field(default_factory=dict)
     recovery_strategy: str = "manual_review"
+    recovery_guidance: str = "Interrompa a repetição automática e solicite revisão com a evidência original."
 
     def as_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -128,7 +129,8 @@ def diagnose_failure(
         recovery_strategy = "stop_and_report_empty_model_output"
     elif any(marker in normalized for marker in (
         "done_reason=length", "maximum generation length", "output was truncated",
-        "max_tokens limit", "reached the token limit",
+        "max_tokens limit", "reached the token limit", "generation limit",
+        "limite de geração", "limite de tokens",
     )):
         category = FailureCategory.MODEL_OUTPUT_TRUNCATED
         recovery_strategy = "reduce_response_scope_without_model_switch"
@@ -149,6 +151,19 @@ def diagnose_failure(
         recovery_strategy = "stop_and_request_workspace_conflict_resolution"
     else:
         recovery_strategy = "manual_review"
+    guidance_by_strategy = {
+        "compact_optional_context": "O contexto disponível ficou insuficiente. Preserve a instrução atual e as evidências canônicas; compacte apenas histórico e contexto opcional ou divida a tarefa em etapas.",
+        "stop_and_report_empty_model_output": "O modelo devolveu uma resposta vazia. Nenhuma ação será considerada concluída; não repita o mesmo pedido indefinidamente nem troque de modelo sem aprovação.",
+        "reduce_response_scope_without_model_switch": "A geração foi interrompida pelo limite. Reduza a saída ou divida a etapa mantendo o modelo atual; não descarte evidências obrigatórias.",
+        "inspect_tool_contract_once": "A resposta não respeitou o contrato de ferramenta. Valide o esquema e use no máximo um fallback de protocolo suportado; não repita o mesmo envelope inválido.",
+        "retry_same_provider_once": "A falha parece transitória. Uma única repetição no mesmo provedor só é segura quando a operação é idempotente e o orçamento de retry permite.",
+        "retry_idempotent_tool_once": "A ferramenta falhou por uma condição transitória. Repita uma vez apenas se não houver efeito externo parcial ou duplicação.",
+        "inspect_failed_check_and_apply_scoped_fix": "Inspecione a saída do teste que falhou e corrija somente o escopo aprovado; execute novamente a verificação específica.",
+        "resume_approved_plan_from_last_verified_step": "Retome o plano já aprovado a partir da última etapa verificada, sem criar um novo plano nem ampliar o escopo.",
+        "stop_and_request_workspace_conflict_resolution": "O workspace mudou desde a auditoria. Interrompa rollback/retry e peça resolução do conflito antes de tocar nos arquivos.",
+        "manual_review": "Interrompa a repetição automática e solicite revisão com a evidência original.",
+    }
+    recovery_guidance = guidance_by_strategy[recovery_strategy]
     details: dict[str, Any] = {}
     for key in ("repeated_count", "conflict_paths", "recovery_id", "limit", "resume_step"):
         if key in data:
@@ -174,4 +189,5 @@ def diagnose_failure(
         plan_step=data.get("plan_step") if isinstance(data.get("plan_step"), int) else None,
         details=details,
         recovery_strategy=recovery_strategy,
+        recovery_guidance=recovery_guidance,
     )
