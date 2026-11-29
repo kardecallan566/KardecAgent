@@ -202,7 +202,7 @@ class AgentExecutor:
         evidence_events = []
         for event in state.events:
             if event.event_type == "file_change":
-                for item in event.data.get("changes", []):
+                for item in event.data.get("files", event.data.get("changes", [])):
                     if isinstance(item, dict) and isinstance(item.get("path"), str):
                         changed_files[item["path"]] = {
                             key: item.get(key) for key in (
