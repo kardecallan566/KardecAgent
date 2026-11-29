@@ -303,3 +303,16 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] M3/M6 incremental: bundle seven native, read-only skills with dependency-aware selection and explicit session approval.
 - [ ] Verify native skill resources are present in wheel/sdist and Windows Studio packaging; verify Studio displays native entries as read-only.
 - [ ] Validate failure-class recovery against real Ollama/LFM3 runs and ensure no model switch or unsafe tool retry occurs without approval.
+
+
+## Native specialist Skills (incremental)
+- [x] Backend/API engineering
+- [x] Database engineering
+- [x] DevOps and CI/CD engineering
+- [x] Performance profiling and measurement discipline
+- [x] Technical documentation and architecture records
+- [~] Validate wheel/sdist/Windows packaging and Studio catalog rendering for all twelve native Skills.
+
+## M2 workspace reconciliation
+- [x] Compare journal file paths and after-fingerprints with a fresh workspace snapshot at report generation; reject path escapes and symlink traversal.
+- [~] Parent/subtask evidence aggregation, persistence-after-restart validation, and real local-model end-to-end validation remain.
