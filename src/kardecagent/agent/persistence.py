@@ -417,24 +417,49 @@ class TaskStore:
 
     @staticmethod
     def _event_from_dict(event: dict) -> AgentEvent:
-        return AgentEvent(
-            int(event["iteration"]),
-            event["event_type"],
-            event["message"],
-            dict(event.get("data", {})),
-            str(event.get("timestamp", "")),
-            int(event.get("sequence", 0)),
-        )
+        if not isinstance(event, dict):
+            raise PersistenceError("persisted task event must be an object")
+        iteration = event.get("iteration")
+        sequence = event.get("sequence", 0)
+        event_type = event.get("event_type")
+        message = event.get("message")
+        data = event.get("data", {})
+        timestamp = event.get("timestamp", "")
+        if type(iteration) is not int or iteration < 0:
+            raise PersistenceError("persisted task event iteration is invalid")
+        if type(sequence) is not int or sequence < 0:
+            raise PersistenceError("persisted task event sequence is invalid")
+        if not isinstance(event_type, str) or not event_type.strip():
+            raise PersistenceError("persisted task event type is invalid")
+        if not isinstance(message, str) or not isinstance(data, dict):
+            raise PersistenceError("persisted task event payload is invalid")
+        if not isinstance(timestamp, str):
+            raise PersistenceError("persisted task event timestamp is invalid")
+        return AgentEvent(iteration, event_type, message, dict(data), timestamp, sequence)
 
     def _state_from_payload(self, payload: dict) -> TaskState:
-        events = [self._event_from_dict(event) for event in payload.get("events", [])]
+        if not isinstance(payload.get("task"), str) or not payload["task"].strip():
+            raise PersistenceError("persisted task name is invalid")
+        if not isinstance(payload.get("project_root"), str) or not payload["project_root"].strip():
+            raise PersistenceError("persisted project root is invalid")
+        iteration = payload.get("iteration")
+        if type(iteration) is not int or iteration < 0:
+            raise PersistenceError("persisted task iteration must be a non-negative integer")
+        raw_events = payload.get("events", [])
+        if not isinstance(raw_events, list):
+            raise PersistenceError("persisted task events must be a list")
+        try:
+            status = TaskStatus(payload["status"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise PersistenceError("persisted task status is invalid") from exc
+        events = [self._event_from_dict(event) for event in raw_events]
         for index, event in enumerate(events, start=1):
             event.sequence = index
         return TaskState(
             payload["task"],
             payload["project_root"],
-            TaskStatus(payload["status"]),
-            int(payload["iteration"]),
+            status,
+            iteration,
             events,
         )
 
