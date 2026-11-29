@@ -292,3 +292,15 @@ def test_escalating_client_allows_only_one_model_switch_per_task():
     client.set_approval_callback(lambda request: requests.append(request) or True)
     approved_new_task, _ = client.request_escalation("new task may escalate once")
     assert approved_new_task
+
+
+
+def test_planning_marker_always_selects_primary_model():
+    router = ModelRouter("qwen3.5:4b", "qwen3.5:2b")
+    decision = router.decide([
+        {"role": "system", "content": "KARDECAGENT_PLANNING Return a structured execution plan."},
+        {"role": "user", "content": "Create a plan to update one file."},
+    ])
+
+    assert decision.tier == "primary"
+    assert decision.model == "qwen3.5:4b"
