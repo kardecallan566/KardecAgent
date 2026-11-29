@@ -1,0 +1,23 @@
+{
+  "id": "devops-ci-engineering",
+  "name": "DevOps e engenharia de CI/CD",
+  "description": "Analisa pipelines, builds, empacotamento e releases com rastreabilidade e rollback.",
+  "version": "1.0.0",
+  "tags": [
+    "devops",
+    "ci",
+    "cd",
+    "github-actions",
+    "pipeline",
+    "docker",
+    "build",
+    "release",
+    "deploy",
+    "packaging"
+  ],
+  "dependencies": [
+    "project-analysis",
+    "testing-debugging",
+    "security-review"
+  ]
+}
