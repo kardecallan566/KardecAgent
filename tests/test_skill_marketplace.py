@@ -142,7 +142,7 @@ def test_native_skill_identifier_is_reserved_from_marketplace_import(tmp_path, m
     })
     with pytest.raises(SkillMarketplaceError, match="identificador pertence a uma Skill nativa"):
         preview_github_skill(
-            tmp_path, "https://github.com/acme/skills/tree/main/python-testing"
+            tmp_path, "https://github.com/acme/skills/tree/main/python-engineering"
         )
 
 
