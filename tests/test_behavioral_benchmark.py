@@ -184,3 +184,26 @@ def test_behavioral_benchmark_unknown_digest_stays_unknown():
     report = run_behavioral_benchmark(client, probes=probe)
 
     assert report.model_digest is None
+
+
+def test_behavioral_benchmark_discovers_digest_from_ollama_client():
+    class ManifestClient(FakeClient):
+        model_digest = None
+
+        def get_model_digest(self):
+            return "sha256:from-manifest"
+
+    client = ManifestClient(["yes"])
+    probe = (
+        BehavioralProbe(
+            name="single",
+            task_type="instruction_following",
+            system_prompt="Exact.",
+            prompt="Say yes.",
+            validator=lambda text: text == "yes",
+        ),
+    )
+
+    report = run_behavioral_benchmark(client, probes=probe)
+
+    assert report.model_digest == "sha256:from-manifest"
