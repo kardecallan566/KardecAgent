@@ -1538,7 +1538,7 @@ class AgentLoop:
         self, project_root: Path, task: str, plan: ExecutionPlan, state: TaskState,
         *, persistence_callback=None,
     ) -> TaskState:
-        """Apply one approved literal or AST-backed structural edit without model inference."""
+        """Apply one approved literal, AST-backed, or recoverable multi-file edit without model inference."""
         operation = plan.deterministic_operation
         if isinstance(operation, dict) and operation.get("kind") == "batch_write_files":
             return self._execute_deterministic_file_transaction(
