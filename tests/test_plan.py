@@ -226,3 +226,31 @@ def test_parse_plan_rejects_invalid_python_symbol_range():
 
     with pytest.raises(PlanError, match="unsupported values"):
         parse_plan(json.dumps(payload, ensure_ascii=False))
+
+
+def test_parse_plan_preserves_deterministic_python_symbol_replacement():
+    import json
+
+    operation = {
+        "kind": "replace_python_symbol",
+        "path": "loucura.py",
+        "symbol_name": "greet",
+        "symbol_kind": "function",
+        "start_line": 1,
+        "end_line": 2,
+        "original_span": "def greet():\n    return 'old'\n",
+        "replacement_span": "def greet():\n    return 'new'\n",
+        "expected_sha256": "c" * 64,
+    }
+    payload = {
+        "summary": "Replace greet",
+        "steps": ["Inspect file", "Replace the exact AST function"],
+        "validation": ["Parse Python syntax"],
+        "risks": [],
+        "completion_criteria": ["New function is present and valid"],
+        "deterministic_operation": operation,
+    }
+
+    plan = parse_plan(json.dumps(payload, ensure_ascii=False))
+
+    assert plan.deterministic_operation == operation
