@@ -113,6 +113,14 @@ def _is_date_question(message: str) -> bool:
     normalized = " ".join(message.casefold().split())
     return bool(re.search(r"\b(?:que dia [eé] hoje|qual [eé] a data de hoje|data de hoje|dia de hoje|que data [eé] hoje)\b", normalized))
 
+def _is_simple_greeting(message: str) -> bool:
+    """Recognize standalone greetings that should not depend on model inference."""
+    normalized = " ".join(message.casefold().strip().split())
+    return bool(re.fullmatch(
+        r"(?:oi|olá|ola|e aí|eai|bom dia|boa tarde|boa noite|tudo bem)[!?.]*",
+        normalized,
+    ))
+
 
 def _bounded_chat_history(
     history: list,
@@ -152,7 +160,7 @@ def _is_explicit_file_mutation_request(message: str) -> bool:
     if re.search(r"^\s*(?:como|por que|porque|qual|o que|me explique|explique|me diga|quero saber)\b", normalized):
         return False
     action = re.search(
-        r"\b(?:coloque|colocar|adicione|adicionar|insira|inserir|modifique|modificar|"
+        r"\b(?:implemente|implementar|implementa|implement|coloque|colocar|adicione|adicionar|insira|inserir|modifique|modificar|"
         r"altere|alterar|edite|editar|substitua|substituir|escreva|escrever|"
         r"crie|criar|remova|remover|apague|apagar|append|write|modify|update|replace|create|delete)\b",
         normalized,
@@ -1066,6 +1074,10 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                     answer = "Hoje é " + _local_date_context()["date_pt_br"] + "."
                     _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": answer}})
                     continue
+                if _is_simple_greeting(text):
+                    answer = "Oi! 👋 Estou aqui como o KardecAgent. Como posso ajudar?"
+                    _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": answer}})
+                    continue
 
                 identity_question = re.search(
                     r"\b(?:que|qual)\s+modelo\s+(?:(?:voce|você)\s+(?:e|é|usa|est[aá]\s+usando)|(?:e|é)\s+(?:voce|você))\b",
@@ -1192,7 +1204,10 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 chat_messages = [
                     {"role": "system", "content": "Você é o KardecAgent, assistente técnico da IDE, conectado ao workspace local e executado por um modelo local configurado no Ollama. O produto é o KardecAgent; o modelo subjacente é identificado em runtime_identity. Nunca diga que foi desenvolvido pela Anthropic, OpenAI ou outro fornecedor sem evidência explícita; não confunda a identidade do agente com o fornecedor do modelo. Nunca negue acesso aos modelos locais: para listá-los, use os dados de runtime_identity.local_models fornecidos no contexto ou responda com precisão se a consulta ao Ollama falhou. Quando houver dados de workspace no contexto, use-os como evidência para perguntas sobre o projeto. Se pedirem para ver um arquivo específico, baseie a resposta em inspected_files. Se perguntarem sobre o arquivo aberto no editor, use active_editor, que pode conter alterações ainda não salvas e tem precedência sobre a cópia em disco. Se pedirem análise do projeto, analise a árvore e os arquivos de configuração/README fornecidos; não invente conteúdo não inspecionado. Em conversas comuns sem contexto de workspace, responda diretamente sem inventar detalhes do projeto. Para perguntas sobre a data atual, use obrigatoriamente current_local_datetime.date_pt_br presente no contexto; nunca use datas de treinamento ou invente uma data. Responda em português quando o usuário usar português. Seja objetivo: no máximo 8 itens em listas, sem etapas repetidas. Não repita palavras ou frases por acidente e não acrescente uma oferta genérica de ajuda ao final de toda resposta. Esta é uma conversa, não execute alterações nem comandos e não invente ações. Nunca afirme que um arquivo foi modificado apenas porque um trecho de código foi exibido no chat: a conclusão exige tarefa concluída e evidência no journal de leitura do arquivo após a mutação. Se essa evidência não estiver disponível, diga que não pode confirmar. Para modificar arquivos, o usuário deve pedir a tarefa de implementação."},
                     {"role": "system", "content": "CONTEXTO REAL DO WORKSPACE (JSON): " + json.dumps(workspace_context, ensure_ascii=False)[:50000]},
-                    *safe_history,
+                    *[
+                        {**item, "kardecagent_ephemeral": True}
+                        for item in safe_history
+                    ],
                     {"role": "user", "content": text.strip()},
                 ]
                 response = agent.llm.chat(chat_messages, temperature=0.3)

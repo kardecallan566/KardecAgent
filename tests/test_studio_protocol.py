@@ -881,9 +881,9 @@ def test_workspace_context_classifier_skips_greetings_and_general_conversation()
 def test_simple_chat_does_not_scan_or_attach_workspace_snapshot(monkeypatch, tmp_path):
     command = {
         "type": "chat.message", "schema_version": 1, "command_id": "small-chat",
-        "payload": {"message": "oi"},
+        "payload": {"message": "me explique recursão"},
     }
-    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + chr(10)))
     output = io.StringIO()
     monkeypatch.setattr(studio_protocol.sys, "stdout", output)
 
@@ -952,9 +952,9 @@ def test_chat_failed_includes_classified_recovery_guidance_for_empty_model_respo
         "type": "chat.message",
         "schema_version": 1,
         "command_id": "chat-empty-model",
-        "payload": {"message": "oi"},
+        "payload": {"message": "me explique por que a conversa falhou"},
     }
-    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + chr(10)))
     output = io.StringIO()
     monkeypatch.setattr(studio_protocol.sys, "stdout", output)
 
@@ -1139,3 +1139,73 @@ def test_chat_file_mutation_uses_approval_gated_task_pipeline(monkeypatch, tmp_p
     )
     assert any(item["type"] == "task.completed" for item in messages)
     assert not any(item["type"] == "assistant.response" for item in messages)
+
+
+def test_implemente_file_request_is_routed_to_approval_gated_task_pipeline(monkeypatch, tmp_path):
+    command = {
+        "type": "chat.message",
+        "schema_version": 1,
+        "command_id": "chat-implemente-file",
+        "payload": {
+            "message": 'eu preciso que voce faça implemente no arquiov loucura.py o seguinte comando print("kardec")',
+        },
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + chr(10)))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+    monkeypatch.setattr(studio_protocol, "_approval", lambda *args, **kwargs: True)
+
+    class FakeLLM:
+        def chat(self, *args, **kwargs):
+            raise AssertionError("A edição de arquivo deve entrar no pipeline de tarefas.")
+
+    class FakeAgent:
+        settings = SimpleNamespace(
+            max_iterations=4, max_command_output_chars=1200,
+            llm_timeout_seconds=30.0, command_timeout_seconds=15.0,
+            llm_model="lfm3:latest",
+        )
+        llm = FakeLLM()
+
+        def run(self, root, instruction, **kwargs):
+            assert instruction == command["payload"]["message"]
+            return SimpleNamespace(
+                status=TaskStatus.FAILED,
+                events=[AgentEvent(1, "plan_failed", "Could not produce a valid execution plan.", {}, sequence=1)],
+            )
+
+    assert studio_protocol._is_explicit_file_mutation_request(command["payload"]["message"])
+    assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert any(item["type"] == "task.created" for item in messages)
+    assert any(item["type"] == "task.failed" for item in messages)
+
+
+@pytest.mark.parametrize("greeting", ["oi", "olá!", "bom dia", "boa tarde", "boa noite", "tudo bem?"])
+def test_simple_greeting_does_not_depend_on_model_inference(monkeypatch, tmp_path, greeting):
+    command = {
+        "type": "chat.message",
+        "schema_version": 1,
+        "command_id": "simple-greeting",
+        "payload": {"message": greeting},
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + chr(10)))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    class FakeLLM:
+        def chat(self, *args, **kwargs):
+            raise AssertionError("Saudações simples não devem consumir contexto do modelo.")
+
+    class FakeAgent:
+        settings = SimpleNamespace(
+            max_iterations=4, max_command_output_chars=1200,
+            llm_timeout_seconds=30.0, command_timeout_seconds=15.0,
+            llm_model="lfm3:latest",
+        )
+        llm = FakeLLM()
+
+    assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    answer = next(item for item in messages if item["type"] == "assistant.response")
+    assert "KardecAgent" in answer["payload"]["message"]

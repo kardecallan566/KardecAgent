@@ -35,7 +35,7 @@ _SIMPLE_FILE_CREATE = re.compile(
     re.IGNORECASE,
 )
 _SIMPLE_FILE_EDIT = re.compile(
-    r"\b(?:altere|alterar|modifique|modificar|substitua|substituir|edite|editar|"
+    r"\b(?:implemente|implementar|implementa|implement|altere|alterar|modifique|modificar|substitua|substituir|edite|editar|"
     r"update|modify|replace|coloque|colocar|insira|inserir|escreva|escrever|"
     r"adicione|adicionar|grave|gravar)\b.*?"
     r"(?:\b(?:arquivo|file)\s+|(?:\bno\s+arquivo\s+)|(?:\bdentro\s+do\s+arquivo\s+))"
@@ -47,7 +47,7 @@ _FILE_REFERENCE = re.compile(
     re.IGNORECASE,
 )
 _SIMPLE_FILE_EDIT_INTENT = re.compile(
-    r"\b(?:altere|alterar|modifique|modificar|substitua|substituir|edite|editar|"
+    r"\b(?:implemente|implementar|implementa|implement|altere|alterar|modifique|modificar|substitua|substituir|edite|editar|"
     r"atualize|atualizar|update|modify|replace|coloque|colocar|insira|inserir|"
     r"escreva|escrever|adicione|adicionar|grave|gravar|reescreva|reescrever)\b",
     re.IGNORECASE,
@@ -576,15 +576,18 @@ class AgentLoop:
                     failure_kind="empty_or_unavailable_model_response",
                 )
                 if "empty response" in str(exc).casefold():
-                    fallback_plan = _deterministic_simple_file_plan(task)
+                    fallback_plan = _deterministic_simple_file_plan(
+                        task, conversation_history, active_editor_context
+                    )
                     if fallback_plan is not None:
                         state.record(
                             "plan_fallback_created",
                             "A bounded deterministic single-file plan was created after an empty model response.",
                             fallback_kind="single_file_operation",
-                            target_path=next(
-                                (step.split()[1] for step in fallback_plan.steps if step.startswith(("Criar ", "Atualizar "))),
-                                None,
+                            target_path=(
+                                re.search(r"\barquivo\s+(.+?)\s+conforme", fallback_plan.summary).group(1)
+                                if re.search(r"\barquivo\s+(.+?)\s+conforme", fallback_plan.summary)
+                                else None
                             ),
                             model=getattr(self.llm, "model", None),
                             requires_user_approval=True,

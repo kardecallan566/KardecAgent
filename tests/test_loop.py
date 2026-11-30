@@ -922,3 +922,49 @@ def test_task_board_reassignment_preserves_cursor_but_clears_failed_result():
     assert subtask.current_step == 2
     assert subtask.result is None
     assert subtask.evidence == []
+
+
+def test_deterministic_plan_recognizes_implemente_with_typo_in_arquivo(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("print('antes')" + chr(10), encoding="utf-8")
+    task = 'eu preciso que voce faça implemente no arquiov loucura.py o seguinte comando print("kardec")'
+    loop = AgentLoop(FakeLLM([]), Settings(max_iterations=1))
+    state = TaskState(task, str(tmp_path))
+
+    plan = loop._create_plan(tmp_path, task, state)
+
+    assert plan is not None
+    assert plan.deterministic_operation is not None
+    assert plan.deterministic_operation["path"] == "loucura.py"
+    assert plan.deterministic_operation["line"] == 'print("kardec")'
+    assert any(event.event_type == "plan_fallback_created" for event in state.events)
+
+
+def test_reported_implemente_request_completes_as_verified_single_file_microtask(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("print('antes')" + chr(10), encoding="utf-8")
+
+    class NoModelInference:
+        model = "lfm3:latest"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise AssertionError("A solicitação literal deve usar a microtarefa determinística.")
+
+    task = 'eu preciso que voce faça implemente no arquiov loucura.py o seguinte comando print("kardec")'
+    loop = AgentLoop(NoModelInference(), Settings(max_iterations=1))
+    state = loop.run(
+        tmp_path,
+        task,
+        approval_callback=lambda _plan: True,
+    )
+
+    assert state.status is TaskStatus.COMPLETED
+    assert target.read_text(encoding="utf-8") == 'print(\'antes\')' + chr(10) + 'print("kardec")' + chr(10)
+    completed = next(
+        event for event in state.events
+        if event.event_type == "deterministic_microtask_completed"
+    )
+    assert completed.data["model_inference_used"] is False
+    assert completed.data["readback_verified"] is True
+    report = next(event for event in state.events if event.event_type == "execution_report")
+    assert report.data["report"]["reconciliation"]["completion_consistent"] is True
