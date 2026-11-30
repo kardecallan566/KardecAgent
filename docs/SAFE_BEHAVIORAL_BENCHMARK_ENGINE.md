@@ -22,9 +22,9 @@ The existing agentic coding benchmark remains separate and runs in a temporary f
 
 Each result records model, probe, task type, pass/fail, latency, generated token count, throughput, response, and error. Reports aggregate a simple probe success rate while preserving individual evidence; this rate must not replace per-task evaluation profiles.
 
-The optional process-local TTL cache key includes model identity, an explicitly supplied model digest (when available), Ollama runtime version, probe version, and probe definitions. Unknown digests remain unknown. A model tag alone is not treated as an immutable model identity. Changing the digest, runtime version, or probe definitions invalidates cached results.
+The optional process-local TTL cache key includes model identity, the exact digest discovered from the Ollama model manifest (or an explicitly supplied digest), runtime version, probe version, and probe definitions. Unknown digests remain unknown. A model tag alone is not treated as an immutable model identity. Changing the digest, runtime version, or probe definitions invalidates cached results.
 
-The current cache is in-memory and is not persistent across application restarts. Durable storage and automatic digest discovery from the local Ollama manifest are follow-up integration work.
+The current cache is in-memory and is not persistent across application restarts. Durable storage across application restarts remains follow-up integration work.
 
 ## Safety and limitations
 
