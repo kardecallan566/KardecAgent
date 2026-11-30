@@ -8,6 +8,7 @@ import httpx
 
 from .context_budget import ContextBudgetManager
 from .cleaner import extract_json_payload
+from .model_capabilities import ModelCapabilityProfile
 
 
 @dataclass
@@ -31,6 +32,7 @@ class OllamaClient:
         self.timeout = timeout
         self.context_budget_manager = context_budget_manager or ContextBudgetManager()
         self._context_profile: dict[str, Any] | None = None
+        self._capability_profile: ModelCapabilityProfile | None = None
 
     def chat(
         self,
@@ -450,35 +452,35 @@ class OllamaClient:
             raise RuntimeError("Ollama returned invalid model metadata.")
         return data
 
+    def get_model_capability_profile(self, *, refresh: bool = False) -> ModelCapabilityProfile:
+        """Return evidence-backed capabilities; unknown facts remain unknown."""
+        if self._capability_profile is not None and not refresh:
+            return self._capability_profile
+        try:
+            metadata = self.show_model()
+        except Exception:
+            profile = ModelCapabilityProfile.unknown(self.model)
+        else:
+            profile = ModelCapabilityProfile.from_ollama_show(self.model, metadata)
+        self._capability_profile = profile
+        return profile
+
     def get_model_capabilities(self) -> dict[str, Any]:
-        """Translate explicit Ollama /api/show metadata into conservative routing facts."""
-        data = self.show_model()
-        raw_capabilities = data.get("capabilities")
-        capabilities = {
-            item.strip().casefold()
-            for item in raw_capabilities
-            if isinstance(item, str) and item.strip()
-        } if isinstance(raw_capabilities, list) else set()
-        model_info = data.get("model_info")
-        context_values = []
-        if isinstance(model_info, dict):
-            for key, value in model_info.items():
-                if (
-                    isinstance(key, str)
-                    and (key == "context_length" or key.endswith(".context_length"))
-                    and isinstance(value, int)
-                    and not isinstance(value, bool)
-                    and value > 0
-                ):
-                    context_values.append(value)
-        strengths = ["vision"] if "vision" in capabilities else []
+        """Compatibility adapter for existing routing consumers."""
+        profile = self.get_model_capability_profile()
         return {
-            "strengths": strengths,
-            "context_window": min(context_values) if context_values else None,
-            "parameter_billions": self._parameter_billions(data.get("details")),
-            "tool_calling": ("tools" in capabilities) if isinstance(raw_capabilities, list) else None,
+            "strengths": list(profile.strengths),
+            "context_window": profile.context_window,
+            "parameter_billions": profile.parameter_billions,
+            "tool_calling": profile.tool_calling,
             "reasoning_level": "unknown",
             "latency_tier": "unknown",
+            "family": profile.family,
+            "quantization": profile.quantization,
+            "capabilities": list(profile.capabilities),
+            "structured_output": profile.structured_output,
+            "metadata_available": profile.metadata_available,
+            "evidence": dict(profile.evidence),
         }
 
     def server_version(self) -> str:
