@@ -264,3 +264,105 @@ def test_write_files_transaction_rolls_back_prior_replacements_on_commit_failure
     assert fs.read_file("one.py") == "one = 1\n"
     assert fs.read_file("two.py") == "two = 2\n"
     assert not list(tmp_path.rglob("*.kardecagent-tmp"))
+
+
+
+def test_file_transaction_journal_recovers_partial_commit_on_filesystem_startup(tmp_path: Path):
+    import hashlib
+    from kardecagent.tools.transaction_journal import FileTransactionJournal
+
+    fs = ProjectFilesystem(tmp_path)
+    fs.write_file("one.py", "one = 1\\n")
+    fs.write_file("two.py", "two = 2\\n")
+    one = tmp_path / "one.py"
+    two = tmp_path / "two.py"
+    staged_one = tmp_path / ".one.py.recovery-fixture.kardecagent-tmp"
+    staged_two = tmp_path / ".two.py.recovery-fixture.kardecagent-tmp"
+    journal = FileTransactionJournal(tmp_path)
+    identifier = journal.prepare([
+        {
+            "path": one, "temporary": staged_one,
+            "original": b"one = 1\\n", "replacement": b"one = 10\\n",
+            "mode": one.stat().st_mode,
+        },
+        {
+            "path": two, "temporary": staged_two,
+            "original": b"two = 2\\n", "replacement": b"two = 20\\n",
+            "mode": two.stat().st_mode,
+        },
+    ])
+
+    # Simulate process termination after the first atomic replacement.
+    one.write_bytes(b"one = 10\\n")
+    staged_one.write_bytes(b"one = 10\\n")
+    staged_two.write_bytes(b"two = 20\\n")
+
+    recovered = ProjectFilesystem(tmp_path)
+
+    assert recovered.recovery_conflicts == []
+    assert one.read_bytes() == b"one = 1\\n"
+    assert two.read_bytes() == b"two = 2\\n"
+    assert not journal._journal_path(identifier).exists()
+    assert not staged_one.exists()
+    assert not staged_two.exists()
+
+
+def test_file_transaction_recovery_preserves_external_edits_and_reports_conflict(tmp_path: Path):
+    from kardecagent.tools.transaction_journal import FileTransactionJournal
+
+    fs = ProjectFilesystem(tmp_path)
+    fs.write_file("shared.py", "value = 1\\n")
+    target = tmp_path / "shared.py"
+    staged = tmp_path / ".shared.py.conflict.kardecagent-tmp"
+    journal = FileTransactionJournal(tmp_path)
+    identifier = journal.prepare([{
+        "path": target, "temporary": staged,
+        "original": b"value = 1\\n", "replacement": b"value = 2\\n",
+        "mode": target.stat().st_mode,
+    }])
+    target.write_bytes(b"value = 2\\n")
+    target.write_bytes(b"# external edit\\n")
+
+    recovered = ProjectFilesystem(tmp_path)
+
+    assert target.read_bytes() == b"# external edit\\n"
+    assert recovered.recovery_conflicts == [{
+        "transaction_id": identifier,
+        "paths": ["shared.py"],
+        "status": "conflict",
+    }]
+    assert journal._journal_path(identifier).is_file()
+
+
+def test_file_transaction_journal_corruption_blocks_workspace_writes(tmp_path: Path):
+    from kardecagent.tools.transaction_journal import TransactionJournalError
+
+    journal_dir = tmp_path / ".kardecagent" / "transactions"
+    journal_dir.mkdir(parents=True)
+    (journal_dir / ("a" * 32 + ".json")).write_text("{broken", encoding="utf-8")
+
+    with pytest.raises(TransactionJournalError, match="unreadable"):
+        ProjectFilesystem(tmp_path)
+
+
+def test_write_files_transaction_returns_durable_transaction_id_and_cleans_journal(tmp_path: Path):
+    import hashlib
+
+    fs = ProjectFilesystem(tmp_path)
+    fs.write_file("one.py", "value = 1\\n")
+    fs.write_file("two.py", "value = 2\\n")
+    result = fs.write_files_transaction([
+        {
+            "path": "one.py", "content": "value = 10\\n",
+            "expected_sha256": hashlib.sha256(b"value = 1\\n").hexdigest(),
+        },
+        {
+            "path": "two.py", "content": "value = 20\\n",
+            "expected_sha256": hashlib.sha256(b"value = 2\\n").hexdigest(),
+        },
+    ])
+
+    assert len(result["transaction_id"]) == 32
+    assert result["committed"] is True
+    assert not list((tmp_path / ".kardecagent" / "transactions").glob("*.json"))
+    assert not list(tmp_path.rglob("*.kardecagent-tmp"))
