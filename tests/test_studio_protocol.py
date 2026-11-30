@@ -881,7 +881,7 @@ def test_workspace_context_classifier_skips_greetings_and_general_conversation()
 def test_simple_chat_does_not_scan_or_attach_workspace_snapshot(monkeypatch, tmp_path):
     command = {
         "type": "chat.message", "schema_version": 1, "command_id": "small-chat",
-        "payload": {"message": "me explique por que a conversa falhou"},
+        "payload": {"message": "oi"},
     }
     monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + chr(10)))
     output = io.StringIO()
@@ -952,9 +952,9 @@ def test_chat_failed_includes_classified_recovery_guidance_for_empty_model_respo
         "type": "chat.message",
         "schema_version": 1,
         "command_id": "chat-empty-model",
-        "payload": {"message": "oi"},
+        "payload": {"message": "me explique por que a conversa falhou"},
     }
-    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + chr(10)))
     output = io.StringIO()
     monkeypatch.setattr(studio_protocol.sys, "stdout", output)
 
