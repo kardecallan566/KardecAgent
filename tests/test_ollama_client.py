@@ -908,3 +908,28 @@ def test_ollama_context_compiler_defaults_without_guessing_from_prompt(monkeypat
 
     assert info["task_type"] == "conversation"
     assert info["task_type_source"] == "conservative_default"
+
+
+def test_ollama_client_get_model_digest_matches_exact_selected_model(monkeypatch):
+    client = OllamaClient(model="qwen3.5:4b")
+    monkeypatch.setattr(
+        client,
+        "list_models",
+        lambda: [
+            {"name": "qwen3.5:8b", "digest": "sha256:wrong"},
+            {"name": "qwen3.5:4b", "digest": "sha256:expected"},
+        ],
+    )
+
+    assert client.get_model_digest() == "sha256:expected"
+
+
+def test_ollama_client_get_model_digest_returns_unknown_when_missing(monkeypatch):
+    client = OllamaClient(model="qwen3.5:4b")
+    monkeypatch.setattr(
+        client,
+        "list_models",
+        lambda: [{"name": "qwen3.5:8b", "digest": "sha256:other"}],
+    )
+
+    assert client.get_model_digest() is None
