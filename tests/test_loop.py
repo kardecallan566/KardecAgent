@@ -1110,7 +1110,7 @@ def test_python_symbol_removal_prepares_exact_decorated_function_span(tmp_path: 
     assert operation["symbol_name"] == "apagar"
     assert operation["symbol_kind"] == "function"
     assert operation["start_line"] == 4
-    assert operation["end_line"] == 5
+    assert operation["end_line"] == 6
     assert operation["original_span"] == "@staticmethod\ndef apagar():\n    return 2\n"
 
 
