@@ -1190,6 +1190,13 @@ def run_behavioral_benchmark(
                 runtime_version = None
     if model_digest is None:
         candidate = getattr(client, "model_digest", None)
+        if not isinstance(candidate, str) or not candidate:
+            digest_reader = getattr(client, "get_model_digest", None)
+            if callable(digest_reader):
+                try:
+                    candidate = digest_reader()
+                except Exception:
+                    candidate = None
         model_digest = candidate if isinstance(candidate, str) and candidate else None
     key = _behavioral_cache_key(
         model=model,
