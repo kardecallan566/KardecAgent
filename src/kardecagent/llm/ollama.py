@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from .context_budget import ContextBudgetManager
+from .context_compiler import ContextCompiler
 from .cleaner import extract_json_payload
 from .model_capabilities import ModelCapabilityProfile
 
@@ -305,10 +306,14 @@ class OllamaClient:
         """Measure every Ollama request and trim only explicitly ephemeral turns."""
         capability_profile = self.get_model_capability_profile()
         profile = self.get_context_profile()
+        task_type, task_type_source = ContextCompiler.task_type_from_messages(messages)
         initial_measurement = self.context_budget_manager.measure_for_profile(messages, capability_profile)
         structured_messages, source_budget_reports = (
             self.context_budget_manager.trim_structured_context(
-                messages, input_limit=initial_measurement.budget.input_limit
+                messages,
+                input_limit=initial_measurement.budget.input_limit,
+                task_type=task_type,
+                metadata_source=task_type_source,
             )
         )
         measurement = self.context_budget_manager.measure_for_profile(structured_messages, capability_profile)
@@ -332,6 +337,7 @@ class OllamaClient:
             clean.pop("kardecagent_ephemeral", None)
             clean.pop("kardecagent_context_source", None)
             clean.pop("kardecagent_canonical", None)
+            clean.pop("kardecagent_task_type", None)
             api_messages.append(clean)
         available_output_tokens = max(
             0,
@@ -345,6 +351,12 @@ class OllamaClient:
         )
         info = {
             "model": self.model,
+            "task_type": task_type,
+            "task_type_source": task_type_source,
+            "context_compiler": (
+                source_budget_reports[0].get("compiler")
+                if source_budget_reports else None
+            ),
             "context_window": profile.get("context_window"),
             "context_window_source": profile.get("context_window_source"),
             "parameter_billions": profile.get("parameter_billions"),
