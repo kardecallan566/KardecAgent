@@ -27,7 +27,8 @@ def test_execute_approved_plan_does_not_request_approval(tmp_path: Path):
         encoding="utf-8",
     )
     llm = FakeLLM([
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"ready"},"plan_step":1}',
+        '{"tool":"run_checks","arguments":{"kind":"test"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"The test check was executed and its result recorded."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":["verified"]}}',
     ])
     loop = AgentLoop(llm, Settings(max_iterations=2))
@@ -201,7 +202,8 @@ def test_finish_rejects_missing_criterion_evidence_before_accepting_complete_evi
         encoding="utf-8",
     )
     llm = FakeLLM([
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"implemented"},"plan_step":1}',
+        '{"tool":"run_checks","arguments":{"kind":"test"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"The test check was executed and its result recorded."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":'
         '[{"criterion":"Page validates","evidence":"validator passed"}]}}',
         '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":'
@@ -425,7 +427,7 @@ def test_executor_stops_repeated_future_step_actions_instead_of_burning_iteratio
     loop = AgentLoop(llm, Settings(max_iterations=20))
     plan = ExecutionPlan(
         "Create a counter",
-        ["Inspect whether teste.py exists", "Create teste.py if missing", "Write a counter from 0 to 10"],
+        ["Read the project metadata file", "Create the counter file if missing", "Write a counter from 0 to 10"],
         ["Read back teste.py"],
         [],
         ["teste.py contains a counter from 0 to 10"],
@@ -469,18 +471,18 @@ def test_executor_advances_only_after_explicit_step_completion(tmp_path: Path):
         encoding="utf-8",
     )
     llm = FakeLLM([
-        '{"tool":"list_files","arguments":{"path":"."}}',
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Directory listing inspected; teste.py is absent."},"plan_step":1}',
-        '{"tool":"write_file","arguments":{"path":"teste.py","content":""},"plan_step":2}',
+        '{"tool":"read_file","arguments":{"path":"pyproject.toml"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Read pyproject.toml and confirmed the project metadata."},"plan_step":1}',
+        '{"tool":"write_file","arguments":{"path":"teste.py","content":"# counter placeholder\\n"},"plan_step":2}',
         '{"tool":"complete_step","arguments":{"step":2,"evidence":"Created teste.py and verified it exists."},"plan_step":2}',
-        '{"tool":"append_file","arguments":{"path":"teste.py","content":"for i in range(11):\n    print(i)\n"},"plan_step":3}',
+        '{"tool":"write_file","arguments":{"path":"teste.py","content":"for i in range(11):\n    print(i)\n"},"plan_step":3}',
         '{"tool":"complete_step","arguments":{"step":3,"evidence":"Read back the file and confirmed the loop prints values 0 through 10."},"plan_step":3}',
         '{"tool":"finish","arguments":{"reason":"Counter file created and verified.","criteria_evidence":[{"criterion":"teste.py contains a counter from 0 to 10","evidence":"Read-back confirms range(11) and print(i)."}]}}',
     ])
     loop = AgentLoop(llm, Settings(max_iterations=10))
     plan = ExecutionPlan(
         "Create a counter",
-        ["Inspect whether teste.py exists", "Create teste.py if missing", "Write a counter from 0 to 10"],
+        ["Read the project metadata file", "Create teste.py if missing", "Write a counter from 0 to 10"],
         ["Read back teste.py"],
         [],
         ["teste.py contains a counter from 0 to 10"],
@@ -488,7 +490,7 @@ def test_executor_advances_only_after_explicit_step_completion(tmp_path: Path):
 
     result = loop.execute_approved_plan(tmp_path, "create counter", plan, make_state(tmp_path))
 
-    assert result.status is TaskStatus.COMPLETED
+    assert result.status is TaskStatus.COMPLETED, [(event.event_type, {key: event.data.get(key) for key in ("tool", "plan_step", "reason", "intent", "observed_tools", "error")}) for event in result.events if event.event_type in {"tool_result", "semantic_step_evidence", "semantic_step_completion_rejected", "tool_error"}]
     assert (tmp_path / "teste.py").read_text(encoding="utf-8") == "for i in range(11):\n    print(i)\n"
     assert [event.data["step"] for event in result.events if event.event_type == "plan_step_completed"] == [1, 2, 3]
 
@@ -518,14 +520,14 @@ def test_executor_escalates_after_repeated_invalid_tool_protocol_with_approval(t
 
     weak = SequenceClient("small-coder", ["not-json", "not-json"])
     strong = SequenceClient("strong-coder", [
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"step completed"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Analyzed the task and confirmed the approved operation is ready to finish."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":[{"criterion":"done","evidence":"verified"}]}}',
     ])
     approvals = []
     llm = EscalatingLLMClient(weak, [strong])
     llm.set_approval_callback(lambda request: approvals.append(request) or True)
     loop = AgentLoop(llm, Settings(max_iterations=6))
-    plan = ExecutionPlan("Small task", ["Inspect and finish"], ["checks"], [], ["done"])
+    plan = ExecutionPlan("Small task", ["Analyze the task result and finish"], ["checks"], [], ["done"])
 
     result = loop.execute_approved_plan(tmp_path, "small task", plan, make_state(tmp_path))
 
@@ -540,7 +542,8 @@ def test_executor_escalates_after_repeated_invalid_tool_protocol_with_approval(t
 
 def test_subtask_defers_global_verification_until_parent_integration(tmp_path: Path):
     llm = FakeLLM([
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"component implemented"},"plan_step":1}',
+        '{"tool":"write_file","arguments":{"path":"component.py","content":"READY = True"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Created component.py and recorded its change."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"component ready","criteria_evidence":[{"criterion":"component exists","evidence":"component implementation is present"}]}}',
     ])
     loop = AgentLoop(llm, Settings(max_iterations=3))
@@ -814,7 +817,7 @@ def test_executor_uses_native_tool_calling_for_file_replacement(tmp_path: Path):
             raise AssertionError("executor should use native tool calling")
     llm = NativeFakeLLM()
     loop = AgentLoop(llm, Settings(max_iterations=5))
-    plan = ExecutionPlan("Replace file", ["Replace and verify loucura.py"], ["Read back saved file"], [], ["calculator saved"])
+    plan = ExecutionPlan("Replace file", ["Modify loucura.py"], ["Read back saved file"], [], ["calculator saved"])
     result = loop.execute_approved_plan(tmp_path, "replace loucura.py with calculator", plan, make_state(tmp_path))
     assert result.status is TaskStatus.COMPLETED, [(e.event_type, e.message, e.data.get("error"), e.data.get("tool")) for e in result.events[-20:]]
     assert target.read_text(encoding="utf-8") == calculator
