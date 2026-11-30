@@ -53,7 +53,6 @@ class ModelCapabilityProfile:
     def strengths(self) -> tuple[str, ...]:
         return tuple(
             name for name, supported in (
-                ("tool_calling", self.tool_calling),
                 ("vision", self.vision),
                 ("embeddings", self.embeddings),
                 ("structured_output", self.structured_output),
