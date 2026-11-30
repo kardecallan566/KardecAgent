@@ -972,19 +972,19 @@ def test_reported_implemente_request_completes_as_verified_single_file_microtask
 
 def test_literal_append_extracts_code_without_natural_language_wrapper(tmp_path: Path):
     target = tmp_path / "loucura.py"
-    target.write_text("a = 5+5\\nprint(a)\\n", encoding="utf-8")
-    task = "vamos adicionar mais um codigo na proxima linha esse aqui print(\\"kardec\\") dentro desse arquivo loucura.py"
+    target.write_text("a = 5+5\nprint(a)\n", encoding="utf-8")
+    task = "vamos adicionar mais um codigo na proxima linha esse aqui print(\"kardec\") dentro desse arquivo loucura.py"
 
     operation = _deterministic_literal_append_operation(tmp_path, task, "loucura.py")
 
     assert operation is not None
     assert operation["line"] == 'print("kardec")'
-    assert operation["append_text"] == 'print("kardec")\\n'
+    assert operation["append_text"] == 'print("kardec")\n'
 
 
 def test_literal_remove_uses_exact_line_mentioned_in_user_request(tmp_path: Path):
     target = tmp_path / "loucura.py"
-    target.write_text('a = 5+5\\nprint(a)\\nprint("kardec")\\n', encoding="utf-8")
+    target.write_text('a = 5+5\nprint(a)\nprint("kardec")\n', encoding="utf-8")
     task = 'eu quero apagar a linha que tem "na proxima linha esse aqui print("kardec") dentro desse arquivo loucura.py"'
 
     operation = _deterministic_literal_remove_operation(tmp_path, task, "loucura.py")
@@ -998,7 +998,7 @@ def test_literal_remove_uses_exact_line_mentioned_in_user_request(tmp_path: Path
 
 def test_literal_remove_resolves_recently_added_line_from_conversation(tmp_path: Path):
     target = tmp_path / "loucura.py"
-    target.write_text('a = 5+5\\nprint(a)\\nprint("kardec")\\n', encoding="utf-8")
+    target.write_text('a = 5+5\nprint(a)\nprint("kardec")\n', encoding="utf-8")
     task = "excelente agora vamos apagar esse comando que acabamos de adicionar"
     history = [{
         "role": "user",
@@ -1017,7 +1017,7 @@ def test_literal_remove_resolves_recently_added_line_from_conversation(tmp_path:
 
 def test_literal_remove_refuses_ambiguous_duplicate_lines(tmp_path: Path):
     target = tmp_path / "loucura.py"
-    target.write_text('print("kardec")\\nprint("kardec")\\n', encoding="utf-8")
+    target.write_text('print("kardec")\nprint("kardec")\n', encoding="utf-8")
     task = 'apague a linha print("kardec") do arquivo loucura.py'
 
     assert _deterministic_literal_remove_operation(tmp_path, task, "loucura.py") is None
@@ -1025,7 +1025,7 @@ def test_literal_remove_refuses_ambiguous_duplicate_lines(tmp_path: Path):
 
 def test_literal_remove_microtask_completes_without_model_inference(tmp_path: Path):
     target = tmp_path / "loucura.py"
-    original = 'a = 5+5\\nprint(a)\\nprint("kardec")\\n'
+    original = 'a = 5+5\nprint(a)\nprint("kardec")\n'
     target.write_text(original, encoding="utf-8")
 
     class NoModelInference:
@@ -1039,7 +1039,7 @@ def test_literal_remove_microtask_completes_without_model_inference(tmp_path: Pa
     state = loop.run(tmp_path, task, approval_callback=lambda _plan: True)
 
     assert state.status is TaskStatus.COMPLETED
-    assert target.read_text(encoding="utf-8") == 'a = 5+5\\nprint(a)\\n'
+    assert target.read_text(encoding="utf-8") == 'a = 5+5\nprint(a)\n'
     completed = next(event for event in state.events if event.event_type == "deterministic_microtask_completed")
     assert completed.data["operation"] == "remove_line"
     assert completed.data["changed"] is True
@@ -1049,7 +1049,7 @@ def test_literal_remove_microtask_completes_without_model_inference(tmp_path: Pa
 
 def test_literal_remove_microtask_requires_approval(tmp_path: Path):
     target = tmp_path / "loucura.py"
-    original = 'print("kardec")\\n'
+    original = 'print("kardec")\n'
     target.write_text(original, encoding="utf-8")
     loop = AgentLoop(FakeLLM([]), Settings(max_iterations=1))
 
@@ -1066,7 +1066,7 @@ def test_literal_remove_microtask_requires_approval(tmp_path: Path):
 
 def test_literal_remove_refuses_concurrent_change_after_approval(tmp_path: Path):
     target = tmp_path / "loucura.py"
-    original = 'print("kardec")\\n'
+    original = 'print("kardec")\n'
     target.write_text(original, encoding="utf-8")
 
     class NoModelInference:
@@ -1078,7 +1078,7 @@ def test_literal_remove_refuses_concurrent_change_after_approval(tmp_path: Path)
     loop = AgentLoop(NoModelInference(), Settings(max_iterations=1))
 
     def mutate_then_approve(_plan):
-        target.write_text('print("kardec")\\n# user change\\n', encoding="utf-8")
+        target.write_text('print("kardec")\n# user change\n', encoding="utf-8")
         return True
 
     state = loop.run(
@@ -1088,5 +1088,5 @@ def test_literal_remove_refuses_concurrent_change_after_approval(tmp_path: Path)
     )
 
     assert state.status is TaskStatus.FAILED
-    assert target.read_text(encoding="utf-8") == 'print("kardec")\\n# user change\\n'
+    assert target.read_text(encoding="utf-8") == 'print("kardec")\n# user change\n'
     assert any(event.event_type == "deterministic_microtask_failed" for event in state.events)
