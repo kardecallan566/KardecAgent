@@ -53,7 +53,7 @@ def classify_step(description: str) -> dict[str, Any]:
     # particular, Portuguese filenames such as ``teste.py`` must not turn a
     # creation step into a validation step.
     intent_text = re.sub(
-        r"(?<![\w])(?:[\w.-]+[\\/])*[\w.-]+\.(?:py|pyi|js|jsx|ts|tsx|rs|go|java|kt|c|h|cpp|hpp|cs|rb|php|html|css|json|toml|yaml|yml|md|txt|sh)\b",
+        r"(?<![\\w.-])[\\w.-]+\\.(?:pyi?|js|jsx|ts|tsx|rs|go|java|cs|cpp|c|h|hpp|json|toml|ya?ml|md|html?|css|scss|sql|sh|bat|ps1|vue|svelte)\\b",
         " ", text, flags=re.I,
     )
     matches = [intent for intent in INTENTS if _PATTERNS[intent].search(intent_text)]
