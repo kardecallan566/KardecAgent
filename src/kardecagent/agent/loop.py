@@ -716,21 +716,35 @@ class AgentLoop:
                             root, task, target_path, conversation_history
                         )
                 else:
-                    operation = _deterministic_literal_append_operation(
-                        root, task, target_path
-                    )
+                    is_symbol_replace = bool(re.search(
+                        r"\\b(?:substitua|substituir|substitui|replace|redefine|reescreva|reescrever)\\b",
+                        task, re.IGNORECASE,
+                    ))
+                    if is_symbol_replace:
+                        operation = _deterministic_python_symbol_replace_operation(
+                            root, task, target_path
+                        )
+                    if operation is None:
+                        operation = _deterministic_literal_append_operation(
+                            root, task, target_path
+                        )
             if operation is not None:
                 kind = operation["kind"]
-                if kind == "remove_python_symbol":
+                if kind in {"remove_python_symbol", "replace_python_symbol"}:
                     symbol_name = operation["symbol_name"]
                     symbol_kind = operation["symbol_kind"]
-                    summary = f"Remover a {symbol_kind} Python '{symbol_name}' de {target_path}."
+                    replacing = kind == "replace_python_symbol"
+                    verb = "Substituir" if replacing else "Remover"
+                    summary = f"{verb} a {symbol_kind} Python '{symbol_name}' em {target_path}."
                     description = (
-                        f"Remover exatamente o bloco AST da {symbol_kind} '{symbol_name}' "
-                        f"(linhas {operation['start_line']}-{operation['end_line']}) de {target_path}."
+                        f"{verb} o bloco AST da {symbol_kind} '{symbol_name}' "
+                        f"(linhas {operation['start_line']}-{operation['end_line']}) em {target_path}."
                     )
-                    completion = f"A {symbol_kind} '{symbol_name}' foi removida e o arquivo continua sintaticamente válido."
-                    line_label = f"{symbol_kind} {symbol_name}"
+                    if replacing:
+                        description += " Prévia da nova implementação: " + operation["replacement_span"][:1200]
+                        completion = f"A {symbol_kind} '{symbol_name}' foi substituída e o arquivo continua sintaticamente válido."
+                    else:
+                        completion = f"A {symbol_kind} '{symbol_name}' foi removida e o arquivo continua sintaticamente válido."
                 else:
                     line = operation["line"]
                     removing = kind == "remove_line"
@@ -743,7 +757,6 @@ class AgentLoop:
                     completion = (
                         f"A linha literal '{line}' foi {'removida de' if removing else 'adicionada a'} {target_path}."
                     )
-                    line_label = line
                 deterministic_plan = ExecutionPlan(
                     summary=summary,
                     steps=[
