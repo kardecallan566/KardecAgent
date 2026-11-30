@@ -1139,3 +1139,43 @@ def test_chat_file_mutation_uses_approval_gated_task_pipeline(monkeypatch, tmp_p
     )
     assert any(item["type"] == "task.completed" for item in messages)
     assert not any(item["type"] == "assistant.response" for item in messages)
+
+
+def test_implemente_file_request_is_routed_to_approval_gated_task_pipeline(monkeypatch, tmp_path):
+    command = {
+        "type": "chat.message",
+        "schema_version": 1,
+        "command_id": "chat-implemente-file",
+        "payload": {
+            "message": 'eu preciso que voce faça implemente no arquiov loucura.py o seguinte comando print("kardec")',
+        },
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + chr(10)))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+    monkeypatch.setattr(studio_protocol, "_approval", lambda *args, **kwargs: True)
+
+    class FakeLLM:
+        def chat(self, *args, **kwargs):
+            raise AssertionError("A edição de arquivo deve entrar no pipeline de tarefas.")
+
+    class FakeAgent:
+        settings = SimpleNamespace(
+            max_iterations=4, max_command_output_chars=1200,
+            llm_timeout_seconds=30.0, command_timeout_seconds=15.0,
+            llm_model="lfm3:latest",
+        )
+        llm = FakeLLM()
+
+        def run(self, root, instruction, **kwargs):
+            assert instruction == command["payload"]["message"]
+            return SimpleNamespace(
+                status=TaskStatus.FAILED,
+                events=[AgentEvent(1, "plan_failed", "Could not produce a valid execution plan.", {}, sequence=1)],
+            )
+
+    assert studio_protocol._is_explicit_file_mutation_request(command["payload"]["message"])
+    assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert any(item["type"] == "task.created" for item in messages)
+    assert any(item["type"] == "task.failed" for item in messages)

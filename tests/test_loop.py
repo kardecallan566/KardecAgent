@@ -922,3 +922,19 @@ def test_task_board_reassignment_preserves_cursor_but_clears_failed_result():
     assert subtask.current_step == 2
     assert subtask.result is None
     assert subtask.evidence == []
+
+
+def test_deterministic_plan_recognizes_implemente_with_typo_in_arquivo(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("print('antes')" + chr(10), encoding="utf-8")
+    task = 'eu preciso que voce faça implemente no arquiov loucura.py o seguinte comando print("kardec")'
+    loop = AgentLoop(FakeLLM([]), Settings(max_iterations=1))
+    state = TaskState(task, str(tmp_path))
+
+    plan = loop._create_plan(tmp_path, task, state)
+
+    assert plan is not None
+    assert plan.deterministic_operation is not None
+    assert plan.deterministic_operation["path"] == "loucura.py"
+    assert plan.deterministic_operation["line"] == 'print("kardec")'
+    assert any(event.event_type == "plan_fallback_created" for event in state.events)
