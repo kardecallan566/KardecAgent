@@ -35,11 +35,12 @@ _SIMPLE_FILE_CREATE = re.compile(
     re.IGNORECASE,
 )
 _SIMPLE_FILE_EDIT = re.compile(
-    r"\b(?:implemente|implementar|implementa|implement|altere|alterar|modifique|modificar|substitua|substituir|edite|editar|"
+    r"\\b(?:implemente|implementar|implementa|implement|altere|alterar|modifique|modificar|substitua|substituir|edite|editar|"
     r"update|modify|replace|coloque|colocar|insira|inserir|escreva|escrever|"
-    r"adicione|adicionar|grave|gravar)\b.*?"
-    r"(?:\b(?:arquivo|file)\s+|(?:\bno\s+arquivo\s+)|(?:\bdentro\s+do\s+arquivo\s+))"
-    r"\x60?((?:[\w.-]+[\\/])*[\w.-]+\.[A-Za-z0-9]{1,10})",
+    r"adicione|adicionar|grave|gravar|apague|apagar|apaga|remova|remover|remove|"
+    r"exclua|excluir|delete|deletar)\\b.*?"
+    r"(?:\\b(?:arquivo|file)\\s+|(?:\\bno\\s+arquivo\\s+)|(?:\\bdentro\\s+do\\s+arquivo\\s+))"
+    r"\\x60?((?:[\\w.-]+[\\\\/])*[\\w.-]+\\.[A-Za-z0-9]{1,10})",
     re.IGNORECASE | re.DOTALL,
 )
 _FILE_REFERENCE = re.compile(
@@ -47,9 +48,10 @@ _FILE_REFERENCE = re.compile(
     re.IGNORECASE,
 )
 _SIMPLE_FILE_EDIT_INTENT = re.compile(
-    r"\b(?:implemente|implementar|implementa|implement|altere|alterar|modifique|modificar|substitua|substituir|edite|editar|"
+    r"\\b(?:implemente|implementar|implementa|implement|altere|alterar|modifique|modificar|substitua|substituir|edite|editar|"
     r"atualize|atualizar|update|modify|replace|coloque|colocar|insira|inserir|"
-    r"escreva|escrever|adicione|adicionar|grave|gravar|reescreva|reescrever)\b",
+    r"escreva|escrever|adicione|adicionar|grave|gravar|reescreva|reescrever|"
+    r"apague|apagar|apaga|remova|remover|remove|exclua|excluir|delete|deletar)\\b",
     re.IGNORECASE,
 )
 
@@ -151,25 +153,37 @@ def _deterministic_simple_file_plan(
         ],
     )
 
+def _extract_literal_source_line(task: str) -> str | None:
+    """Extract one unambiguous source expression without its natural-language wrapper."""
+    if not isinstance(task, str) or "\\n" in task or "\\r" in task:
+        return None
+    inline = re.findall(r"`([^`\\r\\n]+)`", task)
+    if inline:
+        candidates = list(dict.fromkeys(item.strip() for item in inline if item.strip()))
+        return candidates[0] if len(candidates) == 1 and len(candidates[0]) <= 500 else None
+
+    patterns = (
+        r"(?<![\\w.])[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*)*\\s*"
+        r"\\((?:[^()\\r\\n]|\\([^()\\r\\n]*\\))*\\)",
+        r"(?<![\\w.])[A-Za-z_]\\w*\\s*=\\s*[^,\\s]+",
+    )
+    matches = []
+    for pattern in patterns:
+        matches.extend(match.group(0).strip() for match in re.finditer(pattern, task))
+    candidates = list(dict.fromkeys(item for item in matches if item))
+    if len(candidates) != 1 or len(candidates[0]) > 500:
+        return None
+    return candidates[0]
+
+
 def _deterministic_literal_append_operation(
     root: Path, task: str, target: str
 ) -> dict | None:
-    """Prepare a one-line append only when the user supplied literal source text."""
-    marker = re.search(
-        r"\b(?:comando|linha|c[oó]digo)\s*:?\s*(.+?)\s*$",
-        task,
-        re.IGNORECASE | re.DOTALL,
-    )
-    if marker is None:
-        return None
-    line = marker.group(1).strip()
-    if len(line) >= 2 and line[0] == chr(96) and line[-1] == chr(96):
-        line = line[1:-1].strip()
-    elif len(line) >= 2 and line[0] == line[-1] and line[0] in {"'", '"'}:
-        line = line[1:-1].strip()
+    """Prepare a one-line append from one extracted source expression, not its prose wrapper."""
+    line = _extract_literal_source_line(task)
     if (
-        not line or len(line) > 500 or "\n" in line or "\r" in line
-        or chr(0) in line or line.startswith((chr(96) * 3, "#"))
+        not line or "\\n" in line or "\\r" in line or chr(0) in line
+        or line.startswith((chr(96) * 3, "#"))
     ):
         return None
     try:
@@ -178,7 +192,7 @@ def _deterministic_literal_append_operation(
         original = filesystem.read_file(target)
     except (OSError, UnicodeError, ValueError):
         return None
-    append_text = line + "\n" if not original or original.endswith("\n") else "\n" + line + "\n"
+    append_text = line + "\\n" if not original or original.endswith("\\n") else "\\n" + line + "\\n"
     return {
         "kind": "append_line",
         "path": target,
@@ -187,6 +201,59 @@ def _deterministic_literal_append_operation(
         "expected_sha256": fingerprint["sha256"],
     }
 
+
+def _deterministic_literal_remove_operation(
+    root: Path,
+    task: str,
+    target: str,
+    conversation_history: list[dict] | None = None,
+) -> dict | None:
+    """Prepare removal only when one exact existing source line is identified."""
+    try:
+        filesystem = ProjectFilesystem(root)
+        fingerprint = filesystem.file_fingerprint(target)
+        original = filesystem.read_file(target)
+    except (OSError, UnicodeError, ValueError):
+        return None
+
+    file_lines = original.splitlines(keepends=True)
+
+    def matching_indices(source_text: str) -> list[int]:
+        return [
+            index for index, raw_line in enumerate(file_lines)
+            if raw_line.rstrip("\\r\\n").strip()
+            and raw_line.rstrip("\\r\\n").strip() in source_text
+        ]
+
+    matches = matching_indices(task)
+    if not matches:
+        add_intent = re.compile(
+            r"\\b(?:adicione|adicionar|adicionei|adicionando|coloque|colocar|insira|inserir|"
+            r"escreva|escrever|comando|linha|c[oó]digo)\\b",
+            re.IGNORECASE,
+        )
+        for message in reversed(conversation_history or []):
+            if not isinstance(message, dict) or message.get("role") != "user":
+                continue
+            previous_text = message.get("content")
+            if not isinstance(previous_text, str) or not add_intent.search(previous_text):
+                continue
+            historical_matches = matching_indices(previous_text)
+            if historical_matches:
+                matches = historical_matches
+                break
+
+    if len(matches) != 1:
+        return None
+    index = matches[0]
+    line = file_lines[index].rstrip("\\r\\n").strip()
+    return {
+        "kind": "remove_line",
+        "path": target,
+        "line": line,
+        "line_index": index,
+        "expected_sha256": fingerprint["sha256"],
+    }
 
 def _validate_specialist_reassignment(state: TaskState, board, payload: dict | None) -> dict | None:
     """Validate a user-approved role change against the persisted latest recommendation."""
@@ -488,26 +555,40 @@ class AgentLoop:
         if deterministic_plan is not None:
             target_match = re.search(r"Inspecionar o conteúdo atual de (.+?) e confirmar", deterministic_plan.steps[0])
             target_path = target_match.group(1) if target_match else None
-            operation = (
-                _deterministic_literal_append_operation(root, task, target_path)
-                if isinstance(target_path, str) else None
-            )
+            is_removal = bool(re.search(
+                r"\\b(?:apague|apagar|apaga|remova|remover|remove|exclua|excluir|delete|deletar)\\b",
+                task, re.IGNORECASE,
+            ))
+            operation = None
+            if isinstance(target_path, str):
+                operation = (
+                    _deterministic_literal_remove_operation(
+                        root, task, target_path, conversation_history
+                    )
+                    if is_removal else _deterministic_literal_append_operation(
+                        root, task, target_path
+                    )
+                )
             if operation is not None:
                 line = operation["line"]
+                removing = operation["kind"] == "remove_line"
+                verb = "Remover" if removing else "Adicionar"
+                expected_text = "não contém" if removing else "contém"
                 deterministic_plan = ExecutionPlan(
-                    summary=f"Adicionar exatamente a linha '{line}' ao arquivo {target_path}.",
+                    summary=f"{verb} exatamente a linha '{line}' do arquivo {target_path}." if removing
+                    else f"{verb} exatamente a linha '{line}' ao arquivo {target_path}.",
                     steps=[
                         f"Inspecionar {target_path} e confirmar que o conteúdo não mudou desde a preparação.",
-                        f"Adicionar a linha literal '{line}' ao final de {target_path} e reler o arquivo.",
+                        f"{verb} a linha literal '{line}' em {target_path} e reler o arquivo.",
                     ],
-                    validation=[f"Confirmar por releitura que {target_path} contém a linha literal aprovada."],
+                    validation=[f"Confirmar por releitura que {target_path} {expected_text} a linha literal aprovada."],
                     risks=[
-                        "Microtarefa determinística de um único arquivo; não executa o código inserido.",
-                        "A gravação ocorre somente após aprovação explícita e falha se o arquivo mudar antes da escrita.",
+                        "Microtarefa determinística de um único arquivo; o conteúdo de código não é executado.",
+                        "A alteração ocorre somente após aprovação explícita e falha diante de mudanças concorrentes.",
                     ],
                     completion_criteria=[
-                        f"A linha literal '{line}' existe em {target_path}.",
-                        f"O conteúdo foi relido após a gravação.",
+                        f"A linha literal '{line}' foi {'removida de' if removing else 'adicionada a'} {target_path}.",
+                        f"O conteúdo foi relido após a alteração.",
                     ],
                     deterministic_operation=operation,
                 )
