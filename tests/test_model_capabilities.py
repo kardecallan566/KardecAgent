@@ -20,7 +20,7 @@ def test_profile_extracts_only_capabilities_reported_by_ollama():
     assert profile.vision is True
     assert profile.embeddings is False
     assert profile.structured_output is None
-    assert "tool_calling" in profile.strengths
+    assert "tool_calling" not in profile.strengths
     assert dict(profile.evidence)["capabilities"] == "ollama_api_show"
 
 
@@ -66,5 +66,6 @@ def test_profile_serialization_is_json_friendly():
     payload = profile.as_dict()
 
     assert payload["model"] == "m"
-    assert payload["strengths"] == ["tool_calling"]
+    assert payload["strengths"] == []
+    assert payload["tool_calling"] is True
     assert payload["evidence"]["capabilities"] == "ollama_api_show"
