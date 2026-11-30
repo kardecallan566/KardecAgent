@@ -20,6 +20,8 @@ from kardecagent.agent.step_semantics import (
         ("Executar testes e verificar a compilação", "validation"),
         ("Implement tests for the parser", "validation"),
         ("Create teste.py if missing", "implementation"),
+        ("Create tests/test_parser.py", "implementation"),
+        ("Criar tests/test_parser.py", "implementation"),
         ("Create parser.ts", "implementation"),
         ("Run tests/test_parser.py", "validation"),
         ("Run tests for the parser", "validation"),
@@ -45,7 +47,6 @@ def test_classification_is_deterministic_and_keeps_order():
 def test_only_implementation_requires_workspace_change():
     assert classify_step("Read config.py")["requires_workspace_change"] is False
     assert classify_step("Implement the fix")["requires_workspace_change"] is True
-
 
 
 def event(event_type, **data):
