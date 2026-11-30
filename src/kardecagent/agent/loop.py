@@ -1236,10 +1236,10 @@ class AgentLoop:
             if not isinstance(operation, dict):
                 raise ValueError("unsupported deterministic file microtask")
             kind = operation.get("kind")
-            if kind not in {"append_line", "remove_line"}:
+            if kind not in {"append_line", "remove_line", "remove_python_symbol"}:
                 raise ValueError("unsupported deterministic file microtask")
             path = operation.get("path")
-            line = operation.get("line")
+            line = operation.get("line", operation.get("symbol_name"))
             expected_sha256 = operation.get("expected_sha256")
             if (
                 not isinstance(path, str) or not isinstance(line, str)
@@ -1271,7 +1271,7 @@ class AgentLoop:
                     if append_text != expected_append:
                         raise ValueError("approved append payload does not match the inspected file state")
                     expected_after = before + append_text
-            else:
+            elif kind == "remove_line":
                 raw_lines = before.splitlines(keepends=True)
                 matching_indices = [
                     index for index, raw_line in enumerate(raw_lines)
@@ -1296,6 +1296,50 @@ class AgentLoop:
                         )
                     del raw_lines[expected_index]
                     expected_after = "".join(raw_lines)
+            else:
+                import ast
+                if before_fingerprint["sha256"] != expected_sha256:
+                    raise RuntimeError(
+                        f"file changed after plan approval; refusing to remove Python symbol from {path}"
+                    )
+                start_line = operation.get("start_line")
+                end_line = operation.get("end_line")
+                original_span = operation.get("original_span")
+                symbol_kind = operation.get("symbol_kind")
+                if (
+                    not isinstance(start_line, int) or isinstance(start_line, bool)
+                    or not isinstance(end_line, int) or isinstance(end_line, bool)
+                    or start_line < 1 or end_line < start_line
+                    or not isinstance(original_span, str) or not original_span
+                    or symbol_kind not in {"function", "class"}
+                ):
+                    raise ValueError("approved Python symbol range is invalid")
+                tree = ast.parse(before, filename=path)
+                candidates = [
+                    node for node in ast.walk(tree)
+                    if getattr(node, "name", None) == line
+                    and (
+                        (symbol_kind == "class" and isinstance(node, ast.ClassDef))
+                        or (symbol_kind == "function" and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
+                    )
+                ]
+                if len(candidates) != 1:
+                    raise RuntimeError("the approved Python symbol is no longer uniquely defined")
+                node = candidates[0]
+                actual_start = min(
+                    [node.lineno] + [
+                        decorator.lineno for decorator in getattr(node, "decorator_list", [])
+                    ]
+                )
+                actual_end = getattr(node, "end_lineno", None)
+                raw_lines = before.splitlines(keepends=True)
+                if (
+                    actual_start != start_line or actual_end != end_line
+                    or "".join(raw_lines[start_line - 1:end_line]) != original_span
+                ):
+                    raise RuntimeError("the approved Python symbol block changed after planning")
+                expected_after = "".join(raw_lines[:start_line - 1] + raw_lines[end_line:])
+                ast.parse(expected_after, filename=path)
 
             if state.status is TaskStatus.RESUMING:
                 state.transition(TaskStatus.RUNNING, reason="Resuming the persisted deterministic file microtask.")
@@ -1340,15 +1384,26 @@ class AgentLoop:
             if after != expected_after:
                 raise IOError(f"read-back verification failed for {path}")
             after_lines = after.splitlines()
-            line_state_verified = (
-                line in after_lines if kind == "append_line"
-                else line not in [item.strip() for item in after_lines]
-            )
+            if kind == "append_line":
+                line_state_verified = line in after_lines
+            elif kind == "remove_line":
+                line_state_verified = line not in [item.strip() for item in after_lines]
+            else:
+                import ast
+                tree_after = ast.parse(after, filename=path)
+                line_state_verified = not any(
+                    getattr(node, "name", None) == line
+                    and (
+                        (operation["symbol_kind"] == "class" and isinstance(node, ast.ClassDef))
+                        or (operation["symbol_kind"] == "function" and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
+                    )
+                    for node in ast.walk(tree_after)
+                )
             if not line_state_verified:
                 raise IOError(f"requested line state was not verified for {path}")
 
             after_fingerprint = filesystem.file_fingerprint(path)
-            tool_name = "append_file" if kind == "append_line" else "remove_line"
+            tool_name = ("append_file" if kind == "append_line" else "remove_line" if kind == "remove_line" else "remove_python_symbol")
             changed = not already_done
             state.record(
                 "tool_result",
