@@ -743,3 +743,72 @@ def test_chat_fails_before_request_when_safe_output_headroom_is_too_small(monkey
     import pytest
     with pytest.raises(RuntimeError, match="insufficient safe output-token headroom"):
         client.chat([{"role": "user", "content": "oi"}])
+
+
+def test_ollama_client_exposes_evidence_backed_model_capability_profile(monkeypatch):
+    client = OllamaClient(model="local-tag-without-name-inference")
+    calls = []
+    monkeypatch.setattr(
+        client,
+        "show_model",
+        lambda model=None: calls.append(model) or {
+            "details": {
+                "family": "deepseek",
+                "parameter_size": "7B",
+                "quantization_level": "Q4_K_M",
+            },
+            "model_info": {"deepseek.context_length": 65536},
+            "capabilities": ["tools", "completion"],
+        },
+    )
+
+    profile = client.get_model_capability_profile()
+    compatible = client.get_model_capabilities()
+
+    assert profile.model == "local-tag-without-name-inference"
+    assert profile.family == "deepseek"
+    assert profile.parameter_billions == 7
+    assert profile.context_window == 65536
+    assert profile.tool_calling is True
+    assert profile.vision is False
+    assert compatible["tool_calling"] is True
+    assert compatible["family"] == "deepseek"
+    assert calls == [None]
+
+
+def test_ollama_capability_profile_failure_is_unknown_and_cached(monkeypatch):
+    client = OllamaClient(model="some-model:latest")
+    calls = []
+    monkeypatch.setattr(
+        client,
+        "show_model",
+        lambda model=None: calls.append(model) or (_ for _ in ()).throw(RuntimeError("offline")),
+    )
+
+    profile = client.get_model_capability_profile()
+    again = client.get_model_capability_profile()
+
+    assert profile == again
+    assert profile.metadata_available is False
+    assert profile.tool_calling is None
+    assert calls == [None]
+
+
+def test_ollama_capability_profile_can_be_refreshed(monkeypatch):
+    client = OllamaClient()
+    calls = []
+    monkeypatch.setattr(
+        client,
+        "show_model",
+        lambda model=None: calls.append(model) or {
+            "capabilities": ["tools"] if len(calls) == 1 else ["vision"],
+        },
+    )
+
+    first = client.get_model_capability_profile()
+    second = client.get_model_capability_profile(refresh=True)
+
+    assert first.tool_calling is True
+    assert second.tool_calling is False
+    assert second.vision is True
+    assert len(calls) == 2
