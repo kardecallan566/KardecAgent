@@ -254,3 +254,31 @@ def test_parse_plan_preserves_deterministic_python_symbol_replacement():
     plan = parse_plan(json.dumps(payload, ensure_ascii=False))
 
     assert plan.deterministic_operation == operation
+
+
+def test_parse_plan_preserves_deterministic_python_symbol_insertion():
+    import json
+
+    operation = {
+        "kind": "insert_python_symbol",
+        "path": "loucura.py",
+        "symbol_name": "nova",
+        "symbol_kind": "function",
+        "anchor_name": "anchor",
+        "position": "before",
+        "insert_at_line": 0,
+        "inserted_block": "def nova():\n    return 2",
+        "expected_sha256": "d" * 64,
+    }
+    payload = {
+        "summary": "Insert nova before anchor",
+        "steps": ["Inspect file", "Insert exact AST symbol before anchor"],
+        "validation": ["Parse Python syntax"],
+        "risks": [],
+        "completion_criteria": ["New symbol exists and syntax is valid"],
+        "deterministic_operation": operation,
+    }
+
+    plan = parse_plan(json.dumps(payload, ensure_ascii=False))
+
+    assert plan.deterministic_operation == operation
