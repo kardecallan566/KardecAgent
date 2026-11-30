@@ -303,31 +303,20 @@ class OllamaClient:
         self, messages: list[dict[str, Any]]
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         """Measure every Ollama request and trim only explicitly ephemeral turns."""
+        capability_profile = self.get_model_capability_profile()
         profile = self.get_context_profile()
-        initial_measurement = self.context_budget_manager.measure(
-            messages,
-            context_window=profile.get("context_window"),
-            parameter_billions=profile.get("parameter_billions"),
-        )
+        initial_measurement = self.context_budget_manager.measure_for_profile(messages, capability_profile)
         structured_messages, source_budget_reports = (
             self.context_budget_manager.trim_structured_context(
                 messages, input_limit=initial_measurement.budget.input_limit
             )
         )
-        measurement = self.context_budget_manager.measure(
-            structured_messages,
-            context_window=profile.get("context_window"),
-            parameter_billions=profile.get("parameter_billions"),
-        )
+        measurement = self.context_budget_manager.measure_for_profile(structured_messages, capability_profile)
         prepared, removed = self.context_budget_manager.trim_ephemeral(
             structured_messages,
             input_limit=measurement.budget.input_limit,
         )
-        final_measurement = self.context_budget_manager.measure(
-            prepared,
-            context_window=profile.get("context_window"),
-            parameter_billions=profile.get("parameter_billions"),
-        )
+        final_measurement = self.context_budget_manager.measure_for_profile(prepared, capability_profile)
         removed_sources = [
             {
                 "message_index": index,
