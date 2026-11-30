@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from kardecagent.agent.loop import AgentLoop, _deterministic_literal_append_operation, _deterministic_literal_remove_operation, _deterministic_python_symbol_remove_operation, _deterministic_python_symbol_replace_operation, _deterministic_simple_file_plan, _validate_specialist_reassignment
+from kardecagent.agent.loop import AgentLoop, _deterministic_literal_append_operation, _deterministic_literal_remove_operation, _deterministic_python_symbol_remove_operation, _deterministic_python_symbol_replace_operation, _deterministic_python_symbol_insert_operation, _deterministic_simple_file_plan, _validate_specialist_reassignment
 from kardecagent.agent.plan import ExecutionPlan, PlanTracker, parse_plan
 from kardecagent.agent.recovery import RecoveryResult
 from kardecagent.agent.state import TaskState, TaskStatus
@@ -1252,4 +1252,77 @@ def test_python_symbol_replacement_executes_only_after_approval_and_validates_sy
         if item.event_type == "deterministic_microtask_completed"
     )
     assert event.data["operation"] == "replace_python_symbol"
+    assert event.data["readback_verified"] is True
+
+
+def test_python_symbol_insertion_prepares_before_and_after_named_anchor(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    source = "def anchor():\n    return 1\n"
+    target.write_text(source, encoding="utf-8")
+    block = "def nova():\n    return 2"
+
+    before_task = (
+        "insira esta função antes da função anchor no arquivo loucura.py:\n"
+        "```python\n" + block + "\n```"
+    )
+    after_task = (
+        "insira esta função depois da função anchor no arquivo loucura.py:\n"
+        "```python\n" + block + "\n```"
+    )
+    before = _deterministic_python_symbol_insert_operation(
+        tmp_path, before_task, "loucura.py"
+    )
+    after = _deterministic_python_symbol_insert_operation(
+        tmp_path, after_task, "loucura.py"
+    )
+
+    assert before is not None and before["position"] == "before"
+    assert after is not None and after["position"] == "after"
+    assert before["symbol_name"] == "nova"
+    assert before["insert_at_line"] == 0
+    assert after["insert_at_line"] == 2
+
+
+def test_python_symbol_insertion_rejects_duplicate_anchor_and_existing_symbol(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text(
+        "def anchor():\n    return 1\n\ndef nova():\n    return 2\n",
+        encoding="utf-8",
+    )
+    task = (
+        "insira esta função antes da função anchor no arquivo loucura.py:\n"
+        "```python\ndef nova():\n    return 3\n```"
+    )
+    assert _deterministic_python_symbol_insert_operation(tmp_path, task, "loucura.py") is None
+
+
+def test_python_symbol_insertion_executes_after_approval_and_preserves_valid_syntax(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = "def anchor():\n    return 1\n\ndef keep():\n    return 7\n"
+    target.write_text(original, encoding="utf-8")
+
+    class NoModelInference:
+        model = "qwen3.5:4b"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise AssertionError("AST insertion must not call the model.")
+
+    loop = AgentLoop(NoModelInference(), Settings(max_iterations=1))
+    task = (
+        "insira esta função antes da função anchor no arquivo loucura.py:\n"
+        "```python\ndef nova():\n    return 2\n```"
+    )
+    state = loop.run(tmp_path, task, approval_callback=lambda _plan: True)
+
+    assert state.status is TaskStatus.COMPLETED
+    final = target.read_text(encoding="utf-8")
+    assert final.index("def nova():") < final.index("def anchor():")
+    assert "def keep():" in final
+    import ast
+    ast.parse(final)
+    event = next(
+        item for item in state.events
+        if item.event_type == "deterministic_microtask_completed"
+    )
+    assert event.data["operation"] == "insert_python_symbol"
     assert event.data["readback_verified"] is True
