@@ -37,7 +37,7 @@ def test_latest_explicit_task_metadata_wins():
 def test_unknown_task_type_falls_back_to_conversation():
     compilation = ContextCompiler.compile(
         input_limit=1000,
-        configured_budgets={"project_files": 800},
+        configured_budgets={"project_files": 800, "conversation_history": 900, "available_skills": 400},
         task_type="invented-task",
     )
 
