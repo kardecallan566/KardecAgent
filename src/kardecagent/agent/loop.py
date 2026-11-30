@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import re
@@ -252,6 +253,69 @@ def _deterministic_literal_remove_operation(
         "path": target,
         "line": line,
         "line_index": index,
+        "expected_sha256": fingerprint["sha256"],
+    }
+
+
+def _deterministic_python_symbol_remove_operation(
+    root: Path, task: str, target: str
+) -> dict | None:
+    """Prepare removal of one uniquely named Python function, method, or class."""
+    if Path(target).suffix.lower() not in {".py", ".pyi"}:
+        return None
+    kind_match = re.search(
+        r"\\b(fun[cç][aã]o|m[eé]todo|classe|function|method|class)\\s+"
+        r"(?:chamada\\s+|called\\s+|named\\s+)?[`'\"]?([A-Za-z_]\\w*)",
+        task, re.IGNORECASE,
+    )
+    if kind_match is None:
+        return None
+    requested_kind = kind_match.group(1).lower()
+    symbol_name = kind_match.group(2)
+    expected_types = (
+        (ast.ClassDef,) if requested_kind in {"classe", "class"}
+        else (ast.FunctionDef, ast.AsyncFunctionDef)
+    )
+    try:
+        filesystem = ProjectFilesystem(root)
+        fingerprint = filesystem.file_fingerprint(target)
+        source = filesystem.read_file(target)
+        tree = ast.parse(source, filename=target)
+    except (OSError, UnicodeError, ValueError, SyntaxError):
+        return None
+    matches = [
+        node for node in ast.walk(tree)
+        if isinstance(node, expected_types) and getattr(node, "name", None) == symbol_name
+    ]
+    if len(matches) != 1:
+        return None
+    node = matches[0]
+    start_line = min(
+        [node.lineno] + [
+            decorator.lineno for decorator in getattr(node, "decorator_list", [])
+        ]
+    )
+    end_line = getattr(node, "end_lineno", None)
+    if not isinstance(end_line, int) or end_line < start_line:
+        return None
+    lines = source.splitlines(keepends=True)
+    if end_line > len(lines):
+        return None
+    original_span = "".join(lines[start_line - 1:end_line])
+    expected_after = "".join(lines[:start_line - 1] + lines[end_line:])
+    try:
+        ast.parse(expected_after, filename=target)
+    except SyntaxError:
+        return None
+    symbol_kind = "class" if isinstance(node, ast.ClassDef) else "function"
+    return {
+        "kind": "remove_python_symbol",
+        "path": target,
+        "symbol_name": symbol_name,
+        "symbol_kind": symbol_kind,
+        "start_line": start_line,
+        "end_line": end_line,
+        "original_span": original_span,
         "expected_sha256": fingerprint["sha256"],
     }
 
