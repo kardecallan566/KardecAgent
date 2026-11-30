@@ -19,6 +19,9 @@ from kardecagent.agent.step_semantics import (
         ("Run tests and validate the build", "validation"),
         ("Executar testes e verificar a compilação", "validation"),
         ("Implement tests for the parser", "validation"),
+        ("Create teste.py if missing", "implementation"),
+        ("Create tests/test_parser.py", "implementation"),
+        ("Run tests for the parser", "validation"),
     ],
 )
 def test_classifies_plan_step_intent(description, expected):
