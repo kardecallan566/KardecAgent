@@ -77,12 +77,16 @@ def build_model_evaluation_profiles(results: Iterable[Any]) -> tuple[ModelEvalua
     grouped: dict[tuple[str, str, str], list[Any]] = {}
     for result in results:
         model = getattr(result, "model", None)
-        task = getattr(result, "case", None)
+        task = getattr(result, "case", None) or getattr(result, "probe", None)
         if not isinstance(model, str) or not model.strip():
             continue
         if not isinstance(task, str) or not task.strip():
             continue
-        suite = "agentic" if hasattr(result, "invalid_actions") else "capability"
+        suite = (
+            "agentic" if hasattr(result, "invalid_actions")
+            else "behavioral" if hasattr(result, "probe")
+            else "capability"
+        )
         grouped.setdefault((model, suite, task), []).append(result)
 
     by_model: dict[str, list[CapabilityObservation]] = {}
