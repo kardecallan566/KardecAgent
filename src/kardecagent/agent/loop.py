@@ -558,7 +558,7 @@ class AgentLoop:
                 phase="KARDECAGENT_TOOL_JSON\nKARDECAGENT_PLANNING\n" + plan_instructions() + project_brief_instructions(
                     build_project_brief(task, detect_project(root), context["project_files"])
                 ) + " You are in the planning phase. Do not call implementation tools.",
-            )},
+            ), "kardecagent_task_type": "planning"},
             {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
         ]
         messages = list(base_messages)
