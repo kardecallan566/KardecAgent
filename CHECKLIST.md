@@ -241,6 +241,31 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Reject command execution results that introduce changes outside the subtask scope.
 - [x] Automatic safe remediation/rollback for out-of-scope command side effects.
 
+
+## M7 — Local Inference Intelligence (strategic research)
+
+Status: [~] Research and architecture planning only. No runtime implementation is authorized yet.
+
+- [x] Register the long-term goal: stronger local models with efficient RAM/CPU/GPU use.
+- [x] Initial review of OpenSet LLM, llama.cpp, ik_llama.cpp, ExLlamaV3, MLC LLM, vLLM, SGLang, mistral.rs, and MoE offload experiments.
+- [x] Document candidate architectures, limitations, risks, and staged validation plan.
+- [ ] Inventory target PC hardware and operating system.
+- [ ] Define desktop responsiveness and resource-budget thresholds.
+- [ ] Build a reproducible, same-hardware benchmark matrix.
+- [ ] Compare model quality after quantization on coding/planning/tool-use tasks.
+- [ ] Validate RAM/VRAM pressure, CPU limits, hybrid placement, and model lifecycle.
+- [ ] Prototype isolated backend adapters only after benchmark evidence.
+- [ ] Add task-aware inference routing under existing model-approval policy.
+- [ ] Production hardening, version pinning, license tracking, and fallback validation.
+
+Reference: [docs/LOCAL_INFERENCE_INTELLIGENCE.md](docs/LOCAL_INFERENCE_INTELLIGENCE.md)
+
+Guardrails:
+- This track does not replace or delay M2 planning/verification and M3 orchestration reliability.
+- No automatic model download, dependency installation, engine execution, or model identity change without the required user approval.
+- Keep inference engines isolated from the KardecAgent Core process.
+- Prefer measured quality/resource/desktop-responsiveness gains over tokens/second alone.
+
 ## Tucano architecture research — roadmap proposal (planning only)
 
 Reference analysis: `docs/TUCANO_ARCHITECTURE_RESEARCH.md`.
