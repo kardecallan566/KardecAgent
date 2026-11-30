@@ -17,7 +17,7 @@ The filesystem transaction validates every path and fingerprint before staging. 
 
 If a later replacement or read-back fails, already committed files are restored from their original bytes, but only if the current target still contains the transaction's own bytes. If an external writer changed a target after commit, rollback preserves that external edit and reports an incomplete rollback rather than overwriting it.
 
-This is a recoverable multi-file transaction, not a filesystem-wide atomic commit: a process crash or power loss between individual replacements can still leave a partially committed set. The implementation does not claim cross-file crash atomicity. A later iteration can add a durable journal and startup recovery.
+This is a recoverable multi-file transaction, not a filesystem-wide atomic commit: a process crash or power loss between individual replacements can still leave a partially committed set. Rollback only restores a target when it still contains the transaction's own committed bytes; if an external writer changed it, that external edit is preserved and rollback reports a conflict. The implementation does not claim cross-file crash atomicity. A later iteration can add a durable journal and startup recovery.
 
 ## Safety
 
