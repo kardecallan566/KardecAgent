@@ -625,34 +625,59 @@ class AgentLoop:
             ))
             operation = None
             if isinstance(target_path, str):
-                operation = (
-                    _deterministic_literal_remove_operation(
-                        root, task, target_path, conversation_history
-                    )
-                    if is_removal else _deterministic_literal_append_operation(
+                if is_removal:
+                    operation = _deterministic_python_symbol_remove_operation(
                         root, task, target_path
                     )
-                )
+                    if operation is None:
+                        operation = _deterministic_literal_remove_operation(
+                            root, task, target_path, conversation_history
+                        )
+                else:
+                    operation = _deterministic_literal_append_operation(
+                        root, task, target_path
+                    )
             if operation is not None:
-                line = operation["line"]
-                removing = operation["kind"] == "remove_line"
-                verb = "Remover" if removing else "Adicionar"
-                expected_text = "não contém" if removing else "contém"
+                kind = operation["kind"]
+                if kind == "remove_python_symbol":
+                    symbol_name = operation["symbol_name"]
+                    symbol_kind = operation["symbol_kind"]
+                    summary = f"Remover a {symbol_kind} Python '{symbol_name}' de {target_path}."
+                    description = (
+                        f"Remover exatamente o bloco AST da {symbol_kind} '{symbol_name}' "
+                        f"(linhas {operation['start_line']}-{operation['end_line']}) de {target_path}."
+                    )
+                    completion = f"A {symbol_kind} '{symbol_name}' foi removida e o arquivo continua sintaticamente válido."
+                    line_label = f"{symbol_kind} {symbol_name}"
+                else:
+                    line = operation["line"]
+                    removing = kind == "remove_line"
+                    verb = "Remover" if removing else "Adicionar"
+                    summary = (
+                        f"{verb} exatamente a linha '{line}' do arquivo {target_path}."
+                        if removing else f"{verb} exatamente a linha '{line}' ao arquivo {target_path}."
+                    )
+                    description = f"{verb} a linha literal '{line}' em {target_path} e reler o arquivo."
+                    completion = (
+                        f"A linha literal '{line}' foi {'removida de' if removing else 'adicionada a'} {target_path}."
+                    )
+                    line_label = line
                 deterministic_plan = ExecutionPlan(
-                    summary=f"{verb} exatamente a linha '{line}' do arquivo {target_path}." if removing
-                    else f"{verb} exatamente a linha '{line}' ao arquivo {target_path}.",
+                    summary=summary,
                     steps=[
                         f"Inspecionar {target_path} e confirmar que o conteúdo não mudou desde a preparação.",
-                        f"{verb} a linha literal '{line}' em {target_path} e reler o arquivo.",
+                        description,
                     ],
-                    validation=[f"Confirmar por releitura que {target_path} {expected_text} a linha literal aprovada."],
+                    validation=[
+                        f"Reler {target_path} e validar exatamente a alteração estrutural aprovada."
+                    ],
                     risks=[
-                        "Microtarefa determinística de um único arquivo; o conteúdo de código não é executado.",
-                        "A alteração ocorre somente após aprovação explícita e falha diante de mudanças concorrentes.",
+                        "Microtarefa determinística de um único arquivo; o código não é executado.",
+                        "A alteração exige aprovação explícita, comparação SHA-256 e validação sintática quando aplicável.",
                     ],
                     completion_criteria=[
-                        f"A linha literal '{line}' foi {'removida de' if removing else 'adicionada a'} {target_path}.",
-                        f"O conteúdo foi relido após a alteração.",
+                        completion,
+                        f"O conteúdo final de {target_path} foi relido e validado.",
                     ],
                     deterministic_operation=operation,
                 )
