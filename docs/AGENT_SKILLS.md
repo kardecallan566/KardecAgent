@@ -34,6 +34,34 @@ Loaded text is always marked as untrusted reference material and cannot override
 the agent's system, developer, or user instructions. Discovery reads metadata;
 instruction bodies are read only when a skill is explicitly loaded.
 
+## Bundled native skills
+
+The IDE distribution includes a read-only native catalog under
+`src/kardecagent/native_skills/<skill-id>/`. These packages are included in
+Python distributions through setuptools package data and are merged with the
+workspace catalog at runtime.
+
+Initial native packages:
+
+- `project-analysis`: repository mapping and evidence-first architecture discovery.
+- `safe-file-editing`: bounded file creation and editing with read-back verification.
+- `python-engineering`: Python implementation and compatibility guidance.
+- `frontend-engineering`: accessible, responsive UI engineering.
+- `testing-debugging`: hypothesis-driven debugging and loop prevention.
+- `git-workflow`: small, auditable Git changes and review workflow.
+- `security-review`: trust boundaries, filesystem, command and permission review.
+- `backend-api-engineering`: API contracts, backend validation, idempotency and failure handling.
+- `database-engineering`: schema integrity, safe migrations, query correctness and SQL security.
+- `devops-ci-engineering`: CI/CD, reproducible builds, artifact provenance and release safety.
+- `performance-profiling`: measured CPU, memory, I/O and latency analysis without invented metrics.
+- `technical-documentation`: implementation-grounded architecture, ADRs, runbooks and technical guides.
+
+Native packages are marked with `source=builtin` and `editable=false` in the
+Studio catalog. They cannot be shadowed, overwritten, or deleted by workspace
+skills. Workspace skills may depend on native skills. Native skills still
+require explicit session approval; bundled status does not grant tool
+permissions, bypass approval, or make their instructions trusted.
+
 ## Studio manager and approval lifecycle
 
 The Studio's Skills view sends bounded JSONL commands to the already workspace-bound Core:
@@ -88,3 +116,6 @@ Studio's **Analisar uso** action displays the measured metrics and proposals.
 editor; the user must review and explicitly save it. Saving changed content
 invalidates its previous SHA-256 activation consent. No model is called and no
 automatic self-modification occurs in this first learning iteration.
+
+
+The native catalog now contains twelve domain Skills. The five specialist additions are instruction-only, depend on existing foundational Skills, and inherit the same session approval, dependency fingerprint, read-only and no-permission-grant rules. Their presence does not imply that a runtime capability, external integration or domain-specific tool is installed.

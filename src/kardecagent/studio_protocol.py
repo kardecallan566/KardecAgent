@@ -11,8 +11,11 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 from .agent.loop import AgentLoop
+from .agent.diagnostics import diagnose_failure
+from .agent.memory_catalog import AgentMemoryCatalog
 from .agent.plan import ExecutionPlan
 from .agent.skills import SkillCatalog, SkillError, SkillManifest
 from .agent.skill_marketplace import (
@@ -109,6 +112,156 @@ def _repair_mojibake(value: str) -> str:
 def _is_date_question(message: str) -> bool:
     normalized = " ".join(message.casefold().split())
     return bool(re.search(r"\b(?:que dia [eé] hoje|qual [eé] a data de hoje|data de hoje|dia de hoje|que data [eé] hoje)\b", normalized))
+
+
+def _bounded_chat_history(
+    history: list,
+    *,
+    max_messages: int = 8,
+    max_total_chars: int = 700,
+    max_message_chars: int = 350,
+) -> list[dict[str, str]]:
+    """Keep only recent, valid turns within a strict character budget."""
+    if not isinstance(history, list):
+        return []
+    selected: list[dict[str, str]] = []
+    remaining = max_total_chars
+    for item in reversed(history):
+        if len(selected) >= max_messages or remaining <= 0:
+            break
+        if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"}:
+            continue
+        content = item.get("content")
+        if not isinstance(content, str) or not content.strip():
+            continue
+        bounded = content[:max_message_chars]
+        bounded = bounded[:remaining]
+        if not bounded.strip():
+            continue
+        selected.append({"role": item["role"], "content": bounded})
+        remaining -= len(bounded)
+    selected.reverse()
+    return selected
+
+
+def _is_explicit_file_mutation_request(message: str) -> bool:
+    """Route explicit file-edit commands to the approval-gated task pipeline."""
+    if not isinstance(message, str) or not message.strip():
+        return False
+    normalized = message.casefold()
+    if re.search(r"^\s*(?:como|por que|porque|qual|o que|me explique|explique|me diga|quero saber)\b", normalized):
+        return False
+    action = re.search(
+        r"\b(?:coloque|colocar|adicione|adicionar|insira|inserir|modifique|modificar|"
+        r"altere|alterar|edite|editar|substitua|substituir|escreva|escrever|"
+        r"crie|criar|remova|remover|apague|apagar|append|write|modify|update|replace|create|delete)\b",
+        normalized,
+    )
+    file_reference = re.search(
+        r"(?<![\w])(?:[\w.-]+[\\/])*[\w.-]+\.[a-z0-9_-]{1,10}(?![\w])",
+        message,
+        re.IGNORECASE,
+    )
+    return bool(action and file_reference)
+
+
+def _task_confirmation_reply(message: str, outcomes: list[dict]) -> str | None:
+    """Answer completion checks from task execution evidence, never from chat prose."""
+    normalized = " ".join(message.casefold().split())
+    is_confirmation = bool(
+        re.search(r"(?:\bent[aã]o\s+)?\bconseguiu\s*[?!.,]*$", normalized)
+        or re.search(
+            r"\b(?:foi feito|foi conclu[ií]do|deu certo|terminou|"
+            r"alterou|modificou|salvou|gravou|colocou)\b",
+            normalized,
+        )
+    )
+    if not is_confirmation:
+        return None
+    if not outcomes:
+        return (
+            "Não consigo confirmar a conclusão apenas pelo texto da conversa. "
+            "Só considero uma edição concluída quando a tarefa termina com sucesso "
+            "e o arquivo alterado é relido para comprovar o conteúdo gravado."
+        )
+
+    latest = outcomes[-1]
+    status = str(latest.get("status", "unknown"))
+    title = str(latest.get("instruction", "A última tarefa"))[:180]
+    changed_paths = sorted(set(latest.get("changed_paths", [])))
+    readback_paths = set(latest.get("readback_paths", []))
+    verified_paths = [path for path in changed_paths if path in readback_paths]
+
+    if status != "completed":
+        changed_note = (
+            " O journal registra alterações em: " + ", ".join(changed_paths[:8]) + "."
+            if changed_paths else
+            " Não há alteração de arquivo confirmada no journal."
+        )
+        return (
+            f"Não. A última tarefa ({title}) terminou com status '{status}', "
+            "portanto não foi concluída com sucesso e não posso afirmar que a edição foi aplicada."
+            + changed_note
+        )
+    if verified_paths:
+        return (
+            "Sim. A tarefa terminou com sucesso e o journal registra alteração seguida de leitura "
+            "de verificação para: " + ", ".join(verified_paths[:8]) + "."
+        )
+    if changed_paths:
+        return (
+            "A tarefa terminou com status 'completed', mas não encontrei leitura posterior "
+            "comprovando o conteúdo dos arquivos alterados: " + ", ".join(changed_paths[:8]) +
+            ". Portanto, não vou afirmar que a edição foi verificada."
+        )
+    return (
+        "A última tarefa terminou com status 'completed', mas o journal não registra alteração "
+        "de arquivo. Posso confirmar a conclusão da tarefa, não uma edição de arquivo."
+    )
+
+
+def _task_outcome_from_state(instruction: str, state) -> dict:
+    changed_paths: set[str] = set()
+    last_change_sequence: dict[str, int] = {}
+    readback_paths: set[str] = set()
+    for event in getattr(state, "events", []):
+        sequence = getattr(event, "sequence", 0)
+        if event.event_type == "file_change":
+            for item in event.data.get("files", []):
+                path = item.get("path") if isinstance(item, dict) else None
+                if isinstance(path, str) and path.strip():
+                    normalized_path = path.replace("\\", "/")
+                    changed_paths.add(normalized_path)
+                    last_change_sequence[normalized_path] = sequence
+        elif event.event_type == "tool_result" and event.data.get("tool") == "read_file":
+            path = event.data.get("path")
+            if isinstance(path, str) and path.strip():
+                normalized_path = path.replace("\\", "/")
+                if normalized_path in last_change_sequence and sequence > last_change_sequence[normalized_path]:
+                    readback_paths.add(normalized_path)
+    return {
+        "instruction": instruction[:180],
+        "status": getattr(getattr(state, "status", None), "value", "unknown"),
+        "changed_paths": sorted(changed_paths),
+        "readback_paths": sorted(readback_paths),
+    }
+
+def _requires_workspace_context(message: str) -> bool:
+    """Only inspect and attach the project when the user asks about workspace data."""
+    normalized = " ".join(message.casefold().split())
+    file_reference = re.search(
+        r"(?<![\w])(?:[\w.-]+[\\/])*[\w.-]+\.[a-z0-9_-]{1,10}",
+        normalized,
+    )
+    workspace_intent = re.search(
+        r"\b(?:arquivo|arquivos|ficheiro|ficheiros|projeto|workspace|pasta|diret[oó]rio|"
+        r"c[oó]digo|implementa[cç][aã]o|fun[cç][aã]o|classe|m[oó]dulo|script|"
+        r"estrutura|reposit[oó]rio|editor|aba aberta|conte[uú]do|ler|leia|abrir|"
+        r"modificar|alterar|editar|substituir|criar|apagar|excluir|renomear|"
+        r"corrigir|depurar|debugar|compilar|testar)\b",
+        normalized,
+    )
+    return bool(file_reference or workspace_intent)
 
 
 def _project_inventory_reply(project_files: list[str], inspected: list[dict]) -> str:
@@ -304,7 +457,7 @@ def _skill_fingerprint(catalog: SkillCatalog, skill_id: str) -> str:
     manifests = {item.id for item in catalog.discover()}
     if skill_id not in manifests:
         raise SkillError(f"unknown skill: {skill_id}")
-    directory = catalog.root / skill_id
+    directory = catalog.directory_for(skill_id)
     manifest_path = catalog._safe_file(directory, catalog.MANIFEST, catalog.MAX_MANIFEST_BYTES)
     instructions_path = catalog._safe_file(directory, catalog.INSTRUCTIONS, catalog.MAX_INSTRUCTIONS_BYTES)
     digest = hashlib.sha256()
@@ -392,7 +545,7 @@ def _skill_command(root: Path, message: dict, approved_skill_fingerprints: dict[
         manifests = {item.id for item in catalog.discover()}
         if skill_id not in manifests:
             raise SkillError("Skill não encontrada.")
-        path = catalog._safe_file(catalog.root / skill_id, catalog.INSTRUCTIONS, catalog.MAX_INSTRUCTIONS_BYTES)
+        path = catalog._safe_file(catalog.directory_for(skill_id), catalog.INSTRUCTIONS, catalog.MAX_INSTRUCTIONS_BYTES)
         return {"skill_id": skill_id, "instructions": path.read_text(encoding="utf-8")}
     if command == "skills.save":
         skill_id = payload.get("id")
@@ -409,7 +562,9 @@ def _skill_command(root: Path, message: dict, approved_skill_fingerprints: dict[
             raise SkillError("SKILL.md deve conter texto de até 64 KiB.")
         if any(ord(character) < 32 and character not in "\n\r\t" for character in instructions):
             raise SkillError("SKILL.md contém caracteres de controle não permitidos.")
-        existing = {item.id: item for item in catalog.discover()} if catalog.root.exists() else {}
+        existing = {item.id: item for item in catalog.discover()}
+        if parsed.id in existing and existing[parsed.id].source == "builtin":
+            raise SkillError("Skills nativas são somente leitura e não podem ser substituídas.")
         candidate = dict(existing)
         candidate[parsed.id] = parsed
         missing = set(parsed.dependencies) - set(candidate)
@@ -435,6 +590,8 @@ def _skill_command(root: Path, message: dict, approved_skill_fingerprints: dict[
         manifests = {item.id: item for item in catalog.discover()}
         if not isinstance(skill_id, str) or skill_id not in manifests:
             raise SkillError("Skill não encontrada.")
+        if manifests[skill_id].source == "builtin":
+            raise SkillError("Skills nativas são somente leitura e não podem ser excluídas.")
         directory = catalog.root / skill_id
         if directory.is_symlink() or not directory.resolve().is_relative_to(catalog.root.resolve()):
             raise SkillError("Caminho do pacote inválido.")
@@ -465,30 +622,12 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
     """Serve a bounded JSONL command/event stream for the desktop Studio."""
     root = project_root.resolve()
     seen_command_ids: dict[str, None] = {}
+    recent_task_outcomes: list[dict] = []
     # Activation consent is held only in memory: project files/skills cannot self-authorize.
     approved_skill_fingerprints: dict[str, str] = {}
     restore_previews: dict[str, dict] = {}
     restore_undo_records: dict[str, dict] = {}
     parallel_limit = max(1, min(4, int(getattr(agent.settings, "max_parallel_subtasks", 1))))
-    _write({
-        "type": "runtime.ready",
-        "schema_version": 1,
-        "project_root": str(root),
-        "limits": {
-            "max_concurrent_tasks": 1,
-            "max_subtasks": 6,
-            "max_concurrent_subtasks": parallel_limit,
-            "max_llm_iterations": agent.settings.max_iterations,
-            "max_command_output_chars": agent.settings.max_command_output_chars,
-            "max_project_snapshot_files": 500,
-            "max_llm_timeout_seconds": agent.settings.llm_timeout_seconds,
-            "max_command_timeout_seconds": agent.settings.command_timeout_seconds,
-            "max_instruction_chars": MAX_INSTRUCTION_LENGTH,
-            "max_event_bytes": MAX_EVENT_BYTES,
-            "execution_mode": "bounded_parallel" if parallel_limit > 1 else "sequential",
-        },
-    })
-
     heartbeat_stop = threading.Event()
 
     def emit_heartbeats() -> None:
@@ -576,6 +715,99 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 },
             })
 
+    parallel_limit = max(1, min(4, int(getattr(agent.settings, "max_parallel_subtasks", 1))))
+    _write({
+        "type": "runtime.ready",
+        "schema_version": 1,
+        "project_root": str(root),
+        "limits": {
+            "max_concurrent_tasks": 1,
+            "max_subtasks": 6,
+            "max_concurrent_subtasks": parallel_limit,
+            "max_llm_iterations": agent.settings.max_iterations,
+            "max_command_output_chars": agent.settings.max_command_output_chars,
+            "max_project_snapshot_files": 500,
+            "max_llm_timeout_seconds": agent.settings.llm_timeout_seconds,
+            "max_command_timeout_seconds": agent.settings.command_timeout_seconds,
+            "max_instruction_chars": MAX_INSTRUCTION_LENGTH,
+            "max_event_bytes": MAX_EVENT_BYTES,
+            "execution_mode": "bounded_parallel" if parallel_limit > 1 else "sequential",
+        },
+    })
+
+    def check_model_availability() -> None:
+        """Check Ollama reachability and model installation without running inference."""
+        llm = getattr(agent, "llm", None)
+        configured_model = (
+            getattr(llm, "model", None)
+            or getattr(agent.settings, "llm_model", None)
+            or ""
+        )
+        if heartbeat_stop.is_set():
+            return
+        if not configured_model:
+            _write({
+                "type": "runtime.model_status",
+                "schema_version": 1,
+                "status": "unavailable",
+                "server_available": False,
+                "model_available": False,
+                "model": "",
+                "message": "Nenhum modelo local está configurado para este runtime.",
+            })
+            return
+        try:
+            from .llm.ollama import OllamaClient
+            available_models = OllamaClient(
+                base_url=getattr(agent.settings, "ollama_base_url", "http://127.0.0.1:11434"),
+                model=str(configured_model),
+                timeout=min(8.0, float(getattr(agent.settings, "llm_timeout_seconds", 30.0))),
+            ).list_models()
+            names = [
+                item.get("name") or item.get("model")
+                for item in available_models
+                if isinstance(item, dict)
+            ]
+            installed = any(
+                isinstance(name, str) and name.casefold() == str(configured_model).casefold()
+                for name in names
+            )
+            detail = (
+                "Ollama acessível e modelo configurado encontrado."
+                if installed else
+                f"Ollama acessível, mas o modelo configurado {configured_model!r} não foi encontrado."
+            )
+            if heartbeat_stop.is_set():
+                return
+            _write({
+                "type": "runtime.model_status",
+                "schema_version": 1,
+                "status": "available" if installed else "unavailable",
+                "server_available": True,
+                "model_available": installed,
+                "model": str(configured_model),
+                "message": detail,
+            })
+        except Exception as exc:
+            if heartbeat_stop.is_set():
+                return
+            _write({
+                "type": "runtime.model_status",
+                "schema_version": 1,
+                "status": "unavailable",
+                "server_available": False,
+                "model_available": False,
+                "model": str(configured_model),
+                "message": f"Não foi possível verificar o Ollama: {str(exc)[:400]}",
+            })
+
+    model_check_thread = threading.Thread(
+        target=check_model_availability,
+        name="kardecagent-ollama-readiness",
+        daemon=True,
+    )
+    model_check_thread.start()
+
     while True:
         try:
             message = _read_message()
@@ -602,6 +834,85 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 _write({"type": "skills.response", "schema_version": 1, "command_id": command_identifier, "payload": {"ok": False, "message": str(exc)[:1000]}})
             continue
 
+        if message.get("schema_version") == 1 and message.get("type") in {"memory.list", "memory.forget"}:
+            command_identifier = message.get("command_id")
+            payload = message.get("payload")
+            payload = payload if isinstance(payload, dict) else {}
+            command_type = message.get("type")
+            response_type = "memory.snapshot" if command_type == "memory.list" else "memory.updated"
+            if not isinstance(command_identifier, str) or not command_identifier.strip():
+                _write({
+                    "type": "memory.error", "schema_version": 1,
+                    "payload": {"message": "command_id is required."},
+                })
+                continue
+            if command_identifier in seen_command_ids:
+                _write({
+                    "type": "memory.error", "schema_version": 1,
+                    "command_id": command_identifier,
+                    "payload": {"message": "command_id has already been processed."},
+                })
+                continue
+            requested_root = payload.get("project_root")
+            try:
+                workspace_matches = (
+                    isinstance(requested_root, str)
+                    and os.path.normcase(str(Path(requested_root).expanduser().resolve(strict=False)))
+                    == os.path.normcase(str(root.resolve(strict=False)))
+                )
+            except (OSError, RuntimeError):
+                workspace_matches = False
+            if not workspace_matches:
+                _write({
+                    "type": "memory.error", "schema_version": 1,
+                    "command_id": command_identifier,
+                    "payload": {"message": "project_root does not match the active runtime workspace."},
+                })
+                continue
+            if command_type == "memory.forget":
+                memory_identifier = payload.get("memory_id")
+                if not isinstance(memory_identifier, str) or not memory_identifier.strip():
+                    _write({
+                        "type": "memory.error", "schema_version": 1,
+                        "command_id": command_identifier,
+                        "payload": {"message": "memory_id is required."},
+                    })
+                    continue
+            seen_command_ids[command_identifier] = None
+            if len(seen_command_ids) > MAX_SEEN_COMMAND_IDS:
+                del seen_command_ids[next(iter(seen_command_ids))]
+            try:
+                catalog = AgentMemoryCatalog(root)
+                items = (
+                    catalog.list_items()
+                    if command_type == "memory.list"
+                    else catalog.forget(memory_identifier)
+                )
+                _write({
+                    "type": "command.accepted",
+                    "schema_version": 1,
+                    "command_id": command_identifier,
+                    "accepted": True,
+                })
+                _write({
+                    "type": response_type,
+                    "schema_version": 1,
+                    "command_id": command_identifier,
+                    "payload": {
+                        "items": items,
+                        "project_path": str(catalog.project.path),
+                        "user_path": str(catalog.user_path),
+                    },
+                })
+            except Exception as exc:
+                _write({
+                    "type": "memory.error",
+                    "schema_version": 1,
+                    "command_id": command_identifier,
+                    "payload": {"message": str(exc)[:1000]},
+                })
+            continue
+
         if message.get("schema_version") == 1 and message.get("type") == "chat.message":
             command_identifier = message.get("command_id")
             payload = message.get("payload")
@@ -624,9 +935,10 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
             if len(seen_command_ids) > MAX_SEEN_COMMAND_IDS:
                 del seen_command_ids[next(iter(seen_command_ids))]
             history = payload.get("history", [])
-            if not isinstance(history, list):
-                history = []
-            safe_history = [{"role": item["role"], "content": item["content"][:4000]} for item in history[-16:] if isinstance(item, dict) and item.get("role") in {"user", "assistant"} and isinstance(item.get("content"), str)]
+            # Studio may resend the whole visible conversation on every turn.
+            # Bound it here as well as in Ollama's token budget: otherwise long
+            # sessions can exhaust small models before they produce a greeting.
+            safe_history = _bounded_chat_history(history)
             raw_editor = payload.get("active_editor")
             active_editor = None
             if isinstance(raw_editor, dict):
@@ -644,16 +956,172 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                         "dirty": bool(raw_editor.get("dirty", False)),
                     }
             _write({"type": "command.accepted", "schema_version": 1, "command_id": command_identifier, "accepted": True})
+            confirmation_reply = _task_confirmation_reply(text, recent_task_outcomes)
+            if confirmation_reply is not None:
+                _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": confirmation_reply}})
+                continue
+            if _is_explicit_file_mutation_request(text):
+                # File mutations are tasks, not ordinary chat: use deterministic
+                # single-file planning where possible and retain the normal approval gates.
+                identifier = task_id(text, root)
+                execution_id = str(uuid.uuid4())
+                _write({
+                    "type": "task.created",
+                    "schema_version": 1,
+                    "event_id": f"{identifier}:{execution_id}:created",
+                    "execution_id": execution_id,
+                    "task_id": identifier,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "payload": {"title": text.strip(), "status": "running", "routed_from_chat": True},
+                })
+
+                def forward_chat_task_event(event: AgentEvent) -> None:
+                    _write({
+                        "type": "core.event",
+                        "schema_version": 1,
+                        "event_id": f"{identifier}:{execution_id}:{event.sequence}",
+                        "execution_id": execution_id,
+                        "task_id": identifier,
+                        "timestamp": event.timestamp,
+                        "payload": {
+                            "event_type": event.event_type,
+                            "message": event.message,
+                            "data": event.data,
+                            "sequence": event.sequence,
+                            "iteration": event.iteration,
+                            "routed_from_chat": True,
+                        },
+                    })
+
+                try:
+                    state = agent.run(
+                        root,
+                        text.strip(),
+                        event_callback=forward_chat_task_event,
+                        conversation_history=safe_history,
+                        active_editor_context=active_editor,
+                        approval_callback=lambda plan: _approval(identifier, execution_id, plan, kind="plan"),
+                        high_risk_approval_callback=lambda plan: _approval(identifier, execution_id, plan, kind="high_risk"),
+                        model_switch_approval_callback=lambda request: _approval(
+                            identifier, execution_id, request, kind="model_switch"
+                        ),
+                        skill_approval_callback=lambda skill_ids: _skill_approval_valid(
+                            root, approved_skill_fingerprints, list(skill_ids)
+                        ),
+                    )
+                    recent_task_outcomes.append(_task_outcome_from_state(text.strip(), state))
+                    del recent_task_outcomes[:-20]
+                    summary = state.events[-1].message if state.events else f"Task ended with status {state.status.value}."
+                    completed = state.status.value == "completed"
+                    _write({
+                        "type": "task.completed" if completed else "task.failed",
+                        "schema_version": 1,
+                        "event_id": f"{identifier}:{execution_id}:terminal",
+                        "execution_id": execution_id,
+                        "task_id": identifier,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "payload": {
+                            "result_summary": summary,
+                            "message": summary,
+                            "recoverable": state.status.value in {"failed", "max_iterations"},
+                            "routed_from_chat": True,
+                        },
+                    })
+                except (BrokenPipeError, EOFError):
+                    return 0
+                except Exception as exc:
+                    recent_task_outcomes.append({
+                        "instruction": text.strip()[:180], "status": "failed",
+                        "changed_paths": [], "readback_paths": [],
+                    })
+                    del recent_task_outcomes[:-20]
+                    _write({
+                        "type": "task.failed",
+                        "schema_version": 1,
+                        "event_id": f"{identifier}:{execution_id}:terminal-error",
+                        "execution_id": execution_id,
+                        "task_id": identifier,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "payload": {"message": str(exc), "recoverable": True, "routed_from_chat": True},
+                    })
+                    _write({
+                        "type": "runtime.error",
+                        "schema_version": 1,
+                        "task_id": identifier,
+                        "message": str(exc),
+                    })
+                continue
             try:
                 # Conversational answers are workspace-aware too: inspect the actual
                 # project tree and explicitly requested files before asking the model.
                 from .tools.filesystem import ProjectFilesystem
                 from .project.context import project_snapshot
                 import re
-                fs = ProjectFilesystem(root)
-                project_files = project_snapshot(root, limit=250)
+                needs_workspace_context = _requires_workspace_context(text)
+                fs = ProjectFilesystem(root) if needs_workspace_context else None
+                # Greetings and ordinary conversation must not serialize the
+                # project tree into the prompt or exhaust the model context.
+                project_files = project_snapshot(root, limit=60) if needs_workspace_context else []
                 if _is_date_question(text):
                     answer = "Hoje é " + _local_date_context()["date_pt_br"] + "."
+                    _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": answer}})
+                    continue
+
+                identity_question = re.search(
+                    r"\b(?:que|qual)\s+modelo\s+(?:(?:voce|você)\s+(?:e|é|usa|est[aá]\s+usando)|(?:e|é)\s+(?:voce|você))\b",
+                    text,
+                    re.IGNORECASE,
+                )
+                available_models_question = re.search(
+                    r"\bmodelos?\b.*\b(?:locais?|dispon[ií]veis?|instalados?)\b|\b(?:locais?|dispon[ií]veis?|instalados?)\b.*\bmodelos?\b",
+                    text,
+                    re.IGNORECASE,
+                )
+                configured_model = (
+                    getattr(agent.llm, "model", None)
+                    or getattr(agent.settings, "llm_model", None)
+                    or "modelo local configurado"
+                )
+                if identity_question:
+                    answer = (
+                        f"Sou o KardecAgent. Minha inteligência está sendo executada pelo modelo local "
+                        f"{configured_model} por meio do Ollama. O KardecAgent é o agente da IDE; "
+                        "não sou um assistente da Anthropic."
+                    )
+                    _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": answer}})
+                    continue
+                if available_models_question:
+                    try:
+                        model_lister = getattr(agent.llm, "list_models", None)
+                        if not callable(model_lister):
+                            from .llm.ollama import OllamaClient
+                            model_lister = OllamaClient(
+                                base_url=getattr(agent.settings, "ollama_base_url", "http://127.0.0.1:11434"),
+                                model=str(configured_model),
+                                timeout=float(getattr(agent.settings, "llm_timeout_seconds", 30.0)),
+                            ).list_models
+                        available_models = model_lister()
+                        model_names = []
+                        for item in available_models:
+                            if not isinstance(item, dict):
+                                continue
+                            name = item.get("name") or item.get("model")
+                            if not isinstance(name, str) or not name.strip():
+                                continue
+                            details = item.get("details") if isinstance(item.get("details"), dict) else {}
+                            parameter_size = details.get("parameter_size")
+                            quantization = details.get("quantization_level")
+                            suffix = " · ".join(
+                                value for value in (parameter_size, quantization)
+                                if isinstance(value, str) and value.strip()
+                            )
+                            model_names.append(f"- {name}" + (f" ({suffix})" if suffix else ""))
+                        answer = (
+                            "Modelos locais encontrados no Ollama:\n" + "\n".join(model_names[:30])
+                            if model_names else "O Ollama respondeu, mas não há modelos locais instalados no momento."
+                        )
+                    except Exception as exc:
+                        answer = f"Não consegui consultar a lista local do Ollama: {str(exc)[:400]}"
                     _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": answer}})
                     continue
                 requested_paths = re.findall(r"(?<![\w])(?:[\w.-]+[\\/])*[\w.-]+\.[A-Za-z0-9_-]{1,10}", text.strip())
@@ -679,6 +1147,8 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 inspected = []
                 for relative in inspect_paths[:8]:
                     try:
+                        if fs is None:
+                            raise ValueError("Workspace context was not requested.")
                         content = fs.read_file(relative)
                         inspected.append({"path": relative, "content": content[:12000], "truncated": len(content) > 12000})
                     except (OSError, ValueError):
@@ -686,11 +1156,20 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 clock_context = _local_date_context()
                 workspace_context = {
                     "current_local_datetime": clock_context,
-                    "workspace_root": str(root),
-                    "project_files": project_files,
-                    "inspected_files": inspected,
-                    "active_editor": active_editor,
-                    "instruction": "Estes dados foram lidos diretamente do workspace ativo. Use-os como evidência; nunca diga que não tem acesso aos arquivos. Se um arquivo não estiver listado ou não puder ser lido, informe isso com precisão.",
+                    "runtime_identity": {
+                        "assistant": "KardecAgent",
+                        "inference": "local",
+                        "provider": "Ollama",
+                        "active_model": str(configured_model),
+                    },
+                    "workspace_context_included": needs_workspace_context,
+                    **({
+                        "workspace_root": str(root),
+                        "project_files": project_files,
+                        "inspected_files": inspected,
+                        "active_editor": active_editor,
+                        "instruction": "Estes dados foram lidos diretamente do workspace ativo. Use-os como evidência; nunca diga que não tem acesso aos arquivos. Se um arquivo não estiver listado ou não puder ser lido, informe isso com precisão.",
+                    } if needs_workspace_context else {}),
                 }
                 if analysis_request:
                     answer = _project_inventory_reply(project_files, inspected)
@@ -710,19 +1189,56 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                     _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": answer}})
                     continue
 
-                response = agent.llm.chat([
-                    {"role": "system", "content": "Você é o KardecAgent, assistente técnico da IDE e está conectado ao workspace local. Você recebe abaixo uma listagem real de arquivos e, quando solicitado, conteúdo real dos arquivos. Use esse contexto para responder perguntas sobre o projeto. Se pedirem para ver um arquivo específico, baseie a resposta em inspected_files. Se perguntarem sobre o arquivo aberto no editor, use active_editor, que pode conter alterações ainda não salvas e tem precedência sobre a cópia em disco. Se pedirem análise do projeto, analise a árvore e os arquivos de configuração/README fornecidos; não invente conteúdo não inspecionado. Para perguntas sobre a data atual, use obrigatoriamente current_local_datetime.date_pt_br presente no contexto; nunca use datas de treinamento ou invente uma data. Responda em português quando o usuário usar português. Seja objetivo: no máximo 8 itens em listas, sem etapas repetidas. Esta é uma conversa, não execute alterações nem comandos e não invente ações. Para modificar arquivos, o usuário deve pedir a tarefa de implementação."},
+                chat_messages = [
+                    {"role": "system", "content": "Você é o KardecAgent, assistente técnico da IDE, conectado ao workspace local e executado por um modelo local configurado no Ollama. O produto é o KardecAgent; o modelo subjacente é identificado em runtime_identity. Nunca diga que foi desenvolvido pela Anthropic, OpenAI ou outro fornecedor sem evidência explícita; não confunda a identidade do agente com o fornecedor do modelo. Nunca negue acesso aos modelos locais: para listá-los, use os dados de runtime_identity.local_models fornecidos no contexto ou responda com precisão se a consulta ao Ollama falhou. Quando houver dados de workspace no contexto, use-os como evidência para perguntas sobre o projeto. Se pedirem para ver um arquivo específico, baseie a resposta em inspected_files. Se perguntarem sobre o arquivo aberto no editor, use active_editor, que pode conter alterações ainda não salvas e tem precedência sobre a cópia em disco. Se pedirem análise do projeto, analise a árvore e os arquivos de configuração/README fornecidos; não invente conteúdo não inspecionado. Em conversas comuns sem contexto de workspace, responda diretamente sem inventar detalhes do projeto. Para perguntas sobre a data atual, use obrigatoriamente current_local_datetime.date_pt_br presente no contexto; nunca use datas de treinamento ou invente uma data. Responda em português quando o usuário usar português. Seja objetivo: no máximo 8 itens em listas, sem etapas repetidas. Não repita palavras ou frases por acidente e não acrescente uma oferta genérica de ajuda ao final de toda resposta. Esta é uma conversa, não execute alterações nem comandos e não invente ações. Nunca afirme que um arquivo foi modificado apenas porque um trecho de código foi exibido no chat: a conclusão exige tarefa concluída e evidência no journal de leitura do arquivo após a mutação. Se essa evidência não estiver disponível, diga que não pode confirmar. Para modificar arquivos, o usuário deve pedir a tarefa de implementação."},
                     {"role": "system", "content": "CONTEXTO REAL DO WORKSPACE (JSON): " + json.dumps(workspace_context, ensure_ascii=False)[:50000]},
                     *safe_history,
                     {"role": "user", "content": text.strip()},
-                ], temperature=0.3)
+                ]
+                response = agent.llm.chat(chat_messages, temperature=0.3)
+                raw_response = getattr(response, "raw", {}) or {}
+                if isinstance(raw_response, dict) and raw_response.get("done_reason") == "length":
+                    continuation = agent.llm.chat(
+                        chat_messages + [
+                            {"role": "assistant", "content": response.content},
+                            {"role": "user", "content": "Continue exatamente do ponto em que a resposta foi interrompida. Não repita o conteúdo anterior; conclua a resposta de forma objetiva."},
+                        ],
+                        temperature=0.2,
+                    )
+                    continuation_raw = getattr(continuation, "raw", {}) or {}
+                    if isinstance(continuation_raw, dict) and continuation_raw.get("done_reason") == "length":
+                        raise RuntimeError("A resposta continuou atingindo o limite de geração; reduza o pedido ou solicite uma resposta mais curta.")
+                    if not continuation.content.strip():
+                        raise RuntimeError("O modelo não conseguiu concluir a resposta interrompida.")
+                    response.content = response.content.rstrip() + "\n" + continuation.content.lstrip()
                 answer = _repair_mojibake(response.content.strip())
                 if not answer:
                     raise RuntimeError("O modelo retornou uma resposta vazia.")
                 _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": answer[:12000]}})
             except Exception as exc:
-                reason = "timeout" if "timeout" in type(exc).__name__.lower() else "model_error"
-                _write({"type": "chat.failed", "schema_version": 1, "command_id": command_identifier, "payload": {"reason": reason, "message": f"Falha na conversa ({reason}): {exc}", "retryable": reason == "timeout"}})
+                failure_event = SimpleNamespace(
+                    event_type="model_request_failed",
+                    message=str(exc),
+                    data={"error": str(exc)},
+                    iteration=0,
+                )
+                diagnostic = diagnose_failure([failure_event], "failed")
+                reason = diagnostic.category.value
+                failure_message = (
+                    f"Falha na conversa ({reason}): {exc}\n\n"
+                    f"Orientação de recuperação: {diagnostic.recovery_guidance}"
+                )
+                _write({
+                    "type": "chat.failed",
+                    "schema_version": 1,
+                    "command_id": command_identifier,
+                    "payload": {
+                        "reason": reason,
+                        "message": failure_message,
+                        "retryable": diagnostic.retryable,
+                        "failure_diagnostic": diagnostic.as_dict(),
+                    },
+                })
             continue
         if message.get("schema_version") == 1 and message.get("type") in {"files.restore.preview", "files.restore.apply", "files.restore.cancel", "files.restore.undo"}:
             command_identifier = message.get("command_id")
@@ -1076,10 +1592,15 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                         },
                     })
 
-                state = agent.resume(root, persisted_state.task, event_callback=forward_resumed_event,
-                                         model_switch_approval_callback=lambda request: _approval(
-                                             identifier, execution_id, request, kind="model_switch"
-                                         ))
+                resume_kwargs = {
+                    "event_callback": forward_resumed_event,
+                    "model_switch_approval_callback": lambda request: _approval(
+                        identifier, execution_id, request, kind="model_switch"
+                    ),
+                }
+                if payload.get("specialist_reassignment") is not None:
+                    resume_kwargs["specialist_reassignment"] = payload["specialist_reassignment"]
+                state = agent.resume(root, persisted_state.task, **resume_kwargs)
                 summary = state.events[-1].message if state.events else f"Task ended with status {state.status.value}."
                 completed = state.status.value == "completed"
                 _write({
@@ -1228,6 +1749,8 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                     root, approved_skill_fingerprints, list(skill_ids)
                 ),
             )
+            recent_task_outcomes.append(_task_outcome_from_state(instruction, state))
+            del recent_task_outcomes[:-20]
             result_summary = (
                 state.events[-1].message if state.events
                 else f"Task ended with status {state.status.value}."
@@ -1248,6 +1771,11 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
         except (BrokenPipeError, EOFError):
             return 0
         except Exception as exc:
+            recent_task_outcomes.append({
+                "instruction": instruction[:180], "status": "failed",
+                "changed_paths": [], "readback_paths": [],
+            })
+            del recent_task_outcomes[:-20]
             _write({
                 "type": "task.failed",
                 "schema_version": 1,

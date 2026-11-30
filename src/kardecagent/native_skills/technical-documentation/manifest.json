@@ -1,0 +1,21 @@
+{
+  "id": "technical-documentation",
+  "name": "Documentação técnica e arquitetura",
+  "description": "Produz documentação precisa, diagramas textuais e decisões arquiteturais alinhadas ao código real.",
+  "version": "1.0.0",
+  "tags": [
+    "documentacao",
+    "docs",
+    "architecture",
+    "arquitetura",
+    "readme",
+    "adr",
+    "manual",
+    "tutorial",
+    "api-docs"
+  ],
+  "dependencies": [
+    "project-analysis",
+    "git-workflow"
+  ]
+}

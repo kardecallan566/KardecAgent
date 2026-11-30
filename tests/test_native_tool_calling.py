@@ -33,6 +33,11 @@ def test_native_tool_call_normalization_passes_existing_schema_validation():
 def test_ollama_native_tool_call_is_normalized(monkeypatch):
     calls = []
     def fake_post(url, *, json, timeout=None):
+        if url.endswith("/api/show"):
+            return FakeResponse({
+                "details": {"parameter_size": "3B"},
+                "model_info": {"qwen.context_length": 8192},
+            })
         calls.append(json)
         return FakeResponse({"message": {"tool_calls": [{"function": {"name": "write_file", "arguments": {"path": "loucura.py", "content": "print(10)", "plan_step": 1}}}]}})
     monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
@@ -70,3 +75,64 @@ def test_escalating_router_delegates_native_tool_calls_to_active_client():
     response = router.chat_with_tools([], tool_definitions())
     assert client.received_tools == tool_definitions()
     assert parse_tool_call(response.content).tool == "read_file"
+
+
+def test_ollama_native_prose_response_retries_with_json_action_protocol(monkeypatch):
+    calls = []
+
+    def fake_post(url, *, json, timeout=None):
+        calls.append(json)
+        if "tools" in json:
+            return FakeResponse({"message": {
+                "role": "assistant",
+                "content": "I will inspect the requested file now.",
+            }})
+        return FakeResponse({"message": {
+            "role": "assistant",
+            "content": '{"tool":"read_file","arguments":{"path":"loucura.py"},"plan_step":1}',
+        }})
+
+    client = OllamaClient(model="lfm3:latest")
+    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+        "output_reserve": 512, "context_window": None, "working_limit": 512,
+    }))
+    monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
+
+    response = client.chat_with_tools(
+        [{"role": "system", "content": "KARDECAGENT_TOOL_JSON " + "Use the approved tools."}],
+        tool_definitions(),
+    )
+
+    action = parse_tool_call(response.content)
+    assert action.tool == "read_file"
+    assert action.arguments["path"] == "loucura.py"
+    assert action.plan_step == 1
+    assert len(calls) == 2
+    assert "tools" in calls[0]
+    assert "tools" not in calls[1]
+    assert response.raw["_kardecagent_tool_fallback"]["attempts"] == 1
+
+
+def test_ollama_native_prose_and_invalid_fallback_fail_with_clear_diagnostic(monkeypatch):
+    calls = []
+
+    def fake_post(url, *, json, timeout=None):
+        calls.append(json)
+        return FakeResponse({"message": {
+            "role": "assistant",
+            "content": "I cannot call tools." if "tools" in json else "Still unable to do that.",
+        }})
+
+    client = OllamaClient(model="lfm3:latest")
+    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+        "output_reserve": 512, "context_window": None, "working_limit": 512,
+    }))
+    monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
+
+    import pytest
+    with pytest.raises(RuntimeError, match="lfm3:latest.*valid JSON tool action"):
+        client.chat_with_tools(
+            [{"role": "system", "content": "KARDECAGENT_TOOL_JSON Use the approved tools."}],
+            tool_definitions(),
+        )
+    assert len(calls) == 2

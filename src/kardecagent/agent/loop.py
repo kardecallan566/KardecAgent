@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from ..config import Settings
 from ..llm.router import ChatClient
-from ..project import detect_project, project_snapshot
-from ..tools import create_checkpoint, git_current_branch, git_has_uncommitted_changes, git_is_repo
+from ..project import build_symbol_index, detect_project, project_inventory
+from ..tools import ProjectFilesystem, create_checkpoint, git_current_branch, git_has_uncommitted_changes, git_is_repo
 from .executor import AgentExecutor
 from .plan import ExecutionPlan, PlanError, parse_plan, plan_instructions
 from .security import assess_security, security_requirements_for
@@ -21,10 +22,214 @@ from .project_brief import build_project_brief, project_brief_instructions
 from .project_memory import ProjectMemoryStore
 from .skills import SkillCatalog, SkillError
 from .skill_orchestrator import SkillOrchestrator
+from .specialist_handoff import SPECIALIST_ROLES
 from .adaptive_intelligence import AdaptiveIntelligenceEngine
 from ..llm.cleaner import extract_json_payload
 from ..harness import load_registry
 from ..harness.registry import compose_system_prompt
+
+_SIMPLE_FILE_CREATE = re.compile(
+    r"\b(?:crie|criar|cria|create|add|write)\s+(?:(?:um|uma|o|a)\s+)?"
+    r"(?:(?:novo|nova)\s+)?arquivo(?:\s+chamado|\s+com\s+nome)?\s+"
+    r"\x60?((?:[\w.-]+/)*[\w.-]+\.[A-Za-z0-9]{1,8})",
+    re.IGNORECASE,
+)
+_SIMPLE_FILE_EDIT = re.compile(
+    r"\b(?:altere|alterar|modifique|modificar|substitua|substituir|edite|editar|"
+    r"update|modify|replace|coloque|colocar|insira|inserir|escreva|escrever|"
+    r"adicione|adicionar|grave|gravar)\b.*?"
+    r"(?:\b(?:arquivo|file)\s+|(?:\bno\s+arquivo\s+)|(?:\bdentro\s+do\s+arquivo\s+))"
+    r"\x60?((?:[\w.-]+[\\/])*[\w.-]+\.[A-Za-z0-9]{1,10})",
+    re.IGNORECASE | re.DOTALL,
+)
+_FILE_REFERENCE = re.compile(
+    r"(?<![\w./\\])((?:[\w.-]+[\\/])*[\w.-]+\.[A-Za-z0-9_-]{1,10})(?![\w])",
+    re.IGNORECASE,
+)
+_SIMPLE_FILE_EDIT_INTENT = re.compile(
+    r"\b(?:altere|alterar|modifique|modificar|substitua|substituir|edite|editar|"
+    r"atualize|atualizar|update|modify|replace|coloque|colocar|insira|inserir|"
+    r"escreva|escrever|adicione|adicionar|grave|gravar|reescreva|reescrever)\b",
+    re.IGNORECASE,
+)
+
+
+def _safe_workspace_file_reference(value: str) -> str | None:
+    normalized = value.replace("\\", "/").strip().strip("\x60'\".,;:!?()[]{}")
+    path = Path(normalized)
+    if (
+        not normalized or path.is_absolute() or ":" in normalized
+        or any(part in {"", ".", ".."} for part in path.parts)
+        or not path.suffix or len(path.suffix) > 12
+    ):
+        return None
+    return path.as_posix()
+
+
+def _deterministic_simple_file_plan(
+    task: str,
+    conversation_history: list[dict] | None = None,
+    active_editor_context: dict | None = None,
+) -> ExecutionPlan | None:
+    """Build an approval-gated plan for a clearly bounded one-file request."""
+    if not isinstance(task, str) or not task.strip():
+        return None
+
+    create_match = _SIMPLE_FILE_CREATE.search(task)
+    edit_match = _SIMPLE_FILE_EDIT.search(task)
+    task_references = list(dict.fromkeys(
+        item for item in (
+            _safe_workspace_file_reference(match.group(1))
+            for match in _FILE_REFERENCE.finditer(task)
+        ) if item
+    ))
+    if len(task_references) > 1:
+        return None
+    action = "create" if create_match else "edit" if edit_match else None
+    target = None
+
+    if create_match:
+        target = _safe_workspace_file_reference(create_match.group(1))
+    elif edit_match:
+        target = _safe_workspace_file_reference(edit_match.group(1))
+    elif _SIMPLE_FILE_EDIT_INTENT.search(task):
+        current_references = [
+            _safe_workspace_file_reference(match.group(1))
+            for match in _FILE_REFERENCE.finditer(task)
+        ]
+        current_references = list(dict.fromkeys(item for item in current_references if item))
+        if len(current_references) == 1:
+            target = current_references[0]
+
+        referential_edit = re.search(
+            r"\b(?:esse|este|aquele|o\s+atual|aberto|aberta)\b|"
+            r"\b(?:no|dentro\s+do)\s+editor\b",
+            task,
+            re.IGNORECASE,
+        )
+        if target is None and referential_edit and isinstance(active_editor_context, dict):
+            editor_path = active_editor_context.get("path")
+            if isinstance(editor_path, str):
+                target = _safe_workspace_file_reference(editor_path)
+
+        if target is None:
+            for message in reversed(conversation_history or []):
+                if not isinstance(message, dict) or message.get("role") != "user":
+                    continue
+                previous_text = message.get("content")
+                if not isinstance(previous_text, str):
+                    continue
+                references = [
+                    _safe_workspace_file_reference(match.group(1))
+                    for match in _FILE_REFERENCE.finditer(previous_text)
+                ]
+                references = list(dict.fromkeys(item for item in references if item))
+                if len(references) == 1:
+                    target = references[0]
+                    break
+        action = "edit" if target else None
+
+    if action is None or target is None:
+        return None
+
+    operation = "Criar" if action == "create" else "Atualizar"
+    summary = f"{operation} o arquivo {target} conforme a solicitação do usuário."
+    steps = [
+        f"Inspecionar o conteúdo atual de {target} e confirmar o escopo da alteração solicitada.",
+        f"Aplicar a alteração solicitada em {target}, reler o arquivo e validar o conteúdo gravado.",
+    ]
+    return ExecutionPlan(
+        summary=summary,
+        steps=steps,
+        validation=[f"Reler {target} após a gravação e comparar o conteúdo com a solicitação aprovada."],
+        risks=[
+            "Plano determinístico limitado a um único arquivo; nenhuma alteração ocorre antes da aprovação explícita do plano."
+        ],
+        completion_criteria=[
+            f"A alteração solicitada foi aplicada somente em {target}.",
+            f"O conteúdo final de {target} foi relido e corresponde à alteração aprovada.",
+        ],
+    )
+
+def _deterministic_literal_append_operation(
+    root: Path, task: str, target: str
+) -> dict | None:
+    """Prepare a one-line append only when the user supplied literal source text."""
+    marker = re.search(
+        r"\b(?:comando|linha|c[oó]digo)\s*:?\s*(.+?)\s*$",
+        task,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if marker is None:
+        return None
+    line = marker.group(1).strip()
+    if len(line) >= 2 and line[0] == chr(96) and line[-1] == chr(96):
+        line = line[1:-1].strip()
+    elif len(line) >= 2 and line[0] == line[-1] and line[0] in {"'", '"'}:
+        line = line[1:-1].strip()
+    if (
+        not line or len(line) > 500 or "\n" in line or "\r" in line
+        or chr(0) in line or line.startswith((chr(96) * 3, "#"))
+    ):
+        return None
+    try:
+        filesystem = ProjectFilesystem(root)
+        fingerprint = filesystem.file_fingerprint(target)
+        original = filesystem.read_file(target)
+    except (OSError, UnicodeError, ValueError):
+        return None
+    append_text = line + "\n" if not original or original.endswith("\n") else "\n" + line + "\n"
+    return {
+        "kind": "append_line",
+        "path": target,
+        "line": line,
+        "append_text": append_text,
+        "expected_sha256": fingerprint["sha256"],
+    }
+
+
+def _validate_specialist_reassignment(state: TaskState, board, payload: dict | None) -> dict | None:
+    """Validate a user-approved role change against the persisted latest recommendation."""
+    if payload is None:
+        return None
+    if not isinstance(payload, dict) or payload.get("approved") is not True:
+        raise PersistenceError("specialist reassignment requires an explicit user approval.")
+    subtask_id = payload.get("subtask_id")
+    requested_role = payload.get("role")
+    if not isinstance(subtask_id, str) or not subtask_id.strip():
+        raise PersistenceError("specialist reassignment requires a subtask_id.")
+    if requested_role not in SPECIALIST_ROLES:
+        raise PersistenceError("specialist reassignment requested an unsupported role.")
+    if board is None or subtask_id not in board.subtasks:
+        raise PersistenceError("specialist reassignment does not match a persisted subtask.")
+    subtask = board.get(subtask_id)
+    if subtask.status.value != "failed":
+        raise PersistenceError("only a failed subtask can be reassigned.")
+    recommendation_event = next((
+        event for event in reversed(state.events)
+        if event.event_type == "specialist_failure_route_recommended"
+        and event.data.get("subtask_id") == subtask_id
+    ), None)
+    recommendation = (
+        recommendation_event.data.get("recommendation")
+        if recommendation_event is not None else None
+    )
+    if not isinstance(recommendation, dict):
+        raise PersistenceError("no persisted specialist recommendation exists for this subtask.")
+    if (
+        recommendation.get("requires_user_approval") is not True
+        or recommendation.get("automatic_reassignment") is not False
+        or recommendation.get("current_role") != subtask.role
+        or recommendation.get("suggested_role") != requested_role
+    ):
+        raise PersistenceError("specialist reassignment does not match the latest approved recommendation.")
+    return {
+        "subtask_id": subtask_id,
+        "previous_role": subtask.role,
+        "new_role": requested_role,
+        "recommendation_sequence": recommendation_event.sequence,
+    }
+
 
 SYSTEM_PROMPT = (
     "You are KardecAgent, a local software engineering agent. "
@@ -37,7 +242,8 @@ SYSTEM_PROMPT = (
     "keep diagnostics in the execution journal and summarize only actionable evidence. "
     "Bound investigation: formulate a testable hypothesis, run the smallest discriminating check, and change strategy after a repeated failure. "
     "Never repeat an identical command/check without a reason; after two unsuccessful attempts at the same hypothesis, stop and report the blocker. "
-    "Do not recursively investigate unrelated warnings or speculative causes. If evidence is insufficient, ask for the missing information instead of guessing."
+    "Do not recursively investigate unrelated warnings or speculative causes. If evidence is insufficient, ask for the missing information instead of guessing. "
+    "The project_files list is a bounded, relevance-ranked sample, not the complete workspace. project_map.total_files, top_level_directories and extension_counts describe the full workspace; project_map.directory_map is only a bounded top-directory sample with parent relationships and file counts. project_symbols is a bounded static Python symbol index: definitions and lexical references have file/line provenance, imports provide candidate module dependencies, and none of this proves runtime behavior. Read exact source through native tools before relying on implementation details. Use list_files/search_files before concluding a path or module is absent. Treat index_cache as cache telemetry, not source semantics."
 )
 
 class AgentLoop:
@@ -50,9 +256,201 @@ class AgentLoop:
         self.recovery = RecoveryManager()
         self.retry_policy = RetryPolicy()
 
-    def _build_context(self, root: Path, task: str, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None) -> dict:
+    def _review_subtask_integration(
+        self, root: Path, task: str, plan: ExecutionPlan, state: TaskState,
+        verification: dict, board,
+    ) -> bool:
+        """Review the integrated result and allow one evidence-driven correction round."""
+        scopes = tuple(dict.fromkeys(
+            scope
+            for subtask in board.subtasks.values()
+            for scope in subtask.scope
+        ))
+        current_verification = verification
+        max_review_attempts = 2
+
+        for attempt in range(1, max_review_attempts + 1):
+            review = self.executor._independent_review(
+                root, task, plan, state, current_verification, scopes or None
+            )
+            passed = review.get("status") == "pass" and not review.get("findings")
+            state.record(
+                "independent_review",
+                "Final integrated implementation review completed after parent verification.",
+                review=review,
+                review_stage="subtask_integration",
+                attempt=attempt,
+                reviewer_model=getattr(self.llm, "model", None),
+            )
+            if passed:
+                return True
+
+            findings = review.get("findings", [])
+            state.record(
+                "independent_review_findings",
+                "Integrated implementation review found issues; completion remains blocked.",
+                review=review,
+                review_stage="subtask_integration",
+                attempt=attempt,
+            )
+            if attempt >= max_review_attempts:
+                break
+            if not scopes or len(findings) > 4 or any(
+                finding.get("category") == "scope_boundary"
+                for finding in findings if isinstance(finding, dict)
+            ):
+                state.record(
+                    "integrated_review_correction_blocked",
+                    "Findings cannot be corrected safely within the bounded approved scope.",
+                    reason=(
+                        "no_approved_scope" if not scopes
+                        else "too_many_findings" if len(findings) > 4
+                        else "scope_expansion_required"
+                    ),
+                    finding_count=len(findings),
+                    review_attempt=attempt,
+                )
+                break
+
+            correction_steps = [
+                (
+                    f"Resolve finding {index}: {finding.get('message', 'Review finding')}. "
+                    f"Evidence: {finding.get('evidence', 'See independent review')}. "
+                    f"Recommended in-scope correction: {finding.get('recommendation', 'Inspect and fix the cited issue')}."
+                )
+                for index, finding in enumerate(findings, 1)
+                if isinstance(finding, dict)
+            ]
+            if not correction_steps:
+                break
+
+            state.transition(
+                TaskStatus.RUNNING,
+                reason="Starting the single bounded correction round for integrated review findings.",
+                review_attempt=attempt,
+            )
+            correction_task = f"{task} — integrated review correction"
+            correction_plan = ExecutionPlan(
+                summary="Resolve actionable integrated-review findings without changing the approved project scope.",
+                steps=correction_steps,
+                validation=list(plan.validation) or ["Run the relevant project verification checks."],
+                risks=list(plan.risks),
+                completion_criteria=[
+                    f"Resolve integrated review finding {index}: {finding.get('message', 'Review finding')}"
+                    for index, finding in enumerate(findings, 1)
+                    if isinstance(finding, dict)
+                ],
+                security_level=plan.security_level,
+                security_requirements=list(plan.security_requirements),
+            )
+            correction_state = TaskState(correction_task, str(root))
+            correction_state.transition(TaskStatus.RUNNING, reason="Integrated review correction execution started.")
+            correction_result = self.execute_approved_plan(
+                root,
+                correction_task,
+                correction_plan,
+                correction_state,
+                context={
+                    "review_correction": True,
+                    "parent_task": task,
+                    "review_attempt": attempt,
+                    "findings": findings,
+                },
+                allowed_scope=scopes,
+                max_iterations=max(1, min(self.settings.max_iterations, 6)),
+                allow_plan_changes=False,
+            )
+            for event in correction_result.events:
+                if event.event_type == "status_changed":
+                    continue
+                state.record(
+                    event.event_type if event.event_type in {
+                        "file_change", "integrity_change", "tool_result", "tool_error",
+                        "model_request_started",
+                        "model_response_received", "model_request_failed",
+                    } else "review_correction_" + event.event_type,
+                    event.message,
+                    **{**event.data, "correction_attempt": attempt},
+                )
+            state.record(
+                "integrated_review_correction",
+                "Bounded integrated-review correction execution finished.",
+                status=correction_result.status.value,
+                review_attempt=attempt,
+                correction_task=correction_task,
+            )
+            if correction_result.status is not TaskStatus.COMPLETED:
+                state.transition(
+                    TaskStatus.FAILED,
+                    reason="Integrated review correction did not complete successfully.",
+                    failure_source="integrated_review_correction_failed",
+                )
+                return False
+
+            state.transition(
+                TaskStatus.VERIFYING,
+                reason="Re-running parent verification after integrated-review correction.",
+            )
+            current_verification = self.executor.verify(
+                root,
+                security_required=plan.security_level in {"sensitive", "high_risk"},
+            )
+            state.record(
+                "verification",
+                "Parent task verification executed after integrated-review correction.",
+                verification=current_verification,
+                review_correction_attempt=attempt,
+            )
+            if not current_verification.get("verified"):
+                state.transition(
+                    TaskStatus.FAILED,
+                    reason="Parent verification failed after integrated-review correction.",
+                    failure_source="integrated_review_correction_verification_failed",
+                )
+                return False
+
+        state.transition(
+            TaskStatus.FAILED,
+            reason="Independent review findings remained after the bounded integrated correction cycle.",
+            failure_source="independent_review_unresolved",
+        )
+        return False
+
+    def _record_execution_report(self, state: TaskState, plan: ExecutionPlan, board=None) -> dict:
+        from .execution_report import build_execution_report
+
+        verification_event = next(
+            (event for event in reversed(state.events) if event.event_type == "verification"),
+            None,
+        )
+        review_event = next(
+            (event for event in reversed(state.events) if event.event_type == "independent_review"),
+            None,
+        )
+        report = build_execution_report(
+            state.task,
+            plan,
+            state,
+            verification=(verification_event.data.get("verification") if verification_event else None),
+            review=(review_event.data.get("review") if review_event else None),
+            board=board,
+            workspace_root=state.project_root,
+        )
+        state.record(
+            "execution_report",
+            "Evidence-backed execution and delivery report generated from the task journal.",
+            report=report,
+        )
+        return report
+
+    def _build_context(self, root: Path, task: str, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None, project_inventory_data: dict | None = None, project_symbol_data: dict | None = None) -> dict:
         profile = detect_project(root)
-        files = project_snapshot(root, limit=500)
+        inventory = (
+            project_inventory_data
+            if project_inventory_data is not None
+            else project_inventory(root, task=task, limit=120)
+        )
+        files = inventory["files"]
         brief = build_project_brief(task, profile, files)
         project_memory = ProjectMemoryStore(root).load()
         return {
@@ -65,6 +463,10 @@ class AgentLoop:
                 "commands": profile.commands,
             },
             "project_files": files,
+            "project_symbols": project_symbol_data or {},
+            "project_map": {
+                key: value for key, value in inventory.items() if key != "files"
+            },
             "workspace_access": {"root": str(root), "tools": ["list_files", "read_file", "search_files", "write_file", "append_file", "replace_in_file", "create_directory", "apply_patch", "run_command", "git_status", "git_diff", "git_log", "git_branches", "git_remotes", "git_fetch", "git_pull", "git_push", "git_create_branch", "git_checkout", "git_commit", "git_merge", "git_create_pr", "git_pr_status", "git_merge_pr"], "path_rule": "All tool paths are relative to this workspace root; list_files accepts an optional relative directory path."},
             "conversation_history": conversation_history or [],
             "active_editor": active_editor_context or None,
@@ -79,12 +481,81 @@ class AgentLoop:
             # An invalid optional package must not block ordinary project tasks.
             return []
 
-    def _create_plan(self, root: Path, task: str, state: TaskState, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None) -> ExecutionPlan | None:
-        context = self._build_context(root, task, conversation_history, active_editor_context)
+    def _create_plan(self, root: Path, task: str, state: TaskState, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None, project_inventory_data: dict | None = None, project_symbol_data: dict | None = None) -> ExecutionPlan | None:
+        deterministic_plan = _deterministic_simple_file_plan(
+            task, conversation_history, active_editor_context
+        )
+        if deterministic_plan is not None:
+            target_match = re.search(r"Inspecionar o conteúdo atual de (.+?) e confirmar", deterministic_plan.steps[0])
+            target_path = target_match.group(1) if target_match else None
+            operation = (
+                _deterministic_literal_append_operation(root, task, target_path)
+                if isinstance(target_path, str) else None
+            )
+            if operation is not None:
+                line = operation["line"]
+                deterministic_plan = ExecutionPlan(
+                    summary=f"Adicionar exatamente a linha '{line}' ao arquivo {target_path}.",
+                    steps=[
+                        f"Inspecionar {target_path} e confirmar que o conteúdo não mudou desde a preparação.",
+                        f"Adicionar a linha literal '{line}' ao final de {target_path} e reler o arquivo.",
+                    ],
+                    validation=[f"Confirmar por releitura que {target_path} contém a linha literal aprovada."],
+                    risks=[
+                        "Microtarefa determinística de um único arquivo; não executa o código inserido.",
+                        "A gravação ocorre somente após aprovação explícita e falha se o arquivo mudar antes da escrita.",
+                    ],
+                    completion_criteria=[
+                        f"A linha literal '{line}' existe em {target_path}.",
+                        f"O conteúdo foi relido após a gravação.",
+                    ],
+                    deterministic_operation=operation,
+                )
+            assessment = assess_security(task)
+            if assessment.sensitive:
+                deterministic_plan = ExecutionPlan(
+                    deterministic_plan.summary,
+                    deterministic_plan.steps,
+                    deterministic_plan.validation,
+                    deterministic_plan.risks,
+                    deterministic_plan.completion_criteria,
+                    assessment.level,
+                    security_requirements_for(assessment.level),
+                    deterministic_plan.deterministic_operation,
+                )
+            state.record(
+                "security_assessment",
+                "Task security sensitivity assessed for deterministic single-file planning.",
+                level=assessment.level,
+                matched_signals=list(assessment.matched_signals),
+            )
+            state.record(
+                "plan_fallback_created",
+                "A bounded single-file plan was created without a model planning call.",
+                fallback_kind="single_file_operation",
+                target_path=target_path,
+                planning_mode="deterministic_single_file",
+                reason="A one-file edit has a fixed inspect-edit-readback workflow; model-generated planning is unnecessary.",
+                requires_user_approval=True,
+                model=getattr(self.llm, "model", None),
+            )
+            if assessment.sensitive:
+                state.record(
+                    "security_mode_enabled",
+                    "Security-sensitive execution controls enabled.",
+                    level=assessment.level,
+                    requirements=deterministic_plan.security_requirements,
+                )
+            return deterministic_plan
+        context = self._build_context(
+            root, task, conversation_history, active_editor_context,
+            project_inventory_data=project_inventory_data,
+            project_symbol_data=project_symbol_data,
+        )
         base_messages = [
             {"role": "system", "content": compose_system_prompt(
                 SYSTEM_PROMPT, load_registry(root / ".kardecagent" / "harness.json"),
-                phase=plan_instructions() + project_brief_instructions(
+                phase="KARDECAGENT_TOOL_JSON\nKARDECAGENT_PLANNING\n" + plan_instructions() + project_brief_instructions(
                     build_project_brief(task, detect_project(root), context["project_files"])
                 ) + " You are in the planning phase. Do not call implementation tools.",
             )},
@@ -92,7 +563,43 @@ class AgentLoop:
         ]
         messages = list(base_messages)
         for _ in range(min(2, self.settings.max_iterations)):
-            response = self.llm.chat(messages)
+            try:
+                response = self.llm.chat(messages)
+            except Exception as exc:
+                # Provider-level empty responses are not malformed plan JSON.
+                # Record the actual failure and stop instead of asking the model
+                # to repair an output that never existed.
+                state.record(
+                    "plan_error",
+                    f"Planning provider failed: {type(exc).__name__}: {exc}",
+                    model=getattr(self.llm, "model", None),
+                    failure_kind="empty_or_unavailable_model_response",
+                )
+                if "empty response" in str(exc).casefold():
+                    fallback_plan = _deterministic_simple_file_plan(task)
+                    if fallback_plan is not None:
+                        state.record(
+                            "plan_fallback_created",
+                            "A bounded deterministic single-file plan was created after an empty model response.",
+                            fallback_kind="single_file_operation",
+                            target_path=next(
+                                (step.split()[1] for step in fallback_plan.steps if step.startswith(("Criar ", "Atualizar "))),
+                                None,
+                            ),
+                            model=getattr(self.llm, "model", None),
+                            requires_user_approval=True,
+                        )
+                        return fallback_plan
+                return None
+            raw_response = getattr(response, "raw", {}) or {}
+            context_budget = raw_response.get("_kardecagent_context_budget") if isinstance(raw_response, dict) else None
+            if isinstance(context_budget, dict):
+                state.record(
+                    "context_budget_measured",
+                    "Context budget measured for the planning request.",
+                    phase="planning",
+                    **context_budget,
+                )
             state.record("plan_response", response.content)
             plan = None
             try:
@@ -153,14 +660,54 @@ class AgentLoop:
         state.record("project_detected", f"Detected project kind: {profile.kind}.",
                      kind=profile.kind, language=profile.language, framework=profile.framework,
                      package_manager=profile.package_manager, commands=profile.commands)
-        brief = build_project_brief(task, profile, project_snapshot(root, limit=500))
+        inventory = project_inventory(root, task=task, limit=120)
+        state.record(
+            "project_index_updated",
+            "Incremental project metadata index is ready for planning and execution.",
+            total_files=inventory["total_files"],
+            included_files=inventory["included_files"],
+            directory_count=len(inventory.get("directory_map", [])),
+            **inventory.get("index_cache", {}),
+        )
+        try:
+            symbol_index = build_symbol_index(root, query=task, limit=24)
+        except Exception as exc:
+            symbol_context = {"status": "unavailable", "error_type": type(exc).__name__}
+            state.record(
+                "project_symbols_index_failed",
+                "Static symbol indexing failed; continuing with the hierarchical project inventory.",
+                error_type=type(exc).__name__,
+            )
+        else:
+            state.record(
+                "project_symbols_indexed",
+                "Incremental static Python symbol index is ready for task-aware retrieval.",
+                total_python_files=symbol_index["total_python_files"],
+                indexed_files=symbol_index["indexed_files"],
+                reused_files=symbol_index["reused_files"],
+                changed_files=symbol_index["changed_files"],
+                removed_files=symbol_index["removed_files"],
+                symbol_count=symbol_index["symbol_count"],
+                returned_symbols=len(symbol_index["symbols"]),
+                returned_references=len(symbol_index["references"]),
+                syntax_error_files=symbol_index["syntax_error_files"],
+                skipped_files=symbol_index["skipped_files"],
+                persisted=symbol_index["persisted"],
+                truncated=symbol_index["truncated"],
+            )
+            symbol_context = dict(symbol_index)
+        brief = build_project_brief(task, profile, inventory["files"])
         state.record(
             "project_brief_created",
             "Project delivery scope classified for planning and quality assurance.",
             brief=brief.as_dict(),
         )
 
-        plan = self._create_plan(root, task, state, conversation_history, active_editor_context)
+        plan = self._create_plan(
+            root, task, state, conversation_history, active_editor_context,
+            project_inventory_data=inventory,
+            project_symbol_data=symbol_context,
+        )
         if plan is None:
             state.transition(TaskStatus.FAILED, reason="Could not produce a valid execution plan.")
             state.record("plan_failed", "Could not produce a valid execution plan.")
@@ -208,12 +755,22 @@ class AgentLoop:
                         "User declined the selected skills; execution continues without them.",
                         skill_ids=list(skill_preparation.candidate_ids),
                     )
-                elif skill_preparation.approval_status == "approved":
+                elif skill_preparation.approval_status in {"approved", "partially_approved"}:
                     state.record(
                         "skills_loaded",
                         "Approved skills were loaded as untrusted reference instructions.",
                         skill_ids=list(skill_preparation.loaded_ids),
+                        approval_status=skill_preparation.approval_status,
                     )
+                    if skill_preparation.approval_status == "partially_approved":
+                        state.record(
+                            "skill_approval_partial",
+                            "Some relevant skills were not authorized and were excluded from the task context.",
+                            skipped_skill_ids=[
+                                item for item in skill_preparation.candidate_ids
+                                if item not in skill_preparation.loaded_ids
+                            ],
+                        )
             else:
                 unmatched_terms = sorted(SkillOrchestrator._tokens(task))
                 if unmatched_terms:
@@ -266,7 +823,11 @@ class AgentLoop:
         else:
             state.record("checkpoint_skipped", "Project is not a Git repository.")
 
-        context = self._build_context(root, task, conversation_history, active_editor_context)
+        context = self._build_context(
+            root, task, conversation_history, active_editor_context,
+            project_inventory_data=inventory,
+            project_symbol_data=symbol_context,
+        )
         if skill_preparation is not None and skill_preparation.prompt_sections:
             context["skill_prompt_sections"] = list(skill_preparation.prompt_sections)
         from .orchestrator import Orchestrator, OrchestrationError
@@ -274,7 +835,7 @@ class AgentLoop:
         adaptive_assessment = AdaptiveIntelligenceEngine().assess(
             task,
             plan_steps=plan.steps,
-            project_file_count=len(project_snapshot(root, limit=500)),
+            project_file_count=inventory["total_files"],
             requested_parallelism=max(1, min(4, self.settings.max_parallel_subtasks)),
         )
         state.record(
@@ -282,11 +843,45 @@ class AgentLoop:
             "Adaptive Intelligence evaluated task complexity after plan approval.",
             assessment=adaptive_assessment.as_dict(),
         )
-        if orchestrator.should_decompose(plan, root, assessment=adaptive_assessment):
+        deterministic_single_file_event = next((
+            event for event in reversed(state.events)
+            if event.event_type == "plan_fallback_created"
+            and event.data.get("planning_mode") == "deterministic_single_file"
+        ), None)
+        deterministic_single_file = deterministic_single_file_event is not None
+        if deterministic_single_file:
+            target_path = deterministic_single_file_event.data.get("target_path")
+            # A one-file operation has a fixed inspect/edit/read-back workflow.
+            # Do not burden a small local model with unrelated project inventory,
+            # symbol maps, conversation history, or skill catalogs.
+            context = {
+                "task": task,
+                "project": context.get("project", {}),
+                "project_files": [target_path] if isinstance(target_path, str) and target_path else [],
+                "project_map": {
+                    "total_files": inventory.get("total_files", 0),
+                    "truncated": False,
+                },
+            }
+            state.record(
+                "small_model_context_compacted",
+                "Optional project context was excluded for a deterministic single-file operation.",
+                mode="single_file_minimal",
+                target_path=target_path,
+                excluded_sources=[
+                    "conversation_history", "project_symbols", "project_memory",
+                    "project_brief", "active_editor", "available_skills",
+                ],
+                preserved_sources=["task", "project", "target_file", "approved_plan", "execution_policy"],
+            )
+        if not deterministic_single_file and orchestrator.should_decompose(
+            plan, root, assessment=adaptive_assessment,
+            project_file_count=inventory["total_files"],
+        ):
             state.record("subtask_decomposition_started",
                          "Approved plan is large enough for logical subtask decomposition.")
             try:
-                board = orchestrator.decompose(plan, root)
+                board = orchestrator.decompose(plan, root, inventory=inventory)
                 store.save(state, plan=plan, board=board, approved=True)
                 state.record("subtask_decomposed", "Approved plan decomposed into logical subtasks.",
                              board=board.as_dict())
@@ -306,6 +901,8 @@ class AgentLoop:
                     state.transition(TaskStatus.FAILED, reason="At least one required subtask did not complete.")
                     state.record("subtask_execution_failed", "At least one required subtask did not complete.")
                     record_skill_outcome(state, success=False, board=board)
+                    self._record_execution_report(state, plan, board)
+                    store.save(state, plan=plan, board=board, approved=True)
                     return state
                 state.transition(TaskStatus.VERIFYING, reason="Parent verification after subtask execution started.")
                 verification = self.executor.verify(
@@ -316,12 +913,22 @@ class AgentLoop:
                     state.transition(TaskStatus.FAILED, reason="Parent verification failed after subtask integration.")
                     state.record("verification_failed", "Parent verification failed after subtask integration.")
                     record_skill_outcome(state, success=False, board=board)
+                    self._record_execution_report(state, plan, board)
+                    store.save(state, plan=plan, board=board, approved=True)
+                    return state
+                if not self._review_subtask_integration(root, task, plan, state, verification, board):
+                    record_skill_outcome(state, success=False, board=board)
+                    store.save(state, plan=plan, board=board, approved=True)
+                    self._record_execution_report(state, plan, board)
+                    store.save(state, plan=plan, board=board, approved=True)
                     return state
                 state.transition(TaskStatus.VERIFIED, reason="Parent verification after subtask execution passed.")
-                state.transition(TaskStatus.COMPLETED, reason="Task completed through logical subtasks and verified.")
+                state.transition(TaskStatus.COMPLETED, reason="Task completed through logical subtasks, verified, and independently reviewed.")
                 state.record("completed", "Task completed through logical subtasks and verified.",
                              subtask_board=board.as_dict(), verification=verification)
                 record_skill_outcome(state, success=True, board=board)
+                self._record_execution_report(state, plan, board)
+                store.save(state, plan=plan, board=board, approved=True)
                 return state
             except OrchestrationError as exc:
                 state.record("subtask_decomposition_failed", str(exc))
@@ -335,10 +942,12 @@ class AgentLoop:
             result,
             success=result.status in {TaskStatus.VERIFIED, TaskStatus.COMPLETED},
         )
+        self._record_execution_report(result, plan)
+        store.save(result, plan=plan, approved=True)
         return result
 
     def resume(self, project_root: Path, task: str, *, event_callback=None,
-               model_switch_approval_callback=None) -> TaskState:
+               model_switch_approval_callback=None, specialist_reassignment: dict | None = None) -> TaskState:
         """Resume an approved persisted task without creating a new plan or approval gate."""
         root = project_root.resolve()
         setter = getattr(self.llm, "set_approval_callback", None)
@@ -349,6 +958,10 @@ class AgentLoop:
         state.event_callback = event_callback
         if state.status is TaskStatus.COMPLETED:
             return state
+
+        reassignment = _validate_specialist_reassignment(
+            state, board, specialist_reassignment
+        )
 
         if state.status is TaskStatus.RECOVERING:
             recovery = self.recovery.resume_pending_recovery(
@@ -378,6 +991,18 @@ class AgentLoop:
             state.transition(TaskStatus.RUNNING, reason="Persisted task had not started.")
         elif state.status is not TaskStatus.RUNNING and state.status is not TaskStatus.RESUMING:
             raise PersistenceError(f"cannot resume task from status {state.status.value}")
+
+        if reassignment is not None and board is not None:
+            board.reassign_failed(reassignment["subtask_id"], role=reassignment["new_role"])
+            state.record(
+                "specialist_reassignment_approved",
+                "User explicitly approved the recommended specialist reassignment before task resume.",
+                **reassignment,
+                user_approved=True,
+                model_switch_performed=False,
+                skill_activation_performed=False,
+            )
+            store.save(state, plan=plan, board=board, approved=True)
 
         state.record("resume_started", "Resuming previously approved persisted task.")
         if board is not None:
@@ -410,8 +1035,9 @@ class AgentLoop:
                 state.record("verification", "Parent task verification executed after resume.",
                              verification=verification)
                 if verification["verified"]:
-                    state.transition(TaskStatus.VERIFIED, reason="Parent verification after resume passed.")
-                    state.transition(TaskStatus.COMPLETED, reason="Persisted task resume completed.")
+                    if self._review_subtask_integration(root, task, plan, state, verification, board):
+                        state.transition(TaskStatus.VERIFIED, reason="Parent verification and independent review after resume passed.")
+                        state.transition(TaskStatus.COMPLETED, reason="Persisted task resume completed after independent review.")
                 else:
                     state.transition(TaskStatus.FAILED, reason="Parent verification after resume failed.")
             else:
@@ -421,9 +1047,191 @@ class AgentLoop:
                 root, task, plan, state,
                 persistence_callback=lambda s, p: store.save(s, plan=p, approved=True),
             )
+        self._record_execution_report(state, plan, board)
         store.save(state, plan=plan, board=board, approved=True)
         state.record("resume_finished", "Persisted task resume finished.", status=state.status.value)
         store.save(state, plan=plan, board=board, approved=True)
+        return state
+
+    def _execute_deterministic_file_microtask(
+        self, project_root: Path, task: str, plan: ExecutionPlan, state: TaskState,
+        *, persistence_callback=None,
+    ) -> TaskState:
+        """Apply an approved literal one-line append without spending model tokens."""
+        operation = plan.deterministic_operation
+        try:
+            if not isinstance(operation, dict) or operation.get("kind") != "append_line":
+                raise ValueError("unsupported deterministic file microtask")
+            path = operation.get("path")
+            line = operation.get("line")
+            expected_sha256 = operation.get("expected_sha256")
+            append_text = operation.get("append_text")
+            if (
+                not isinstance(path, str) or not isinstance(line, str)
+                or not isinstance(expected_sha256, str) or not isinstance(append_text, str)
+                or not line or "\n" in line or "\r" in line
+            ):
+                raise ValueError("deterministic file microtask metadata is invalid")
+            filesystem = ProjectFilesystem(project_root)
+            before_fingerprint = filesystem.file_fingerprint(path)
+            before = filesystem.read_file(path)
+            already_present = line in before.splitlines()
+            if before_fingerprint["sha256"] != expected_sha256 and not already_present:
+                raise RuntimeError(
+                    f"file changed after plan approval; refusing to append to {path}"
+                )
+            if not already_present:
+                expected_append = (
+                    line + "\n" if not before or before.endswith("\n")
+                    else "\n" + line + "\n"
+                )
+                if append_text != expected_append:
+                    raise ValueError("approved append payload does not match the inspected file state")
+
+            if state.status is TaskStatus.RESUMING:
+                state.transition(TaskStatus.RUNNING, reason="Resuming the persisted deterministic file microtask.")
+            state.record(
+                "deterministic_microtask_started",
+                "Executing the approved literal file operation without model inference.",
+                operation="append_line", path=path, line=line,
+                model_inference_required=False,
+            )
+            state.record(
+                "plan_step_started",
+                "Inspecting the approved target file and checking its preparation fingerprint.",
+                step=1, description=plan.steps[0], path=path,
+            )
+            state.record(
+                "plan_step_completed",
+                "Target file was inspected and its fingerprint still matches the approved plan.",
+                step=1, evidence={
+                    "path": path, "sha256": before_fingerprint["sha256"],
+                    "size_bytes": before_fingerprint["size_bytes"],
+                },
+            )
+            state.record(
+                "plan_step_started",
+                "Applying the exact approved line and verifying it by reading the file back.",
+                step=2, description=plan.steps[1], path=path,
+            )
+            if persistence_callback is not None:
+                persistence_callback(state, plan)
+            if not already_present:
+                filesystem.append_file(
+                    path, append_text, expected_sha256=expected_sha256
+                )
+            after = filesystem.read_file(path)
+            expected_after = before if already_present else before + append_text
+            if after != expected_after or line not in after.splitlines():
+                raise IOError(f"read-back verification failed for {path}")
+            after_fingerprint = filesystem.file_fingerprint(path)
+            state.record(
+                "tool_result",
+                "append_file executed and its result was read back.",
+                tool="append_file", path=path, plan_step=2,
+                result=json.dumps({
+                    "ok": True, "path": path, "changed": not already_present,
+                    "readback_verified": True, "fingerprint": after_fingerprint,
+                }, ensure_ascii=False),
+                no_op=already_present,
+                action_signature=hashlib.sha256(
+                    json.dumps({
+                        "tool": "append_file",
+                        "arguments": {"path": path, "content": append_text},
+                    }, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                ).hexdigest(),
+            )
+            if already_present and before_fingerprint["sha256"] != expected_sha256:
+                state.record(
+                    "deterministic_microtask_reconciled",
+                    "The requested literal line was already present after the file changed; no write was performed.",
+                    path=path, line=line, changed=False,
+                    readback_verified=True, external_change_detected=True,
+                )
+            if not already_present:
+                state.record(
+                    "integrity_change",
+                    "The deterministic microtask changed one approved file.",
+                    changes=[{
+                        "path": path,
+                        "sha256_before": before_fingerprint["sha256"],
+                        "sha256_after": after_fingerprint["sha256"],
+                        "exists_before": True,
+                        "exists_after": True,
+                        "tool": "append_file",
+                        "plan_step": 2,
+                        "subtask": False,
+                        "subtask_id": None,
+                    }],
+                )
+            if persistence_callback is not None:
+                persistence_callback(state, plan)
+            state.record(
+                "plan_step_completed",
+                "The approved line is present and the final file content was verified by read-back.",
+                step=2, evidence={
+                    "path": path, "line": line,
+                    "sha256_after": after_fingerprint["sha256"],
+                    "readback_verified": True, "changed": not already_present,
+                },
+            )
+            state.transition(TaskStatus.VERIFYING, reason="Deterministic file read-back verification started.")
+            verification = {
+                "verified": True,
+                "summary": {
+                    "total": 1, "available": 1, "passed": 1, "failed": 0,
+                    "unavailable": 0, "verified": True,
+                },
+                "checks": [{
+                    "kind": "file_readback", "available": True, "passed": True,
+                    "status": "passed", "path": path,
+                    "summary": "The approved literal line exists in the reread file.",
+                }],
+                "git": None,
+            }
+            state.record(
+                "verification",
+                "Deterministic file microtask verified by exact UTF-8 read-back.",
+                verification=verification,
+            )
+            state.transition(TaskStatus.VERIFIED, reason="The exact approved file change was verified.")
+            state.transition(TaskStatus.COMPLETED, reason="The deterministic file microtask completed with read-back evidence.")
+            state.record(
+                "completed",
+                "The requested literal line is present in the target file.",
+                verification=verification, changed_paths=[] if already_present else [path],
+                readback_paths=[path], model_inference_used=False,
+                criteria_evidence=[
+                    {
+                        "criterion": plan.completion_criteria[0],
+                        "evidence": f"Read-back confirmed the exact line in {path}.",
+                    },
+                    {
+                        "criterion": plan.completion_criteria[1],
+                        "evidence": f"UTF-8 read-back completed; SHA-256: {after_fingerprint['sha256']}.",
+                    },
+                ],
+            )
+            state.record(
+                "deterministic_microtask_completed",
+                "The one-file append completed without a model execution call.",
+                path=path, line=line, changed=not already_present,
+                readback_verified=True, model_inference_used=False,
+            )
+        except Exception as exc:
+            state.record(
+                "deterministic_microtask_failed",
+                "The deterministic file microtask stopped without claiming success.",
+                error_type=type(exc).__name__, error=str(exc)[:1000],
+                path=operation.get("path") if isinstance(operation, dict) else None,
+            )
+            if state.can_transition(TaskStatus.FAILED):
+                state.transition(
+                    TaskStatus.FAILED,
+                    reason="The deterministic file operation failed verification or its safety checks.",
+                )
+        if persistence_callback is not None:
+            persistence_callback(state, plan)
         return state
 
     def execute_approved_plan(
@@ -434,6 +1242,11 @@ class AgentLoop:
         resume_step: int = 1,
     ) -> TaskState:
         """Execute an already-approved plan without creating another plan or approval gate."""
+        if plan.deterministic_operation is not None:
+            return self._execute_deterministic_file_microtask(
+                project_root, task, plan, state,
+                persistence_callback=persistence_callback,
+            )
         recovery_start_index = len(state.events)
         result = self.executor.execute(
             project_root, task, plan, state, context=context,
@@ -467,6 +1280,7 @@ class AgentLoop:
                 resume_step=recovery.resume_step,
                 rolled_back_files=list(recovery.rolled_back_files),
                 conflict_paths=list(recovery.conflict_paths),
+                failure_diagnostic=failure.as_dict(),
             )
             decision = self.retry_policy.decide(
                 events=result.events,
@@ -486,6 +1300,8 @@ class AgentLoop:
                 attempt=decision.attempt,
                 iteration_limit=decision.iteration_limit,
                 failure_category=failure.category.value,
+                recovery_strategy=failure.recovery_strategy,
+                failure_diagnostic=failure.as_dict(),
             )
             if persistence_callback is not None:
                 persistence_callback(result, plan)

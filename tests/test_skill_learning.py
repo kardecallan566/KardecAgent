@@ -89,3 +89,25 @@ def test_learning_engine_requires_minimum_sample_count(tmp_path):
 def test_learning_engine_caps_analysis_window(tmp_path):
     engine = SkillLearningEngine(tmp_path, task_limit=100)
     assert engine.task_limit == 100
+
+
+def test_learning_reports_native_skill_metrics_without_proposing_native_edits(tmp_path):
+    save_task(
+        tmp_path, "Native skill task one",
+        skill_ids=["python-engineering"], success=False,
+    )
+    save_task(
+        tmp_path, "Native skill task two",
+        skill_ids=["python-engineering"], success=False,
+    )
+    save_task(
+        tmp_path, "Native skill task three",
+        skill_ids=["python-engineering"], success=False,
+    )
+    report = SkillLearningEngine(tmp_path).analyze()
+    metric = next(item for item in report["metrics"] if item["skill_id"] == "python-engineering")
+    assert metric["attempts"] == 3
+    assert not any(
+        item.get("skill_id") == "python-engineering"
+        for item in report["proposals"]
+    )

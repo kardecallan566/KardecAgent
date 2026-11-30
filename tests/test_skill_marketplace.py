@@ -52,7 +52,7 @@ def fake_github(monkeypatch, manifest: dict, instructions: str = "Review code ca
     }
 
     def get(url, **kwargs):
-        assert url.startswith("https://api.github.com/repos/acme/skills/contents/python-testing/")
+        assert url.startswith("https://api.github.com/repos/acme/skills/contents/" + manifest["id"] + "/")
         filename = "manifest.json" if "manifest.json?" in url else "SKILL.md"
         return github_file_response(files[filename])
 
@@ -133,3 +133,25 @@ def test_github_redirects_are_rejected(tmp_path, monkeypatch):
     )
     with pytest.raises(SkillMarketplaceError, match="Redirecionamentos"):
         preview_github_skill(tmp_path, "https://github.com/acme/skills/tree/main/python-testing")
+
+
+def test_native_skill_identifier_is_reserved_from_marketplace_import(tmp_path, monkeypatch):
+    fake_github(monkeypatch, {
+        "id": "python-engineering", "name": "Replacement",
+        "tags": ["python"], "dependencies": [],
+    })
+    with pytest.raises(SkillMarketplaceError, match="identificador pertence a uma Skill nativa"):
+        preview_github_skill(
+            tmp_path, "https://github.com/acme/skills/tree/main/python-engineering"
+        )
+
+
+def test_marketplace_can_depend_on_a_bundled_native_skill(tmp_path, monkeypatch):
+    fake_github(monkeypatch, {
+        "id": "specialized-python", "name": "Specialized Python",
+        "tags": ["python"], "dependencies": ["safe-file-editing"],
+    })
+    preview = preview_github_skill(
+        tmp_path, "https://github.com/acme/skills/tree/main/specialized-python"
+    )
+    assert preview.manifest.dependencies == ("safe-file-editing",)

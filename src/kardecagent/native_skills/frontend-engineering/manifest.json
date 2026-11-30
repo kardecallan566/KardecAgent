@@ -1,0 +1,22 @@
+{
+  "id": "frontend-engineering",
+  "name": "Engenharia de interface",
+  "description": "Constrói interfaces acessíveis, consistentes e responsivas seguindo os padrões existentes.",
+  "version": "1.0.0",
+  "tags": [
+    "frontend",
+    "front-end",
+    "ui",
+    "ux",
+    "react",
+    "typescript",
+    "javascript",
+    "css",
+    "html",
+    "interface",
+    "studio"
+  ],
+  "dependencies": [
+    "safe-file-editing"
+  ]
+}

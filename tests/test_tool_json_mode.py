@@ -17,6 +17,11 @@ def test_ollama_uses_constrained_json_only_for_tool_execution(monkeypatch):
     calls = []
 
     def fake_post(url, *, json, headers=None, timeout=None):
+        if url.endswith("/api/show"):
+            return FakeResponse({
+                "details": {"parameter_size": "3B"},
+                "model_info": {"qwen.context_length": 8192},
+            })
         calls.append(json)
         return FakeResponse({"message": {"content": '{"tool":"read_file","arguments":{"path":"a.py"}}'}})
 

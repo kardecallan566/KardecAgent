@@ -176,3 +176,57 @@ def test_plan_inspection_tools_require_active_plan_step():
             "tool": tool, "arguments": arguments, "plan_step": 1
         }))
         assert action.plan_step == 1
+
+
+
+def test_missing_plan_step_is_bound_to_executor_active_step():
+    action = parse_tool_call(
+        '{"tool":"read_file","arguments":{"path":"loucura.py"}}',
+        expected_plan_step=1,
+    )
+    assert action.plan_step == 1
+    assert action.plan_step_inferred is True
+
+
+def test_descriptive_plan_step_is_replaced_with_executor_active_step():
+    action = parse_tool_call(
+        '{"tool":"read_file","arguments":{"path":"loucura.py"},'
+        '"plan_step":"read_file: loucura.py: Leia o conteúdo atual do arquivo."}',
+        expected_plan_step=1,
+    )
+    assert action.plan_step == 1
+    assert action.plan_step_inferred is True
+
+
+def test_explicit_numeric_plan_step_is_never_rewritten():
+    action = parse_tool_call(
+        '{"tool":"read_file","arguments":{"path":"loucura.py"},"plan_step":2}',
+        expected_plan_step=1,
+    )
+    assert action.plan_step == 2
+    assert action.plan_step_inferred is False
+
+
+def test_boolean_plan_step_is_not_recovered_as_missing():
+    with pytest.raises(ToolCallError, match="positive integer"):
+        parse_tool_call(
+            '{"tool":"read_file","arguments":{"path":"loucura.py"},"plan_step":true}',
+            expected_plan_step=1,
+        )
+
+
+def test_numeric_string_plan_step_preserves_explicit_step_number():
+    action = parse_tool_call(
+        '{"tool":"read_file","arguments":{"path":"loucura.py"},"plan_step":"2"}',
+        expected_plan_step=1,
+    )
+    assert action.plan_step == 2
+    assert action.plan_step_inferred is False
+
+
+def test_zero_numeric_string_plan_step_is_rejected_not_inferred():
+    with pytest.raises(ToolCallError, match="positive integer"):
+        parse_tool_call(
+            '{"tool":"read_file","arguments":{"path":"loucura.py"},"plan_step":"0"}',
+            expected_plan_step=1,
+        )

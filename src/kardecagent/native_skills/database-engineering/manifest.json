@@ -1,0 +1,23 @@
+{
+  "id": "database-engineering",
+  "name": "Engenharia de bancos de dados",
+  "description": "Projeta schemas, consultas e migrações com integridade, desempenho e recuperação segura.",
+  "version": "1.0.0",
+  "tags": [
+    "database",
+    "banco",
+    "sql",
+    "postgres",
+    "sqlite",
+    "mysql",
+    "schema",
+    "migration",
+    "orm",
+    "query"
+  ],
+  "dependencies": [
+    "project-analysis",
+    "testing-debugging",
+    "security-review"
+  ]
+}

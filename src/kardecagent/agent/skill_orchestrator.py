@@ -53,6 +53,10 @@ class SkillOrchestrator:
             names = tokens & self._tokens(item.name + " " + item.id.replace("-", " "))
             descriptions = tokens & self._tokens(item.description)
             raw = 3 * len(tags) + 2 * len(names) + len(descriptions)
+            # Prefer an explicitly installed workspace specialization over a
+            # similarly scored generic bundled guide.
+            if item.source == "project":
+                raw += 1.5
             if raw:
                 scored.append((item.id, raw / max(1, 3 * len(tokens))))
         scored.sort(key=lambda pair: (-pair[1], pair[0]))
@@ -83,19 +87,48 @@ class SkillOrchestrator:
         selection = self.select(task)
         if not selection.candidate_ids or approval_callback is None:
             return selection
-        if not bool(approval_callback(selection.candidate_ids)):
+        manifests = {item.id: item for item in self.catalog.discover()}
+        approved_ids: set[str] = set()
+
+        def dependency_closure(skill_id: str) -> tuple[str, ...]:
+            ordered: list[str] = []
+            seen: set[str] = set()
+
+            def visit(current: str) -> None:
+                if current in seen:
+                    return
+                for dependency in manifests[current].dependencies:
+                    visit(dependency)
+                seen.add(current)
+                ordered.append(current)
+
+            visit(skill_id)
+            return tuple(ordered)
+
+        # Check each candidate's full dependency closure independently. One
+        # unapproved native skill must not block a different approved skill.
+        for skill_id in selection.candidate_ids:
+            closure = dependency_closure(skill_id)
+            if bool(approval_callback(closure)):
+                approved_ids.update(closure)
+
+        loaded_ids = tuple(
+            skill_id for skill_id in selection.candidate_ids if skill_id in approved_ids
+        )
+        if not loaded_ids:
             return SkillPreparation(
                 candidate_ids=selection.candidate_ids,
                 scores=selection.scores,
                 approval_status="rejected",
             )
-        sections = self.catalog.load_prompt_sections(list(selection.candidate_ids), approved=True)
+        sections = self.catalog.load_prompt_sections(list(loaded_ids), approved=True)
+        status = "approved" if len(loaded_ids) == len(selection.candidate_ids) else "partially_approved"
         return SkillPreparation(
             candidate_ids=selection.candidate_ids,
-            loaded_ids=selection.candidate_ids,
+            loaded_ids=loaded_ids,
             prompt_sections=tuple(sections),
             scores=selection.scores,
-            approval_status="approved",
+            approval_status=status,
         )
 
     @staticmethod

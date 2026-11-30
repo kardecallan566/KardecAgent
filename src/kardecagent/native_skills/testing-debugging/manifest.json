@@ -1,0 +1,22 @@
+{
+  "id": "testing-debugging",
+  "name": "Testes e depuração",
+  "description": "Investiga falhas com hipóteses testáveis, testes discriminantes e recuperação sem loops.",
+  "version": "1.0.0",
+  "tags": [
+    "teste",
+    "testes",
+    "testing",
+    "debug",
+    "depurar",
+    "bug",
+    "falha",
+    "erro",
+    "pytest",
+    "ci",
+    "regression"
+  ],
+  "dependencies": [
+    "project-analysis"
+  ]
+}

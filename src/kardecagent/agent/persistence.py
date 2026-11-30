@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -128,9 +129,12 @@ class TaskJournal:
         return records
 
     def _validate_record(self, record: dict, line_number: int, previous: dict | None) -> None:
+        if not isinstance(record, dict):
+            raise PersistenceError(f"journal record must be an object at line {line_number}")
         if record.get("version") != self.VERSION:
             raise PersistenceError(f"unsupported journal version at line {line_number}")
-        if int(record["sequence"]) != line_number:
+        sequence = record.get("sequence")
+        if type(sequence) is not int or sequence != line_number:
             raise PersistenceError(f"journal sequence mismatch at line {line_number}")
         expected_previous = previous["checksum"] if previous else ""
         if record.get("previous_checksum", "") != expected_previous:
@@ -138,13 +142,29 @@ class TaskJournal:
         supplied = record.get("checksum")
         unsigned = dict(record)
         unsigned.pop("checksum", None)
-        if supplied != hashlib.sha256(self._canonical(unsigned)).hexdigest():
+        if not isinstance(supplied, str) or supplied != hashlib.sha256(self._canonical(unsigned)).hexdigest():
             raise PersistenceError(f"journal checksum mismatch at line {line_number}")
-        event = record["event"]
-        if int(event["sequence"]) != line_number:
+        event = record.get("event")
+        if not isinstance(event, dict):
+            raise PersistenceError(f"journal event must be an object at line {line_number}")
+        if type(event.get("sequence")) is not int or event["sequence"] != line_number:
             raise PersistenceError(f"journal event sequence mismatch at line {line_number}")
-        if not record.get("task"):
+        if type(event.get("iteration")) is not int or event["iteration"] < 0:
+            raise PersistenceError(f"journal event iteration is invalid at line {line_number}")
+        if not isinstance(event.get("event_type"), str) or not event["event_type"].strip():
+            raise PersistenceError(f"journal event type is invalid at line {line_number}")
+        if not isinstance(event.get("message"), str):
+            raise PersistenceError(f"journal event message is invalid at line {line_number}")
+        if not isinstance(event.get("data", {}), dict):
+            raise PersistenceError(f"journal event data is invalid at line {line_number}")
+        if type(record.get("iteration")) is not int or record["iteration"] < 0:
+            raise PersistenceError(f"journal iteration is invalid at line {line_number}")
+        if not isinstance(record.get("task"), str) or not record["task"].strip():
             raise PersistenceError(f"journal task missing at line {line_number}")
+        try:
+            TaskStatus(record.get("status"))
+        except (TypeError, ValueError) as exc:
+            raise PersistenceError(f"journal status is invalid at line {line_number}") from exc
 
     def _truncate_to_valid_lines(self, lines: list[bytes], records: list[dict]) -> None:
         valid_bytes = b"".join(lines[:len(records)])
@@ -228,27 +248,35 @@ class TaskStore:
         return target
 
     def delete_by_id(self, identifier: str) -> bool:
-        """Delete one inactive task snapshot and its journal from this workspace."""
-        if not isinstance(identifier, str) or not identifier.strip():
-            raise PersistenceError("task identifier is required")
-        match = next((item for item in self.list_recent(limit=100) if item[0] == identifier), None)
-        if match is None:
+        """Delete a persisted task by its stable snapshot filename.
+
+        Do not route deletion through list_recent(): that API intentionally
+        validates/reconstructs only a bounded set of resumable tasks and can
+        hide damaged or older snapshots from the history cleanup operation.
+        """
+        if not isinstance(identifier, str) or re.fullmatch(r"[0-9a-f]{20}", identifier) is None:
+            raise PersistenceError("invalid task identifier")
+        if not self.directory.exists():
             return False
-        _, state, _plan, _board = match
-        # The Studio only exposes deletion for non-live tasks. A persisted
-        # RUNNING state can represent an interrupted execution restored at startup.
+        if self.directory.is_symlink():
+            raise PersistenceError("task store directory cannot be a symlink")
+
+        snapshot = self.directory / f"{identifier}.json"
         targets = (
-            self.path_for(state.task),
-            self.path_for(state.task).with_suffix(".json.bak"),
-            self.journal_path_for(state.task),
+            snapshot,
+            snapshot.with_suffix(".json.bak"),
+            self.directory / f"{identifier}.journal",
         )
-        for target in targets:
-            if target.parent.resolve() != self.directory.resolve():
-                raise PersistenceError("task path escapes the workspace task store")
-            try:
+        if not any(target.exists() or target.is_symlink() for target in targets):
+            return False
+        try:
+            for target in targets:
+                if target.parent.resolve() != self.directory.resolve():
+                    raise PersistenceError("task path escapes the workspace task store")
                 target.unlink(missing_ok=True)
-            except OSError as exc:
-                raise PersistenceError("failed to delete persisted task") from exc
+            self._fsync_directory()
+        except OSError as exc:
+            raise PersistenceError("failed to delete persisted task") from exc
         return True
 
     def list_recent(
@@ -333,6 +361,18 @@ class TaskStore:
                     subtask.status = SubtaskStatus.PENDING
         return state, plan, board
 
+    def load_execution_report(self, task: str) -> dict | None:
+        """Return the latest journal-backed report after validating task persistence."""
+        state, _, _ = self.load(task)
+        for event in reversed(state.events):
+            if event.event_type != "execution_report":
+                continue
+            report = event.data.get("report")
+            if not isinstance(report, dict) or report.get("schema_version") not in {2, 3}:
+                raise PersistenceError("persisted execution report is malformed or unsupported")
+            return json.loads(json.dumps(report, ensure_ascii=False))
+        return None
+
     def _load_snapshot_with_backup(self, target: Path) -> dict:
         try:
             payload = json.loads(target.read_text(encoding="utf-8"))
@@ -389,24 +429,49 @@ class TaskStore:
 
     @staticmethod
     def _event_from_dict(event: dict) -> AgentEvent:
-        return AgentEvent(
-            int(event["iteration"]),
-            event["event_type"],
-            event["message"],
-            dict(event.get("data", {})),
-            str(event.get("timestamp", "")),
-            int(event.get("sequence", 0)),
-        )
+        if not isinstance(event, dict):
+            raise PersistenceError("persisted task event must be an object")
+        iteration = event.get("iteration")
+        sequence = event.get("sequence", 0)
+        event_type = event.get("event_type")
+        message = event.get("message")
+        data = event.get("data", {})
+        timestamp = event.get("timestamp", "")
+        if type(iteration) is not int or iteration < 0:
+            raise PersistenceError("persisted task event iteration is invalid")
+        if type(sequence) is not int or sequence < 0:
+            raise PersistenceError("persisted task event sequence is invalid")
+        if not isinstance(event_type, str) or not event_type.strip():
+            raise PersistenceError("persisted task event type is invalid")
+        if not isinstance(message, str) or not isinstance(data, dict):
+            raise PersistenceError("persisted task event payload is invalid")
+        if not isinstance(timestamp, str):
+            raise PersistenceError("persisted task event timestamp is invalid")
+        return AgentEvent(iteration, event_type, message, dict(data), timestamp, sequence)
 
     def _state_from_payload(self, payload: dict) -> TaskState:
-        events = [self._event_from_dict(event) for event in payload.get("events", [])]
+        if not isinstance(payload.get("task"), str) or not payload["task"].strip():
+            raise PersistenceError("persisted task name is invalid")
+        if not isinstance(payload.get("project_root"), str) or not payload["project_root"].strip():
+            raise PersistenceError("persisted project root is invalid")
+        iteration = payload.get("iteration")
+        if type(iteration) is not int or iteration < 0:
+            raise PersistenceError("persisted task iteration must be a non-negative integer")
+        raw_events = payload.get("events", [])
+        if not isinstance(raw_events, list):
+            raise PersistenceError("persisted task events must be a list")
+        try:
+            status = TaskStatus(payload["status"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise PersistenceError("persisted task status is invalid") from exc
+        events = [self._event_from_dict(event) for event in raw_events]
         for index, event in enumerate(events, start=1):
             event.sequence = index
         return TaskState(
             payload["task"],
             payload["project_root"],
-            TaskStatus(payload["status"]),
-            int(payload["iteration"]),
+            status,
+            iteration,
             events,
         )
 
@@ -426,20 +491,60 @@ class TaskStore:
 def _board_from_dict(payload: dict | None) -> TaskBoard | None:
     if payload is None:
         return None
+    if not isinstance(payload, dict) or not isinstance(payload.get("subtasks"), list):
+        raise PersistenceError("persisted subtask board must contain a subtasks list")
+
+    def string_list(value, field_name: str) -> tuple[str, ...]:
+        if not isinstance(value, list) or any(
+            not isinstance(item, str) or not item.strip() for item in value
+        ):
+            raise PersistenceError(f"persisted subtask {field_name} must be a list of non-empty strings")
+        return tuple(item.strip() for item in value)
+
     board = TaskBoard()
-    for item in payload.get("subtasks", []):
+    for item in payload["subtasks"]:
+        if not isinstance(item, dict):
+            raise PersistenceError("persisted subtask entry must be an object")
+        for field_name in ("id", "title", "objective"):
+            value = item.get(field_name)
+            if not isinstance(value, str) or not value.strip():
+                raise PersistenceError(f"persisted subtask {field_name} is invalid")
+        plan_steps = item.get("plan_steps", [])
+        if not isinstance(plan_steps, list) or any(
+            type(step) is not int or step < 1 for step in plan_steps
+        ):
+            raise PersistenceError("persisted subtask plan_steps must contain positive integers")
+        iterations = item.get("iterations", 0)
+        current_step = item.get("current_step", 1)
+        if type(iterations) is not int or iterations < 0:
+            raise PersistenceError("persisted subtask iterations must be a non-negative integer")
+        if type(current_step) is not int or current_step < 1:
+            raise PersistenceError("persisted subtask current_step must be a positive integer")
+        try:
+            status = SubtaskStatus(item.get("status", "pending"))
+        except (TypeError, ValueError) as exc:
+            raise PersistenceError("persisted subtask status is invalid") from exc
+        role = item.get("role", "developer")
+        if not isinstance(role, str) or not role.strip():
+            raise PersistenceError("persisted subtask role is invalid")
+        result = item.get("result")
+        if result is not None and not isinstance(result, str):
+            raise PersistenceError("persisted subtask result must be text or null")
+        evidence = string_list(item.get("evidence", []), "evidence")
         board.add(Subtask(
-            id=item["id"], title=item["title"], objective=item["objective"],
-            role=item.get("role", "developer"),
-            scope=tuple(item.get("scope", [])),
-            dependencies=tuple(item.get("dependencies", [])),
-            completion_criteria=tuple(item.get("completion_criteria", [])),
-            plan_steps=tuple(item.get("plan_steps", [])),
-            status=SubtaskStatus(item.get("status", "pending")),
-            result=item.get("result"),
-            evidence=list(item.get("evidence", [])),
-            iterations=int(item.get("iterations", 0)),
-            current_step=max(1, int(item.get("current_step", 1))),
+            id=item["id"].strip(),
+            title=item["title"].strip(),
+            objective=item["objective"].strip(),
+            role=role,
+            scope=string_list(item.get("scope", []), "scope"),
+            dependencies=string_list(item.get("dependencies", []), "dependencies"),
+            completion_criteria=string_list(item.get("completion_criteria", []), "completion_criteria"),
+            plan_steps=tuple(plan_steps),
+            status=status,
+            result=result,
+            evidence=list(evidence),
+            iterations=iterations,
+            current_step=current_step,
         ))
     return board
 
@@ -470,38 +575,38 @@ def journal_cursor_from_event(
     data = event.data
     if event.event_type == "plan_step_started":
         step = data.get("step")
-        if isinstance(step, int) and step > 0:
+        if type(step) is int and step > 0:
             plan_step = step
     elif event.event_type == "plan_step_completed":
         step = data.get("step")
-        if isinstance(step, int) and step > 0:
+        if type(step) is int and step > 0:
             plan_step = step + 1
     elif event.event_type in {"recovery_completed", "subtask_resume_retry_started"}:
         step = data.get("resume_step")
-        if isinstance(step, int) and step > 0:
+        if type(step) is int and step > 0:
             plan_step = step
     if event.event_type == "subtask_started":
         value = data.get("subtask_id")
         subtask_id = value if isinstance(value, str) else None
         subtask_step = 1
         steps = data.get("plan_steps")
-        if isinstance(steps, list) and steps and isinstance(steps[0], int) and steps[0] > 0:
+        if isinstance(steps, list) and steps and type(steps[0]) is int and steps[0] > 0:
             plan_step = steps[0]
     elif event.event_type == "subtask_progress":
         if data.get("subtask_id") == subtask_id:
             step = data.get("plan_step")
-            if isinstance(step, int) and step > 0:
+            if type(step) is int and step > 0:
                 subtask_step = step
             parent_step = data.get("parent_plan_step")
-            if isinstance(parent_step, int) and parent_step > 0:
+            if type(parent_step) is int and parent_step > 0:
                 plan_step = parent_step
     elif event.event_type == "subtask_retry_started":
         if data.get("subtask_id") == subtask_id:
             step = data.get("resume_step")
-            if isinstance(step, int) and step > 0:
+            if type(step) is int and step > 0:
                 subtask_step = step
             parent_step = data.get("parent_plan_step")
-            if isinstance(parent_step, int) and parent_step > 0:
+            if type(parent_step) is int and parent_step > 0:
                 plan_step = parent_step
     elif event.event_type in {"subtask_completed", "subtask_failed", "subtask_blocked"}:
         if data.get("subtask_id") == subtask_id:

@@ -1,12 +1,15 @@
 from pathlib import Path
 
-from kardecagent.agent.loop import AgentLoop
-from kardecagent.agent.plan import ExecutionPlan, PlanTracker
+import pytest
+
+from kardecagent.agent.loop import AgentLoop, _deterministic_literal_append_operation, _deterministic_simple_file_plan, _validate_specialist_reassignment
+from kardecagent.agent.plan import ExecutionPlan, PlanTracker, parse_plan
 from kardecagent.agent.recovery import RecoveryResult
 from kardecagent.agent.state import TaskState, TaskStatus
 from kardecagent.agent.tools_schema import ToolCall
 from kardecagent.config import Settings
 from kardecagent.llm.client import LLMResponse
+from kardecagent.tasks import Subtask, SubtaskStatus, TaskBoard
 
 
 class FakeLLM:
@@ -36,10 +39,10 @@ def test_finish_requires_verification(tmp_path: Path):
     llm = FakeLLM([
         _plan(),
         '{"tool":"run_checks","arguments":{"kind":"test"},"plan_step":1}',
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"The test check was executed and its result recorded."},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"The project test command completed successfully."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"implemented","criteria_evidence":["pytest passed"]}}',
     ])
-    state = AgentLoop(llm, Settings(max_iterations=3)).run(
+    state = AgentLoop(llm, Settings(max_iterations=4)).run(
         tmp_path, "verify task", approval_callback=lambda plan: True
     )
     assert state.status.value == "completed"
@@ -64,11 +67,10 @@ def test_failed_verification_returns_to_model(tmp_path: Path):
                 raise RuntimeError("test model fixture exhausted") from exc
 
     llm = ExhaustingLLM([
-        _plan(),
-        '{"tool":"run_checks","arguments":{"kind":"test"},"plan_step":1}',
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"The test check was executed and its result recorded."},"plan_step":1}',
-        '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":["verified"]}}',
-        '{"tool":"finish","arguments":{"reason":"done again","criteria_evidence":["verified"]}}',
+        _plan(("Analyze the failing assertion and determine its cause",)),
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Reviewed the failing fixture and identified the expected behavior and observed assertion mismatch."},"plan_step":1}',
+        '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":[{"criterion":"result is correct","evidence":"The analysis and final verification attempt are recorded."}]}}',
+        '{"tool":"finish","arguments":{"reason":"done again","criteria_evidence":[{"criterion":"result is correct","evidence":"The second verification attempt is recorded."}]}}',
     ])
     state = AgentLoop(llm, Settings(max_iterations=4)).run(
         tmp_path, "fix task", approval_callback=lambda plan: True
@@ -87,11 +89,11 @@ def test_static_html_finish_is_verified(tmp_path: Path):
     )
     llm = FakeLLM([
         _plan(),
-        '{"tool":"run_checks","arguments":{"kind":"test"},"plan_step":1}',
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"The test check was executed and its result recorded."},"plan_step":1}',
+        '{"tool":"run_checks","arguments":{"kind":"validate"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Static HTML validation passed."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"site implemented","criteria_evidence":["HTML validator passed"]}}',
     ])
-    state = AgentLoop(llm, Settings(max_iterations=3)).run(
+    state = AgentLoop(llm, Settings(max_iterations=4)).run(
         tmp_path, "create site", approval_callback=lambda plan: True
     )
     assert state.status.value == "completed"
@@ -205,12 +207,12 @@ def test_finish_requires_evidence_for_every_completion_criterion(tmp_path: Path)
     )
     llm = FakeLLM([
         '{"summary":"Do task","steps":["Finish validation"],"validation":["Run checks"],"risks":[],"completion_criteria":["result is verified","tests pass"]}',
-        '{"tool":"run_checks","arguments":{"kind":"test"},"plan_step":1}',
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"The test check was executed and its result recorded."},"plan_step":1}',
+        '{"tool":"run_checks","arguments":{"kind":"validate"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Static HTML validation passed."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":["only one"]}}',
         '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":["validator passed","tests passed"]}}',
     ])
-    state = AgentLoop(llm, Settings(max_iterations=4)).run(
+    state = AgentLoop(llm, Settings(max_iterations=5)).run(
         tmp_path, "create site", approval_callback=lambda plan: True
     )
     assert state.status.value == "completed"
@@ -312,7 +314,12 @@ def test_execution_context_compaction_preserves_contract_progress_and_recent_tur
     assert bounded[1] == messages[1]
     assert "important source evidence" in bounded[2]["content"]
     assert "approved_plan_progress" in bounded[2]["content"]
-    assert bounded[3:] == messages[-18:]
+    assert bounded[2]["kardecagent_canonical"] is True
+    assert all(
+        message.get("kardecagent_ephemeral") is True
+        for message in bounded[3:-1]
+    )
+    assert bounded[-1] == messages[-1]
 
 
 def test_execution_context_is_unchanged_below_compaction_threshold(tmp_path: Path):
@@ -324,7 +331,13 @@ def test_execution_context_is_unchanged_below_compaction_threshold(tmp_path: Pat
         {"role": "assistant", "content": "recent turn"},
     ]
 
-    assert loop.executor._bound_messages(messages, TaskState("task", str(tmp_path)), PlanTracker(plan)) is messages
+    bounded = loop.executor._bound_messages(
+        messages, TaskState("task", str(tmp_path)), PlanTracker(plan)
+    )
+    assert bounded[:2] == messages[:2]
+    assert bounded[2]["content"] == "recent turn"
+    assert bounded[2]["kardecagent_ephemeral"] is True
+    assert messages[2] == {"role": "assistant", "content": "recent turn"}
 
 
 def test_identical_append_is_blocked_until_workspace_mutation(tmp_path: Path):
@@ -365,3 +378,547 @@ def test_read_only_calls_are_not_subject_to_side_effect_guard(tmp_path: Path):
     state.record("tool_result", "read completed", tool="read_file")
 
     assert not loop.executor._is_repeated_side_effect(state, action)
+
+
+def test_project_index_metrics_are_recorded_in_task_events(tmp_path, monkeypatch):
+    loop = AgentLoop(FakeLLM([]), Settings())
+    plan = ExecutionPlan("Approved", ["Inspect project"], [], [], ["Inventory captured"])
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.py").write_text("print('ok')", encoding="utf-8")
+    monkeypatch.setattr(loop, "_create_plan", lambda *args, **kwargs: plan)
+
+    state = loop.run(tmp_path, "Inspect the project", approval_callback=lambda _plan: False)
+
+    event = next(item for item in state.events if item.event_type == "project_index_updated")
+    assert event.data["total_files"] == 1
+    assert event.data["included_files"] == 1
+    assert event.data["directory_count"] == 1
+    assert event.data["hashed_files"] == 1
+    assert event.data["persisted"] is True
+
+
+def test_integrated_subtask_review_blocks_completion_on_findings(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+
+    loop = AgentLoop(FakeLLM([]), Settings())
+    plan = ExecutionPlan("Approved", ["Implement feature"], ["tests"], [], ["feature works"])
+    state = TaskState("integrated task", str(tmp_path))
+    state.transition(TaskStatus.RUNNING)
+    state.transition(TaskStatus.VERIFYING)
+    board = SimpleNamespace(subtasks={
+        "one": SimpleNamespace(scope=("src/feature",)),
+        "two": SimpleNamespace(scope=("tests/feature",)),
+    })
+    monkeypatch.setattr(loop.executor, "_independent_review", lambda *args: {
+        "status": "findings",
+        "summary": "Integrated result has an unresolved issue.",
+        "findings": [{"severity": "high", "message": "Missing integration behavior"}],
+    })
+
+    passed = loop._review_subtask_integration(
+        tmp_path, "integrated task", plan, state,
+        {"verified": True, "checks": []}, board,
+    )
+
+    assert passed is False
+    assert state.status is TaskStatus.FAILED
+    event = next(e for e in state.events if e.event_type == "independent_review")
+    assert event.data["review_stage"] == "subtask_integration"
+    assert event.data["review"]["status"] == "findings"
+    assert any(e.event_type == "independent_review_findings" for e in state.events)
+
+
+def test_integrated_subtask_review_accepts_pass_and_uses_aggregate_scope(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+
+    loop = AgentLoop(FakeLLM([]), Settings())
+    plan = ExecutionPlan("Approved", ["Implement feature"], ["tests"], [], ["feature works"])
+    state = TaskState("integrated task", str(tmp_path))
+    state.transition(TaskStatus.RUNNING)
+    state.transition(TaskStatus.VERIFYING)
+    board = SimpleNamespace(subtasks={
+        "one": SimpleNamespace(scope=("src/feature",)),
+        "two": SimpleNamespace(scope=("tests/feature",)),
+    })
+    captured = {}
+
+    def review(root, task, approved_plan, current_state, verification, allowed_scope):
+        captured["scope"] = allowed_scope
+        return {"status": "pass", "summary": "Integrated result is correct.", "findings": []}
+
+    monkeypatch.setattr(loop.executor, "_independent_review", review)
+
+    passed = loop._review_subtask_integration(
+        tmp_path, "integrated task", plan, state,
+        {"verified": True, "checks": []}, board,
+    )
+
+    assert passed is True
+    assert state.status is TaskStatus.VERIFYING
+    assert captured["scope"] == ("src/feature", "tests/feature")
+    event = next(e for e in state.events if e.event_type == "independent_review")
+    assert event.data["review_stage"] == "subtask_integration"
+
+
+def test_integrated_review_runs_one_bounded_correction_then_rechecks(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+
+    loop = AgentLoop(FakeLLM([]), Settings(max_iterations=8))
+    plan = ExecutionPlan("Implement feature", ["Implement feature"], ["pytest"], [], ["feature works"])
+    state = TaskState("integrated task", str(tmp_path))
+    state.transition(TaskStatus.RUNNING)
+    state.transition(TaskStatus.VERIFYING)
+    board = SimpleNamespace(subtasks={
+        "one": SimpleNamespace(scope=("src/feature",)),
+        "two": SimpleNamespace(scope=("tests/feature",)),
+    })
+    finding = {
+        "severity": "high",
+        "category": "correctness",
+        "message": "Integration behavior is missing.",
+        "evidence": "The integrated diff omits the required call.",
+        "rationale": "The approved behavior is incomplete.",
+        "recommendation": "Add the missing call in the approved implementation scope.",
+        "path": "src/feature/service.py",
+        "line": 12,
+    }
+    reviews = iter([
+        {"status": "findings", "summary": "One actionable issue.", "findings": [finding]},
+        {"status": "pass", "summary": "Correction is complete.", "findings": []},
+    ])
+    review_scopes = []
+
+    def review(root, task, approved_plan, current_state, verification, allowed_scope):
+        review_scopes.append(allowed_scope)
+        return next(reviews)
+
+    correction = {}
+
+    def execute_correction(root, task, correction_plan, correction_state, **kwargs):
+        correction["task"] = task
+        correction["plan"] = correction_plan
+        correction["kwargs"] = kwargs
+        correction_state.record(
+            "plan_step_completed",
+            "Completed the bounded correction step.",
+            step=1,
+            evidence="Correction was applied and read back.",
+        )
+        correction_state.record(
+            "file_change",
+            "Corrected integrated behavior.",
+            files=[{"path": "src/feature/service.py", "change_kind": "modified"}],
+        )
+        correction_state.transition(TaskStatus.VERIFYING)
+        correction_state.transition(TaskStatus.VERIFIED)
+        correction_state.transition(TaskStatus.COMPLETED)
+        return correction_state
+
+    monkeypatch.setattr(loop.executor, "_independent_review", review)
+    monkeypatch.setattr(loop, "execute_approved_plan", execute_correction)
+    monkeypatch.setattr(loop.executor, "verify", lambda *args, **kwargs: {
+        "verified": True, "checks": [{"kind": "test", "passed": True}],
+    })
+
+    passed = loop._review_subtask_integration(
+        tmp_path, "integrated task", plan, state,
+        {"verified": True, "checks": []}, board,
+    )
+
+    assert passed is True
+    assert state.status is TaskStatus.VERIFYING
+    assert len(review_scopes) == 2
+    assert review_scopes == [("src/feature", "tests/feature")] * 2
+    assert len(correction["plan"].steps) == 1
+    assert correction["kwargs"]["allowed_scope"] == ("src/feature", "tests/feature")
+    assert correction["kwargs"]["allow_plan_changes"] is False
+    assert any(event.event_type == "integrated_review_correction" for event in state.events)
+    assert any(
+        event.event_type == "review_correction_plan_step_completed"
+        and event.data.get("correction_attempt") == 1
+        for event in state.events
+    )
+    assert state.active_plan_step == 1
+    assert any(
+        event.event_type == "file_change"
+        and event.data.get("correction_attempt") == 1
+        for event in state.events
+    )
+
+
+def test_integrated_review_does_not_correct_scope_expansion_findings(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+
+    loop = AgentLoop(FakeLLM([]), Settings())
+    plan = ExecutionPlan("Implement feature", ["Implement feature"], ["pytest"], [], ["feature works"])
+    state = TaskState("integrated task", str(tmp_path))
+    state.transition(TaskStatus.RUNNING)
+    state.transition(TaskStatus.VERIFYING)
+    board = SimpleNamespace(subtasks={
+        "one": SimpleNamespace(scope=("src/feature",)),
+    })
+    review = {
+        "status": "findings",
+        "summary": "The finding requires an out-of-scope change.",
+        "findings": [{
+            "severity": "high",
+            "category": "scope_boundary",
+            "message": "A separate module must be changed.",
+            "evidence": "The finding points outside the approved paths.",
+            "rationale": "The requested path was not approved.",
+            "recommendation": "Request user approval for a scope change.",
+            "path": "src/unapproved.py",
+            "line": 1,
+        }],
+    }
+    monkeypatch.setattr(loop.executor, "_independent_review", lambda *args: review)
+    correction_calls = []
+    monkeypatch.setattr(
+        loop, "execute_approved_plan",
+        lambda *args, **kwargs: correction_calls.append(True),
+    )
+
+    passed = loop._review_subtask_integration(
+        tmp_path, "integrated task", plan, state,
+        {"verified": True, "checks": []}, board,
+    )
+
+    assert passed is False
+    assert state.status is TaskStatus.FAILED
+    assert correction_calls == []
+    assert any(event.event_type == "integrated_review_correction_blocked" for event in state.events)
+
+
+
+def test_deterministic_plan_fallback_handles_explicit_single_file_create():
+    plan = _deterministic_simple_file_plan(
+        "crie um arquivo chamado calculadora.py e coloque o código da calculadora dentro dele"
+    )
+    assert plan is not None
+    assert "calculadora.py" in plan.summary
+    assert len(plan.steps) == 2
+    assert "calculadora.py" in plan.steps[0]
+    assert "calculadora.py" in plan.steps[1]
+    assert any("aprovação" in risk for risk in plan.risks)
+
+
+def test_deterministic_plan_fallback_handles_single_file_edit():
+    plan = _deterministic_simple_file_plan(
+        "substitua o conteúdo do arquivo loucura.py por uma calculadora"
+    )
+    assert plan is not None
+    assert "loucura.py" in plan.summary
+    assert plan.steps[0].startswith("Inspecionar")
+    assert plan.steps[1].startswith("Aplicar a alteração")
+
+
+def test_deterministic_plan_fallback_rejects_general_or_multi_file_requests():
+    assert _deterministic_simple_file_plan("crie um plano de implementação para o projeto") is None
+    assert _deterministic_simple_file_plan("refatore toda a aplicação e altere vários arquivos") is None
+
+
+def test_empty_model_response_uses_approved_single_file_plan_fallback(tmp_path: Path):
+    class EmptyPlanningLLM:
+        model = "lfm3:latest"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise RuntimeError("Ollama model 'lfm3:latest' returned an empty response (done_reason=length).")
+
+    loop = AgentLoop(EmptyPlanningLLM(), Settings(max_iterations=2))
+    state = TaskState(
+        "crie um arquivo chamado calculadora.py e coloque o código da calculadora dentro dele",
+        str(tmp_path),
+    )
+    plan = loop._create_plan(tmp_path, state.task, state)
+    assert plan is not None
+    assert "calculadora.py" in plan.summary
+    assert any(event.event_type == "plan_fallback_created" for event in state.events)
+
+
+def test_deterministic_plan_resolves_file_from_recent_user_history():
+    plan = _deterministic_simple_file_plan(
+        "quero que você altere esse código para virar uma calculadora simples",
+        conversation_history=[
+            {"role": "user", "content": "oque tem dentro do arquivo loucura.py?"},
+            {"role": "assistant", "content": "O arquivo contém a = 5+5"},
+        ],
+    )
+    assert plan is not None
+    assert "loucura.py" in plan.summary
+    assert "Inspecionar" in plan.steps[0]
+    assert "reler o arquivo" in plan.steps[1]
+
+
+def test_deterministic_plan_resolves_referential_edit_from_active_editor():
+    plan = _deterministic_simple_file_plan(
+        "altere esse código para virar uma calculadora",
+        active_editor_context={"path": "src/loucura.py", "content": "a = 5 + 5", "dirty": False},
+    )
+    assert plan is not None
+    assert "src/loucura.py" in plan.summary
+
+
+def test_single_file_edit_skips_model_planning_and_preserves_approval_gate(tmp_path: Path):
+    class ContextLimitedLLM:
+        model = "lfm3:latest"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise RuntimeError(
+                "Ollama model 'qwen2.5-coder:3b' has insufficient safe output-token headroom "
+                "(0 tokens; prompt=9675, working_limit=4096)."
+            )
+
+    loop = AgentLoop(ContextLimitedLLM(), Settings(max_iterations=2))
+    state = TaskState(
+        "quero que você altere esse código para virar uma calculadora simples",
+        str(tmp_path),
+    )
+    plan = loop._create_plan(
+        tmp_path,
+        state.task,
+        state,
+        conversation_history=[
+            {"role": "user", "content": "oque tem dentro do arquivo loucura.py?"},
+        ],
+    )
+    assert plan is not None
+    assert "loucura.py" in plan.summary
+    assert any(
+        event.event_type == "plan_fallback_created"
+        and event.data.get("planning_mode") == "deterministic_single_file"
+        and event.data.get("requires_user_approval") is True
+        for event in state.events
+    )
+    assert not any(event.event_type == "plan_response" for event in state.events)
+
+
+def test_single_file_execution_uses_minimal_context_after_plan_approval(tmp_path: Path):
+    import json
+
+    (tmp_path / "loucura.py").write_text("print('antes')\\n", encoding="utf-8")
+
+    class ContextInspectingLLM:
+        model = "lfm3:latest"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            payload = json.loads(messages[1]["content"])
+            parent = payload["parent_context"]
+            assert set(parent) == {"task", "project", "project_files", "project_map"}
+            assert parent["project_files"] == ["loucura.py"]
+            assert parent["project_map"]["total_files"] >= 1
+            raise RuntimeError("stop after asserting the compact execution payload")
+
+    loop = AgentLoop(ContextInspectingLLM(), Settings(max_iterations=1))
+    state = loop.run(
+        tmp_path,
+        'eu quero que voce coloque dentro do arquivo loucura.py o seguinte comando print("kardec")',
+        approval_callback=lambda _plan: True,
+    )
+
+    compacted = [
+        event for event in state.events
+        if event.event_type == "small_model_context_compacted"
+    ]
+    assert len(compacted) == 1
+    assert compacted[0].data["mode"] == "single_file_minimal"
+    assert compacted[0].data["target_path"] == "loucura.py"
+
+
+def test_literal_append_microtask_prepares_exact_content_and_fingerprint(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("print('antes')\n", encoding="utf-8")
+
+    operation = _deterministic_literal_append_operation(
+        tmp_path,
+        'coloque dentro do arquivo loucura.py o seguinte comando print("kardec")',
+        "loucura.py",
+    )
+
+    assert operation is not None
+    assert operation["kind"] == "append_line"
+    assert operation["path"] == "loucura.py"
+    assert operation["line"] == 'print("kardec")'
+    assert operation["append_text"] == 'print("kardec")\n'
+    assert len(operation["expected_sha256"]) == 64
+
+
+def test_literal_append_microtask_rejects_multiline_and_missing_files(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("print('antes')\n", encoding="utf-8")
+    assert _deterministic_literal_append_operation(
+        tmp_path,
+        "adicione o seguinte comando print('a')\nprint('b')",
+        "loucura.py",
+    ) is None
+    assert _deterministic_literal_append_operation(
+        tmp_path, "adicione o comando print('a')", "missing.py"
+    ) is None
+
+
+def test_plan_roundtrip_preserves_deterministic_operation(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("print('antes')\n", encoding="utf-8")
+    loop = AgentLoop(FakeLLM([]), Settings(max_iterations=1))
+    state = TaskState("coloque dentro do arquivo loucura.py o comando print('kardec')", str(tmp_path))
+    plan = loop._create_plan(tmp_path, state.task, state)
+    assert plan is not None
+    restored = parse_plan(__import__("json").dumps(plan.as_dict(), ensure_ascii=False))
+    assert restored.deterministic_operation == plan.deterministic_operation
+
+
+def test_literal_file_microtask_completes_without_model_inference(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("print('antes')\n", encoding="utf-8")
+
+    class NoModelInference:
+        model = "lfm3:latest"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise AssertionError("A deterministic literal append must not call the model.")
+
+    loop = AgentLoop(NoModelInference(), Settings(max_iterations=1))
+    state = loop.run(
+        tmp_path,
+        'eu quero que voce coloque dentro do arquivo loucura.py o seguinte comando print("kardec")',
+        approval_callback=lambda _plan: True,
+    )
+
+    assert state.status is TaskStatus.COMPLETED
+    assert target.read_text(encoding="utf-8") == "print('antes')\nprint(\"kardec\")\n"
+    completed = [event for event in state.events if event.event_type == "deterministic_microtask_completed"]
+    assert len(completed) == 1
+    assert completed[0].data["model_inference_used"] is False
+    assert completed[0].data["readback_verified"] is True
+    assert any(
+        event.event_type == "verification"
+        and event.data["verification"]["checks"][0]["kind"] == "file_readback"
+        for event in state.events
+    )
+    report_event = next(event for event in state.events if event.event_type == "execution_report")
+    assert report_event.data["report"]["reconciliation"]["completion_consistent"] is True
+    assert report_event.data["report"]["reconciliation"]["review_required"] is False
+
+
+
+def test_literal_file_microtask_does_not_write_without_plan_approval(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = "print('antes')\n"
+    target.write_text(original, encoding="utf-8")
+    loop = AgentLoop(FakeLLM([]), Settings(max_iterations=1))
+
+    state = loop.run(
+        tmp_path,
+        'coloque dentro do arquivo loucura.py o comando print("kardec")',
+        approval_callback=lambda _plan: False,
+    )
+
+    assert state.status is TaskStatus.FAILED
+    assert target.read_text(encoding="utf-8") == original
+    assert not any(event.event_type == "deterministic_microtask_started" for event in state.events)
+
+
+def test_literal_file_microtask_refuses_concurrent_file_changes(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("print('antes')\n", encoding="utf-8")
+    loop = AgentLoop(FakeLLM([]), Settings(max_iterations=1))
+
+    def approve_after_external_change(_plan):
+        target.write_text("print('alterado por fora')\n", encoding="utf-8")
+        return True
+
+    state = loop.run(
+        tmp_path,
+        'adicione dentro do arquivo loucura.py o comando print("kardec")',
+        approval_callback=approve_after_external_change,
+    )
+
+    assert state.status is TaskStatus.FAILED
+    assert target.read_text(encoding="utf-8") == "print('alterado por fora')\n"
+    assert any(event.event_type == "deterministic_microtask_failed" for event in state.events)
+
+
+def test_deterministic_single_file_plan_rejects_multiple_explicit_paths():
+    assert _deterministic_simple_file_plan(
+        "altere os arquivos app.py e tests/test_app.py"
+    ) is None
+
+
+def _failed_specialist_board():
+    board = TaskBoard()
+    board.add(Subtask(
+        id="sub-1", title="Implement API", objective="Implement API",
+        role="developer", scope=("src/api.py",), plan_steps=(1,),
+        status=SubtaskStatus.FAILED, current_step=2,
+    ))
+    return board
+
+
+def _specialist_recommendation_state():
+    state = TaskState("implement API", ".")
+    state.record(
+        "specialist_failure_route_recommended",
+        "A specialist role was recommended.",
+        subtask_id="sub-1",
+        recommendation={
+            "failure_category": "tool_execution",
+            "current_role": "developer",
+            "suggested_role": "debugger",
+            "requires_user_approval": True,
+            "automatic_reassignment": False,
+        },
+    )
+    return state
+
+
+def test_specialist_reassignment_requires_explicit_approval_and_exact_recommendation():
+    state = _specialist_recommendation_state()
+    board = _failed_specialist_board()
+    with pytest.raises(Exception, match="explicit user approval"):
+        _validate_specialist_reassignment(
+            state, board, {"subtask_id": "sub-1", "role": "debugger"}
+        )
+    with pytest.raises(Exception, match="does not match"):
+        _validate_specialist_reassignment(
+            state, board, {"approved": True, "subtask_id": "sub-1", "role": "tester"}
+        )
+    approved = _validate_specialist_reassignment(
+        state, board, {"approved": True, "subtask_id": "sub-1", "role": "debugger"}
+    )
+    assert approved == {
+        "subtask_id": "sub-1",
+        "previous_role": "developer",
+        "new_role": "debugger",
+        "recommendation_sequence": state.events[-1].sequence,
+    }
+
+
+def test_specialist_reassignment_rejects_non_failed_or_unknown_subtask():
+    state = _specialist_recommendation_state()
+    board = _failed_specialist_board()
+    with pytest.raises(Exception, match="persisted subtask"):
+        _validate_specialist_reassignment(
+            state, board, {"approved": True, "subtask_id": "missing", "role": "debugger"}
+        )
+    board.get("sub-1").status = SubtaskStatus.COMPLETED
+    with pytest.raises(Exception, match="only a failed subtask"):
+        _validate_specialist_reassignment(
+            state, board, {"approved": True, "subtask_id": "sub-1", "role": "debugger"}
+        )
+    board.get("sub-1").status = SubtaskStatus.FAILED
+    with pytest.raises(Exception, match="unsupported role"):
+        _validate_specialist_reassignment(
+            state, board, {"approved": True, "subtask_id": "sub-1", "role": "superuser"}
+        )
+
+
+def test_task_board_reassignment_preserves_cursor_but_clears_failed_result():
+    board = _failed_specialist_board()
+    board.get("sub-1").result = "failed attempt"
+    board.get("sub-1").evidence = ["partial evidence"]
+    board.reassign_failed("sub-1", role="debugger")
+    subtask = board.get("sub-1")
+    assert subtask.status is SubtaskStatus.PENDING
+    assert subtask.role == "debugger"
+    assert subtask.current_step == 2
+    assert subtask.result is None
+    assert subtask.evidence == []

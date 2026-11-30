@@ -44,7 +44,33 @@ type TerminalDiagnostics = { running: boolean; pid: number | null; last_exit_cod
 type GitFileChange = { path: string; status: string; staged: boolean; unstaged: boolean; untracked: boolean };
 type GitStatus = { is_repo: boolean; branch: string; ahead: number; behind: number; files: GitFileChange[]; truncated: boolean };
 type GitDiff = { staged: string; working: string };
-type RuntimeEventItem = { id: string; type: string; message: string; timestamp?: string; data?: Record<string, unknown> };
+type RuntimeEventItem = { id: string; type: string; message: string; timestamp?: string; taskId?: string; data?: Record<string, unknown> };
+type RuntimeFailureDiagnostic = { category: string; strategy: string; guidance: string };
+const FAILURE_CATEGORY_LABELS: Record<string, string> = {
+  model_context_exhausted: "Contexto insuficiente",
+  model_empty_response: "Resposta vazia do modelo",
+  model_output_truncated: "Geração interrompida",
+  tool_protocol: "Contrato de ferramenta inválido",
+  model_provider: "Falha do provedor",
+  model_protocol: "Falha de protocolo",
+  tool_execution: "Falha de ferramenta",
+  verification: "Falha na verificação",
+  recovery_conflict: "Conflito no workspace",
+  iteration_limit: "Limite de iterações",
+  plan: "Falha no planejamento",
+};
+function runtimeFailureDiagnostic(event: RuntimeEventItem): RuntimeFailureDiagnostic | null {
+  const raw = event.data?.failure_diagnostic;
+  if (!raw || typeof raw !== "object") return null;
+  const value = raw as Record<string, unknown>;
+  if (typeof value.category !== "string" || typeof value.recovery_strategy !== "string" || typeof value.recovery_guidance !== "string") return null;
+  return {
+    category: FAILURE_CATEGORY_LABELS[value.category] || value.category,
+    strategy: value.recovery_strategy,
+    guidance: value.recovery_guidance,
+  };
+}
+
 type RuntimeFileChange = {
   path: string; operation: string; status: string; change_kind: string;
   added_lines: number; removed_lines: number; diff: string | null;
@@ -84,6 +110,61 @@ function runtimeRestoreRecord(events: RuntimeEventItem[], path: string, afterSha
     if (record) return record;
   }
   return null;
+}
+
+type SpecialistActivityItem = {
+  subtaskId: string;
+  taskId?: string;
+  role: string;
+  objective: string;
+  scope: string[];
+  status: string;
+  summary: string;
+  evidence: string[];
+  recommendation?: { suggested_role: string; reason: string; failure_category: string; requires_user_approval: boolean };
+  timestamp?: string;
+};
+
+function runtimeSpecialistActivity(events: RuntimeEventItem[]): SpecialistActivityItem[] {
+  const items = new Map<string, SpecialistActivityItem>();
+  for (const event of events) {
+    if (!["specialist_handoff_created", "specialist_handoff_returned", "specialist_failure_route_recommended"].includes(event.type)) continue;
+    const data = event.data || {};
+    const handoff = data.handoff && typeof data.handoff === "object" ? data.handoff as Record<string, unknown> : null;
+    const outcome = data.outcome && typeof data.outcome === "object" ? data.outcome as Record<string, unknown> : null;
+    const recommendation = data.recommendation && typeof data.recommendation === "object" ? data.recommendation as Record<string, unknown> : null;
+    const subtaskId = String(handoff?.subtask_id || outcome?.subtask_id || data.subtask_id || "");
+    if (!subtaskId) continue;
+    const current = items.get(subtaskId) || {
+      subtaskId, taskId: event.taskId, role: "Especialista", objective: "", scope: [], status: "Preparando",
+      summary: "", evidence: []
+    };
+    if (event.taskId) current.taskId = event.taskId;
+    if (handoff) {
+      current.role = String(handoff.role || current.role);
+      current.objective = String(handoff.objective || current.objective);
+      current.scope = Array.isArray(handoff.allowed_paths) ? handoff.allowed_paths.filter((value): value is string => typeof value === "string") : current.scope;
+      current.status = "Handoff criado";
+    }
+    if (outcome) {
+      current.role = String(outcome.role || current.role);
+      current.status = String(outcome.status || current.status);
+      current.summary = String(outcome.summary || "");
+      current.evidence = Array.isArray(outcome.evidence) ? outcome.evidence.filter((value): value is string => typeof value === "string") : [];
+    }
+    if (recommendation) {
+      current.recommendation = {
+        suggested_role: String(recommendation.suggested_role || "reviewer"),
+        reason: String(recommendation.reason || ""),
+        failure_category: String(recommendation.failure_category || "unknown"),
+        requires_user_approval: recommendation.requires_user_approval === true
+      };
+      current.status = "Falha · aguardando decisão";
+    }
+    current.timestamp = event.timestamp || current.timestamp;
+    items.set(subtaskId, current);
+  }
+  return [...items.values()].reverse();
 }
 
 function runtimeEventDetails(data?: Record<string, unknown>): string[] {
@@ -137,7 +218,7 @@ function runtimeEventDetails(data?: Record<string, unknown>): string[] {
   return details.slice(0, 12);
 }
 const DEFAULT_SETTINGS: StudioSettings = {
-  ollamaUrl: "http://127.0.0.1:11434", model: "qwen2.5-coder:3b", fastModel: "", modelRoutingEnabled: false, timeout: 180, pythonPath: "", autoStartCore: true,
+  ollamaUrl: "http://127.0.0.1:11434", model: "qwen3.5:4b", fastModel: "", modelRoutingEnabled: false, timeout: 180, pythonPath: "", autoStartCore: true,
   editorFontSize: 13, editorFontFamily: "Shantell Sans", lineHeight: 1.6, tabSize: 2, wordWrap: false, showLineNumbers: true,
   shell: "powershell", terminalFontSize: 12,
   uiTheme: "dark", uiFontFamily: "Shantell Sans", uiFontSize: 13, accentColor: "violet"
@@ -288,6 +369,7 @@ function App() {
       const saved = JSON.parse(localStorage.getItem("kardecagent.studio.settings") || "{}");
       return {
         ...DEFAULT_SETTINGS, ...saved,
+        model: saved.model === "qwen2.5-coder:3b" ? DEFAULT_SETTINGS.model : saved.model || DEFAULT_SETTINGS.model,
         uiFontFamily: saved.uiFontFamily === "Inter" ? "Shantell Sans" : saved.uiFontFamily || DEFAULT_SETTINGS.uiFontFamily,
         editorFontFamily: saved.editorFontFamily === "Cascadia Code" ? "Shantell Sans" : saved.editorFontFamily || DEFAULT_SETTINGS.editorFontFamily
       };
@@ -303,6 +385,7 @@ function App() {
   const [coreDiagnosticsError, setCoreDiagnosticsError] = useState<string | null>(null);
   const [memoryItems, setMemoryItems] = useState<Array<{ id: string; scope: "user" | "project"; category: string; content: string; updated_at: string }>>([]);
   const [memoryLoading, setMemoryLoading] = useState(false);
+  const [memoryLoaded, setMemoryLoaded] = useState(false);
   const [memoryError, setMemoryError] = useState<string | null>(null);
   const [ollamaTest, setOllamaTest] = useState<{ ok: boolean; message: string; version?: string; models?: string[]; fastModel?: string | null; routingEnabled?: boolean } | null>(null);
   const [ollamaTesting, setOllamaTesting] = useState(false);
@@ -363,11 +446,14 @@ function App() {
   const [qualityOutput, setQualityOutput] = useState<{ file: string; language: string; tool: string; available: boolean; exit_code: number; output: string; fixed: boolean } | null>(null);
   const [openTabs, setOpenTabs] = useState<Array<{ path: string; name: string; content: string; dirty: boolean }>>([]);
   const [instructionDraft, setInstructionDraft] = useState("");
-  const [chatMessages, setChatMessages] = useState<Array<{ id: string; commandId?: string; role: "user" | "assistant"; text: string; createdAt?: string; status?: "sending" | "sent" | "rejected" }>>([]);
+  const [chatMessages, setChatMessages] = useState<Array<{ id: string; commandId?: string; role: "user" | "assistant"; text: string; createdAt?: string; status?: "sending" | "sent" | "rejected" | "failed" }>>([]);
   const chatHistoryRef = useRef<HTMLDivElement | null>(null);
   const [collapsedChatDates, setCollapsedChatDates] = useState<Record<string, boolean>>({});
   const pendingInstructionCommandId = useRef<string | null>(null);
-  const [skillItems, setSkillItems] = useState<Array<{ id: string; name: string; description: string; version: string; tags: string[]; dependencies: string[]; requires_approval: boolean }>>([]);
+  const memoryCommandId = useRef<string | null>(null);
+  const memoryRequestTimer = useRef<ReturnType<typeof window.setTimeout> | null>(null);
+  const pendingTaskDeleteCommands = useRef(new Map<string, string>());
+  const [skillItems, setSkillItems] = useState<Array<{ id: string; name: string; description: string; version: string; tags: string[]; dependencies: string[]; requires_approval: boolean; source?: "builtin" | "project"; editable?: boolean }>>([]);
   const [skillLearningReport, setSkillLearningReport] = useState<SkillLearningReport | null>(null);
   const [skillImportUrl, setSkillImportUrl] = useState("");
   const [skillImportPreview, setSkillImportPreview] = useState<{ source_url: string; id: string; name: string; description: string; version: string; tags: string[]; dependencies: string[]; instructions_preview: string; fingerprint: string; already_installed: boolean } | null>(null);
@@ -377,8 +463,10 @@ function App() {
   const [skillsError, setSkillsError] = useState<string | null>(null);
   const [skillFormOpen, setSkillFormOpen] = useState(false);
   const [skillEditingId, setSkillEditingId] = useState<string | null>(null);
+  const [skillEditingReadOnly, setSkillEditingReadOnly] = useState(false);
   const [skillForm, setSkillForm] = useState({ id: "", name: "", description: "", tags: "", dependencies: "", instructions: "" });
   const [runtimeStatus, setRuntimeStatus] = useState<"offline" | "connecting" | "online">("offline");
+  const [modelAvailability, setModelAvailability] = useState<"unknown" | "checking" | "available" | "unavailable">("unknown");
   const [runtimeBusy, setRuntimeBusy] = useState(false);
   const [runtimeActivity, setRuntimeActivity] = useState("");
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
@@ -392,11 +480,34 @@ function App() {
     setRestoreUndo(null);
     setRestoreBusyPath(null);
     setRestoreNotice(null);
+    setMemoryItems([]);
+    setMemoryLoaded(false);
+    setMemoryError(null);
+    memoryCommandId.current = null;
+    if (memoryRequestTimer.current) window.clearTimeout(memoryRequestTimer.current);
+    memoryRequestTimer.current = null;
+    setMemoryLoading(false);
   }, [projectRoot, runtimeStatus]);
 
 
   const [eventSearch, setEventSearch] = useState("");
+  const [activityFilter, setActivityFilter] = useState<"all" | "model" | "tools" | "files" | "tasks" | "alerts">("all");
   const filteredEvents = runtimeEvents.filter(event => (event.type + " " + event.message + " " + runtimeEventDetails(event.data).join(" ")).toLowerCase().includes(eventSearch.trim().toLowerCase()));
+  const activityCategory = (type: string): "model" | "tools" | "files" | "tasks" | "alerts" => {
+    const value = type.toLowerCase();
+    if (value.includes("error") || value.includes("fail") || value.includes("warning") || value.includes("rejected")) return "alerts";
+    if (value.includes("model") || value.includes("llm") || value.includes("context_budget")) return "model";
+    if (value.includes("tool") || value.includes("command")) return "tools";
+    if (value.includes("file") || value.includes("resource") || value.includes("workspace")) return "files";
+    return "tasks";
+  };
+  const activityFilteredEvents = runtimeEvents.filter(event => {
+    const matchesSearch = (event.type + " " + event.message + " " + runtimeEventDetails(event.data).join(" ")).toLowerCase().includes(eventSearch.trim().toLowerCase());
+    return matchesSearch && (activityFilter === "all" || activityCategory(event.type) === activityFilter);
+  });
+  const activityFailureCount = runtimeEvents.filter(event => activityCategory(event.type) === "alerts").length;
+  const activityFileCount = runtimeEvents.filter(event => activityCategory(event.type) === "files").length;
+  const activityApprovalCount = runtimeEvents.filter(event => event.type.includes("approval")).length;
   const modelResponseEvents = runtimeEvents.filter(event => event.type === "model_response_received");
   const toolFinishedEvents = runtimeEvents.filter(event => event.type === "tool_result" || event.type === "tool_error");
   const sumTelemetry = (events: RuntimeEventItem[], key: string): number | null => {
@@ -434,6 +545,7 @@ function App() {
   const liveEditorDiagnostics = openedPath ? getLiveEditorDiagnostics(fileContent, openedPath.split(".").pop() || "", openedPath) : [];
   const editorDiagnostics = [...liveEditorDiagnostics, ...toolEditorDiagnostics];
   const [runtimeTasks, setRuntimeTasks] = useState<Array<{ id: string; executionId: string; title: string; status: string; recoverable?: boolean }>>([]);
+  const [deletingTaskIds, setDeletingTaskIds] = useState<string[]>([]);
   const [runtimeSubtasks, setRuntimeSubtasks] = useState<RuntimeSubtask[]>([]);
   const [runtimePlanSteps, setRuntimePlanSteps] = useState<RuntimePlanStep[]>([]);
   const runtimeCompletedSteps = runtimePlanSteps.filter(step => step.status === "completed").length;
@@ -774,7 +886,16 @@ function App() {
         lastRuntimeHeartbeatAt.current = Date.now();
         return;
       }
+      if (message.type === "runtime.model_status") {
+        setModelAvailability(message.status === "available" ? "available" : "unavailable");
+        return;
+      }
       if (message.type === "runtime.ready") {
+        setModelAvailability("checking");
+        if (typeof message.project_root === "string" && message.project_root.trim()) {
+          // Use the canonical workspace path reported by the Core for memory and file commands.
+          setProjectRoot(message.project_root);
+        }
         lastRuntimeHeartbeatAt.current = Date.now();
         if (startupTimer.current) window.clearTimeout(startupTimer.current);
         startupTimer.current = null;
@@ -849,11 +970,13 @@ function App() {
         }
         setRuntimeEvents(items => [...items, {
           id: message.event_id, type: coreType, message: message.payload.message,
-          timestamp: message.timestamp || new Date().toISOString(), data: eventData
+          timestamp: message.timestamp || new Date().toISOString(), taskId: message.task_id, data: eventData
         }].slice(-250));
       } else if (message.type === "task.deleted") {
+        pendingTaskDeleteCommands.current.delete(message.task_id);
+        setDeletingTaskIds(items => items.filter(id => id !== message.task_id));
         setRuntimeTasks(items => items.filter(task => task.id !== message.task_id));
-        setRuntimeEvents(items => [...items, { id: message.event_id || crypto.randomUUID(), type: message.type, message: "Tarefa removida do histórico." }].slice(-100));
+        setRuntimeEvents(items => [...items, { id: message.event_id || crypto.randomUUID(), type: message.type, message: "Tarefa removida permanentemente do histórico local." }].slice(-100));
       } else if (message.type === "task.created") {
         // Restored records are history only; they are not live executions.
         setRuntimeBusy(!message.payload?.restored);
@@ -880,7 +1003,8 @@ function App() {
             id: message.event_id || crypto.randomUUID(),
             role: "assistant" as const,
             text: summary,
-            createdAt: message.timestamp || new Date().toISOString()
+            createdAt: message.timestamp || new Date().toISOString(),
+            status: message.type === "task.failed" ? "failed" as const : undefined
           }].slice(-100));
           setPendingApproval(null);
           setApprovalSubmitting(false);
@@ -900,16 +1024,20 @@ function App() {
         pendingInstructionCommandId.current = null;
         setChatMessages(items => items.map(item => item.commandId === acceptedId ? { ...item, status: "sent" } : item));
       } else if (message.type === "memory.snapshot" || message.type === "memory.updated") {
-        setMemoryItems(message.payload?.items || []);
-        setMemoryLoading(false);
+        if (!finishMemoryRequest(message.command_id)) return;
+        setMemoryItems(Array.isArray(message.payload?.items) ? message.payload.items : []);
+        setMemoryLoaded(true);
         setMemoryError(null);
+      } else if (message.type === "memory.error") {
+        finishMemoryRequest(message.command_id);
+        setMemoryError(message.payload?.message || "Não foi possível consultar a memória.");
       } else if (message.type === "chat.failed") {
         setRuntimeBusy(false);
         const failure = message.payload?.message || "Falha ao responder. Tente novamente.";
         const failureId = "chat-error-" + (message.command_id || crypto.randomUUID());
-        setChatMessages(items => [...items, { id: failureId, role: "assistant" as const, text: failure, createdAt: new Date().toISOString() }].slice(-100));
+        setChatMessages(items => [...items, { id: failureId, role: "assistant" as const, text: failure, createdAt: new Date().toISOString(), status: "failed" as const }].slice(-100));
         setRuntimeError(null);
-        setRuntimeEvents(items => [...items, { id: failureId, type: "chat.failed", message: failure }].slice(-100));
+        setRuntimeEvents(items => [...items, { id: failureId, type: "chat.failed", message: failure, data: { failure_diagnostic: message.payload?.failure_diagnostic } }].slice(-100));
       } else if (message.type === "assistant.response") {
         const responseText = message.payload?.message || "Não consegui formular uma resposta para essa mensagem.";
         const responseId = "chat-" + (message.command_id || crypto.randomUUID());
@@ -924,13 +1052,23 @@ function App() {
         setPendingApproval(null);
         setRuntimeTasks(items => items.map(task => task.status === "Aguardando aprovação" ? { ...task, status: "Decisão enviada" } : task));
       } else if (message.type === "runtime.error" || message.type === "command.rejected") {
+        const rejection = message.message || message.reason || "Falha de comunicação com o runtime.";
         if (message.type === "command.rejected") {
           if (message.command_id === approvalCommandId.current) {
             approvalCommandId.current = null;
             setApprovalSubmitting(false);
-          } else setRuntimeBusy(false);
+          } else if (message.command_id === memoryCommandId.current) {
+            finishMemoryRequest(message.command_id);
+            setMemoryError(rejection);
+          } else {
+            const deletedTask = [...pendingTaskDeleteCommands.current.entries()].find(([, id]) => id === message.command_id);
+            if (deletedTask) {
+              pendingTaskDeleteCommands.current.delete(deletedTask[0]);
+              setDeletingTaskIds(items => items.filter(id => id !== deletedTask[0]));
+              setRuntimeError("A exclusão da tarefa foi rejeitada: " + rejection);
+            } else setRuntimeBusy(false);
+          }
         }
-        const rejection = message.message || message.reason || "Falha de comunicação com o runtime.";
         if (message.type === "command.rejected" && message.command_id === pendingInstructionCommandId.current) {
           const rejectedId = pendingInstructionCommandId.current;
           pendingInstructionCommandId.current = null;
@@ -1217,18 +1355,24 @@ function App() {
 
   function openNewSkillForm() {
     setSkillEditingId(null);
+    setSkillEditingReadOnly(false);
     setSkillForm({ id: "", name: "", description: "", tags: "", dependencies: "", instructions: "" });
     setSkillFormOpen(true);
   }
 
   function openEditSkillForm(skill: typeof skillItems[number]) {
     setSkillEditingId(skill.id);
+    setSkillEditingReadOnly(skill.editable === false || skill.source === "builtin");
     setSkillForm({ id: skill.id, name: skill.name, description: skill.description, tags: skill.tags.join(", "), dependencies: skill.dependencies.join(", "), instructions: "" });
     setSkillFormOpen(true);
     sendSkillCommand("skills.body", { id: skill.id });
   }
 
   function saveSkillForm() {
+    if (skillEditingReadOnly) {
+      setSkillsError("Skills nativas são somente leitura.");
+      return;
+    }
     const id = skillEditingId || skillForm.id.trim();
     if (!id || !skillForm.name.trim() || !skillForm.instructions.trim()) {
       setSkillsError("Preencha o identificador, nome e instruções da Skill.");
@@ -1930,11 +2074,11 @@ function App() {
         setRuntimeError(null);
         return;
       }
-      const explicitAction = /\b(crie|criar|implemente|implementar|corrija|corrigir|altere|alterar|modifique|modificar|execute|executar|rode|rodar|instale|instalar|remova|remover|adicione|adicionar|atualize|atualizar|refatore|refatorar|gere|gerar|escreva|escrever|construa|construir|desenvolva|desenvolver|configure|configurar|delete|build|run|implement|fix|create|update)\b/.test(normalizedInstruction);
+      const explicitAction = /\b(crie|criar|implemente|implementar|corrija|corrigir|altere|alterar|modifique|modificar|substitua|substituir|substituicao|edite|editar|reescreva|reescrever|troque|trocar|faca|fazer|execute|executar|rode|rodar|instale|instalar|remova|remover|adicione|adicionar|atualize|atualizar|refatore|refatorar|gere|gerar|escreva|escrever|construa|construir|desenvolva|desenvolver|configure|configurar|delete|build|run|implement|fix|create|update)\b/.test(normalizedInstruction);
       const explicitPlanExecution = /\b(use|siga|continue|implemente|execute|comece|inicie|fa[cç]a a cria[cç][aã]o|construa|desenvolva)\b/.test(normalizedInstruction) && /\b(plano|planejamento|jogo|projeto|implementa[cç][aã]o)\b/.test(normalizedInstruction);
       const asksHow = /^(como|por que|porque|o que|qual|quais|explique|me explique|analise|analisa)\b/.test(normalizedInstruction);
       const actionRequest = explicitPlanExecution || (explicitAction && !asksHow && !/\b(fazer|montar|criar) um plano\b/.test(normalizedInstruction));
-      const history = chatMessages.slice(-16).map(item => ({ role: item.role, content: item.text.slice(0, 4000) }));
+      const history = chatMessages.filter(item => item.status !== "failed" && !item.id.startsWith("chat-error-")).slice(-16).map(item => ({ role: item.role, content: item.text.slice(0, 4000) }));
       const taskHistory = [...history.slice(-15), { role: "user" as const, content: instruction.slice(0, 4000) }];
       await invoke("send_runtime_command", { message: actionRequest ? {
         type: "task.submit", schema_version: 1, command_id: commandId,
@@ -1958,63 +2102,87 @@ function App() {
     }
   }
 
+  function startMemoryRequest(commandId: string) {
+    memoryCommandId.current = commandId;
+    if (memoryRequestTimer.current) window.clearTimeout(memoryRequestTimer.current);
+    memoryRequestTimer.current = window.setTimeout(() => {
+      if (memoryCommandId.current !== commandId) return;
+      memoryCommandId.current = null;
+      memoryRequestTimer.current = null;
+      setMemoryLoading(false);
+      setMemoryError("O Core não respondeu à solicitação de memória em 12 segundos. Verifique a conexão e tente atualizar.");
+    }, 12000);
+    setMemoryLoading(true);
+    setMemoryError(null);
+  }
+
+  function finishMemoryRequest(commandId?: string) {
+    if (commandId && memoryCommandId.current && commandId !== memoryCommandId.current) return false;
+    memoryCommandId.current = null;
+    if (memoryRequestTimer.current) window.clearTimeout(memoryRequestTimer.current);
+    memoryRequestTimer.current = null;
+    setMemoryLoading(false);
+    return true;
+  }
+
   async function loadMemory() {
     if (!projectRoot || runtimeStatus !== "online" || runtimeBusy) {
       setMemoryError("Conecte o Core e aguarde ocioso para consultar a memória.");
       return;
     }
-    setMemoryLoading(true);
-    setMemoryError(null);
+    const commandId = crypto.randomUUID();
+    startMemoryRequest(commandId);
     try {
       await invoke("send_runtime_command", { message: {
-        type: "memory.list", schema_version: 1, command_id: crypto.randomUUID(),
+        type: "memory.list", schema_version: 1, command_id: commandId,
         payload: { project_root: projectRoot }
       }});
     } catch (error) {
-      setMemoryLoading(false);
+      finishMemoryRequest(commandId);
       setMemoryError(String(error));
     }
   }
 
   async function forgetMemory(memoryId: string) {
     if (!projectRoot || runtimeStatus !== "online" || runtimeBusy) return;
-    setMemoryLoading(true);
-    setMemoryError(null);
+    const commandId = crypto.randomUUID();
+    startMemoryRequest(commandId);
     try {
       await invoke("send_runtime_command", { message: {
-        type: "memory.forget", schema_version: 1, command_id: crypto.randomUUID(),
+        type: "memory.forget", schema_version: 1, command_id: commandId,
         payload: { project_root: projectRoot, memory_id: memoryId }
       }});
     } catch (error) {
-      setMemoryLoading(false);
+      finishMemoryRequest(commandId);
       setMemoryError(String(error));
     }
   }
 
   async function removeTask(task: { id: string; executionId: string; title: string }) {
-    if (runtimeStatus !== "online" || ["Em execução", "Validando", "Retomando", "Recebida", "Aguardando aprovação", "Decisão enviada"].includes(
+    if (!projectRoot || runtimeStatus !== "online" || pendingTaskDeleteCommands.current.has(task.id) || ["Em execução", "Validando", "Retomando", "Recebida", "Aguardando aprovação", "Decisão enviada"].includes(
       runtimeTasks.find(item => item.executionId === task.executionId)?.status || ""
     )) return;
-    const removed = runtimeTasks.find(item => item.id === task.id);
-    // Remove immediately from the visible panel; Core deletion remains authoritative.
-    setRuntimeTasks(items => items.filter(item => item.id !== task.id));
+    const commandId = crypto.randomUUID();
+    pendingTaskDeleteCommands.current.set(task.id, commandId);
+    setDeletingTaskIds(items => items.includes(task.id) ? items : [...items, task.id]);
     try {
       await invoke("send_runtime_command", { message: {
-        type: "task.delete", schema_version: 1, command_id: crypto.randomUUID(),
+        type: "task.delete", schema_version: 1, command_id: commandId,
         payload: { task_id: task.id, project_root: projectRoot }
       }});
     } catch (error) {
-      if (removed) setRuntimeTasks(items => items.some(item => item.id === removed.id) ? items : [...items, removed].slice(-50));
-      setRuntimeError("Não foi possível excluir a tarefa: " + String(error));
+      pendingTaskDeleteCommands.current.delete(task.id);
+      setDeletingTaskIds(items => items.filter(id => id !== task.id));
+      setRuntimeError("Não foi possível solicitar a exclusão da tarefa: " + String(error));
     }
   }
 
-  async function resumeTask(task: { id: string; title: string }) {
+  async function resumeTask(task: { id: string; title: string }, specialistReassignment?: { subtask_id: string; role: string; approved: true }) {
     if (!projectRoot || runtimeStatus !== "online" || runtimeBusy) return;
     try {
       await invoke("send_runtime_command", { message: {
         type: "task.resume", schema_version: 1, command_id: crypto.randomUUID(),
-        payload: { task_id: task.id, project_root: projectRoot }
+        payload: { task_id: task.id, project_root: projectRoot, ...(specialistReassignment ? { specialist_reassignment: specialistReassignment } : {}) }
       }});
       setRuntimeBusy(true);
       setRuntimeError(null);
@@ -2047,7 +2215,7 @@ function App() {
       <header className="titlebar">
         <div className="brand"><div className="brand-mark"><Zap size={15} /></div><span>KARDEC<span className="brand-light">AGENT</span></span></div>
         <span className="workspace-label">Studio <span className="muted">/</span> {projectRoot ? projectRoot.split(/[\\\\/]/).filter(Boolean).pop() : "Workspace"}</span>
-        <div className="titlebar-actions"><button onClick={() => void openProject()} title="Abrir outro projeto"><FolderOpen size={14}/> Abrir</button><button onClick={() => void createNewProject()} title="Criar novo projeto"><FolderPlus size={14}/> Novo projeto</button><button onClick={() => void saveAllFiles()} disabled={!projectRoot || !openTabs.some(tab => tab.dirty)} title="Salvar todos os arquivos"><Save size={14}/> Salvar tudo</button></div><div className="titlebar-right"><button className="pane-toggle" onClick={() => setLeftPaneCollapsed(value => !value)}>{leftPaneCollapsed ? "Mostrar navegação" : "Recolher navegação"}</button><button className="pane-toggle" onClick={() => setAgentPaneCollapsed(value => !value)}>{agentPaneCollapsed ? "Mostrar agente" : "Recolher agente"}</button><span className="connection"><span /> {runtimeStatus === "online" ? "Core conectado" : runtimeStatus === "connecting" ? "Conectando ao core..." : "Core desconectado"}</span><span className="avatar">KA</span></div>
+        <div className="titlebar-actions"><button onClick={() => void openProject()} title="Abrir outro projeto"><FolderOpen size={14}/> Abrir</button><button onClick={() => void createNewProject()} title="Criar novo projeto"><FolderPlus size={14}/> Novo projeto</button><button onClick={() => void saveAllFiles()} disabled={!projectRoot || !openTabs.some(tab => tab.dirty)} title="Salvar todos os arquivos"><Save size={14}/> Salvar tudo</button></div><div className="titlebar-right"><button className="pane-toggle" onClick={() => setLeftPaneCollapsed(value => !value)}>{leftPaneCollapsed ? "Mostrar navegação" : "Recolher navegação"}</button><button className="pane-toggle" onClick={() => setAgentPaneCollapsed(value => !value)}>{agentPaneCollapsed ? "Mostrar agente" : "Recolher agente"}</button><span className="connection"><span /> {runtimeStatus === "online" ? (modelAvailability === "checking" ? "Core conectado · verificando modelo" : modelAvailability === "available" ? "Core conectado · modelo instalado" : modelAvailability === "unavailable" ? "Core conectado · Ollama/modelo indisponível" : "Core conectado") : runtimeStatus === "connecting" ? "Conectando ao core..." : "Core desconectado"}</span><span className="avatar">KA</span></div>
       </header>
 
       <div className={`work-area ${leftPaneCollapsed ? "left-pane-collapsed" : ""} ${agentPaneCollapsed ? "agent-pane-collapsed" : ""}`}>
@@ -2089,9 +2257,9 @@ function App() {
               {recentProjects.length ? recentProjects.map(project => <button key={project.path} className={projectRoot === project.path ? "project-recent-item selected" : "project-recent-item"} onClick={() => void activateProject(project.path)}><Folder size={14}/><span><strong>{project.name}</strong><small>{project.path}</small></span></button>) : <div className="empty-state"><FolderOpen/><strong>Nenhum projeto recente</strong><small>Abra ou crie um projeto para começar.</small></div>}
             </div>
           ) : activeNav === "tasks" ? (
-            <div className="task-sidebar">{runtimeTasks.length ? runtimeTasks.slice().reverse().map(task => { const removable = !["Em execução", "Validando", "Retomando", "Recebida", "Aguardando aprovação", "Decisão enviada"].includes(task.status); return <div className="task-mini" key={task.executionId}><CircleDot className={task.status === "Em execução" || task.status === "Validando" || task.status === "Retomando" ? "active" : task.status === "Concluída" || task.status === "Verificada" ? "done" : task.status === "Falhou" || task.status === "Recuperável" ? "failed" : "queued"}/><div className="task-mini-content"><strong>{task.title}</strong><small>{task.id.slice(0, 8)} · {task.status}</small>{task.recoverable && <button className="task-resume-button" disabled={runtimeBusy || runtimeStatus !== "online"} onClick={() => resumeTask(task)}><GitBranch size={12}/> Retomar tarefa</button>}</div>{removable && <button className="task-remove-button" title="Remover do histórico (não apaga arquivos)" aria-label={"Remover tarefa " + task.title + " do histórico"} onClick={() => void removeTask(task)}><X size={13}/></button>}</div>; }) : <div className="empty-state"><ListTodo/><strong>Nenhuma tarefa recebida</strong><small>Envie uma instrução ao gestor na área Agent.</small></div>}</div>
+            <div className="task-sidebar">{runtimeTasks.length ? runtimeTasks.slice().reverse().map(task => { const removable = !["Em execução", "Validando", "Retomando", "Recebida", "Aguardando aprovação", "Decisão enviada"].includes(task.status); return <div className="task-mini" key={task.executionId}><CircleDot className={task.status === "Em execução" || task.status === "Validando" || task.status === "Retomando" ? "active" : task.status === "Concluída" || task.status === "Verificada" ? "done" : task.status === "Falhou" || task.status === "Recuperável" ? "failed" : "queued"}/><div className="task-mini-content"><strong>{task.title}</strong><small>{task.id.slice(0, 8)} · {task.status}</small>{task.recoverable && <button className="task-resume-button" disabled={runtimeBusy || runtimeStatus !== "online"} onClick={() => resumeTask(task)}><GitBranch size={12}/> Retomar tarefa</button>}</div>{removable && <button className="task-remove-button" disabled={deletingTaskIds.includes(task.id)} title={deletingTaskIds.includes(task.id) ? "Aguardando confirmação do Core" : "Remover do histórico (não apaga arquivos)"} aria-label={"Remover tarefa " + task.title + " do histórico"} onClick={() => void removeTask(task)}>{deletingTaskIds.includes(task.id) ? <RefreshCw size={13} className="spin"/> : <X size={13}/>}</button>}</div>; }) : <div className="empty-state"><ListTodo/><strong>Nenhuma tarefa recebida</strong><small>Envie uma instrução ao gestor na área Agent.</small></div>}</div>
           ) : activeNav === "skills" ? (
-            <div className="skill-sidebar"><button className="project-sidebar-action" onClick={openNewSkillForm}><Plus size={14}/> Nova Skill</button><div className="project-sidebar-heading">Catálogo · {skillItems.length}</div>{skillItems.map(skill => <button key={skill.id} className="skill-sidebar-item" onClick={() => openEditSkillForm(skill)}><WandSparkles size={14}/><span><strong>{skill.name}</strong><small>{skill.id}</small></span><i className={skillApprovedIds.includes(skill.id) ? "enabled" : ""}/></button>)}</div>
+            <div className="skill-sidebar"><button className="project-sidebar-action" onClick={openNewSkillForm}><Plus size={14}/> Nova Skill</button><div className="project-sidebar-heading">Catálogo · {skillItems.length}</div>{skillItems.map(skill => <button key={skill.id} className="skill-sidebar-item" onClick={() => openEditSkillForm(skill)}><WandSparkles size={14}/><span><strong>{skill.name}</strong><small>{skill.source === "builtin" ? "Nativa · " : ""}{skill.id}</small></span><i className={skillApprovedIds.includes(skill.id) ? "enabled" : ""}/></button>)}</div>
           ) : activeNav === "approvals" ? (<>{pendingApproval ? <div className="approval-sidebar-card"><ShieldCheck/><strong>Aprovação pendente</strong><small>{pendingApproval.kind === "high_risk" ? "Confirmação adicional de alto risco" : pendingApproval.kind === "model_switch" ? "Troca de modelo aguardando sua decisão" : "Plano aguardando sua decisão"}</small><span>Risco: {pendingApproval.risk}</span></div> : null}{approvalHistory.length ? <div className="approval-history"><strong>Histórico de aprovações</strong>{approvalHistory.slice().reverse().map(item => <article key={item.approvalId}><span>{item.kind === "high_risk" ? "Alto risco" : item.kind === "model_switch" ? "Troca de modelo" : "Plano"}</span><small>{item.status} · risco {item.risk}</small><p>{item.summary}</p></article>)}</div> : !pendingApproval ? <div className="empty-state"><ShieldCheck/><strong>Nenhuma aprovação registrada</strong><small>Solicitações do gestor aparecerão aqui.</small></div> : null}</>) :
           <div className="empty-state"><Bot/><strong>Agent Workspace</strong><small>Conecte o core para iniciar tarefas.</small></div>}
         </aside>}
@@ -2111,7 +2279,7 @@ function App() {
             </div>
           ) : activeNav === "skills" ? (
             <div className="skills-manager">
-              <div className="process-toolbar"><div><span className="eyebrow">BIBLIOTECA DO PROJETO</span><h2>Gerenciador de Skills</h2><p>Crie, revise e autorize habilidades que orientam o agente. Skills não executam código nem concedem permissões.</p></div><div className="skills-toolbar-actions"><button onClick={() => sendSkillCommand("skills.list")} disabled={skillsLoading || runtimeStatus !== "online"}><RefreshCw size={14}/> Atualizar</button><button onClick={() => sendSkillCommand("skills.learning.report")} disabled={skillsLoading || runtimeStatus !== "online"}><Activity size={14}/> Analisar uso</button><button onClick={openNewSkillForm} disabled={!projectRoot}><Plus size={14}/> Nova Skill</button></div></div>
+              <div className="process-toolbar"><div><span className="eyebrow">BIBLIOTECA NATIVA + PROJETO</span><h2>Gerenciador de Skills</h2><p>Explore Skills nativas incluídas na IDE e crie Skills do projeto. Todas exigem autorização explícita e não concedem permissões.</p></div><div className="skills-toolbar-actions"><button onClick={() => sendSkillCommand("skills.list")} disabled={skillsLoading || runtimeStatus !== "online"}><RefreshCw size={14}/> Atualizar</button><button onClick={() => sendSkillCommand("skills.learning.report")} disabled={skillsLoading || runtimeStatus !== "online"}><Activity size={14}/> Analisar uso</button><button onClick={openNewSkillForm} disabled={!projectRoot}><Plus size={14}/> Nova Skill</button></div></div>
               <section className="skill-marketplace">
                 <div className="skill-marketplace-heading"><div><span className="eyebrow">CATÁLOGO EXTERNO</span><h3>Marketplace de Skills</h3><p>Visualize uma Skill pública do GitHub antes de importar. Nenhum código do repositório é executado.</p></div><WandSparkles size={22}/></div>
                 <div className="skill-marketplace-search"><input aria-label="URL pública da Skill no GitHub" value={skillImportUrl} onChange={event => setSkillImportUrl(event.target.value)} placeholder="https://github.com/owner/repo/tree/main/skills/python-testing"/><button onClick={() => sendSkillCommand("skills.import.preview", { source_url: skillImportUrl.trim() })} disabled={skillsLoading || !skillImportUrl.trim() || runtimeStatus !== "online"}><Search size={14}/> Visualizar</button></div>
@@ -2168,29 +2336,29 @@ function App() {
               </section>}
               <div className="skills-manager-grid">
                 {skillItems.map(skill => <article className="skill-card" key={skill.id}>
-                  <div className="skill-card-heading"><div className="skill-card-icon"><WandSparkles size={17}/></div><span className={skillApprovedIds.includes(skill.id) ? "skill-state active" : "skill-state"}>{skillApprovedIds.includes(skill.id) ? "AUTORIZADA NESTA SESSÃO" : "NÃO AUTORIZADA"}</span></div>
+                  <div className="skill-card-heading"><div className="skill-card-icon"><WandSparkles size={17}/></div><span className={skill.source === "builtin" ? "skill-state" : (skillApprovedIds.includes(skill.id) ? "skill-state active" : "skill-state")}>{skill.source === "builtin" ? "SKILL NATIVA" : (skillApprovedIds.includes(skill.id) ? "AUTORIZADA NESTA SESSÃO" : "NÃO AUTORIZADA")}</span></div>
                   <h3>{skill.name}</h3><p>{skill.description || "Sem descrição."}</p>
                   <div className="skill-card-meta"><span>v{skill.version}</span><span>{skill.tags.length} tags</span><span>{skill.dependencies.length} dependências</span></div>
                   <div className="skill-tags">{skill.tags.map(tag => <span key={tag}>{tag}</span>)}</div>
                   <div className="skill-card-actions">
-                    <button onClick={() => openEditSkillForm(skill)}>Editar</button>
+                    <button onClick={() => openEditSkillForm(skill)}>{skill.editable === false || skill.source === "builtin" ? "Visualizar" : "Editar"}</button>
                     <button onClick={() => { const enabled = !skillApprovedIds.includes(skill.id); if (window.confirm((enabled ? "Autorizar" : "Revogar autorização de") + " " + skill.name + (enabled ? " e suas dependências para uso nas tarefas desta sessão?" : " e suas dependências?"))) sendSkillCommand("skills.activation.set", { id: skill.id, enabled }); }}>{skillApprovedIds.includes(skill.id) ? "Revogar" : "Autorizar"}</button>
-                    <button className="danger" onClick={() => { if (window.confirm("Excluir permanentemente a Skill " + skill.name + "?")) sendSkillCommand("skills.delete", { id: skill.id }); }}>Excluir</button>
+                    {skill.editable === false || skill.source === "builtin" ? null : <button className="danger" onClick={() => { if (window.confirm("Excluir permanentemente a Skill " + skill.name + "?")) sendSkillCommand("skills.delete", { id: skill.id }); }}>Excluir</button>}
                   </div>
                 </article>)}
                 {!skillItems.length && !skillsLoading && <div className="skills-empty"><WandSparkles size={26}/><strong>Nenhuma Skill cadastrada</strong><p>Crie a primeira habilidade para ensinar ao agente um fluxo especializado.</p><button onClick={openNewSkillForm} disabled={!projectRoot}>Criar primeira Skill</button></div>}
               </div>
               {skillFormOpen && <section className="skill-editor">
-                <div className="process-section-title"><strong>{skillEditingId ? "Editar Skill" : "Criar Skill"}</strong><button onClick={() => setSkillFormOpen(false)}><X size={14}/> Fechar</button></div>
+                <div className="process-section-title"><strong>{skillEditingReadOnly ? "Visualizar Skill nativa" : skillEditingId ? "Editar Skill" : "Criar Skill"}</strong><button onClick={() => setSkillFormOpen(false)}><X size={14}/> Fechar</button></div>
                 <div className="skill-form-grid">
-                  <label>Identificador<input value={skillForm.id} disabled={!!skillEditingId} placeholder="python-testing" onChange={event => setSkillForm(value => ({ ...value, id: event.target.value }))}/></label>
-                  <label>Nome<input value={skillForm.name} placeholder="Testes Python" onChange={event => setSkillForm(value => ({ ...value, name: event.target.value }))}/></label>
-                  <label className="wide">Descrição<input value={skillForm.description} placeholder="Quando esta Skill deve ser utilizada" onChange={event => setSkillForm(value => ({ ...value, description: event.target.value }))}/></label>
-                  <label>Tags<input value={skillForm.tags} placeholder="python, testes, pytest" onChange={event => setSkillForm(value => ({ ...value, tags: event.target.value }))}/></label>
-                  <label>Dependências<input value={skillForm.dependencies} placeholder="base-python, qa" onChange={event => setSkillForm(value => ({ ...value, dependencies: event.target.value }))}/></label>
-                  <label className="wide">Instruções (SKILL.md)<textarea rows={10} value={skillForm.instructions} placeholder="Descreva o fluxo, boas práticas, critérios de qualidade e limitações..." onChange={event => setSkillForm(value => ({ ...value, instructions: event.target.value }))}/></label>
+                  <label>Identificador<input value={skillForm.id} disabled={!!skillEditingId || skillEditingReadOnly} placeholder="python-testing" onChange={event => setSkillForm(value => ({ ...value, id: event.target.value }))}/></label>
+                  <label>Nome<input value={skillForm.name} disabled={skillEditingReadOnly} placeholder="Testes Python" onChange={event => setSkillForm(value => ({ ...value, name: event.target.value }))}/></label>
+                  <label className="wide">Descrição<input value={skillForm.description} disabled={skillEditingReadOnly} placeholder="Quando esta Skill deve ser utilizada" onChange={event => setSkillForm(value => ({ ...value, description: event.target.value }))}/></label>
+                  <label>Tags<input value={skillForm.tags} disabled={skillEditingReadOnly} placeholder="python, testes, pytest" onChange={event => setSkillForm(value => ({ ...value, tags: event.target.value }))}/></label>
+                  <label>Dependências<input value={skillForm.dependencies} disabled={skillEditingReadOnly} placeholder="base-python, qa" onChange={event => setSkillForm(value => ({ ...value, dependencies: event.target.value }))}/></label>
+                  <label className="wide">Instruções (SKILL.md)<textarea rows={10} value={skillForm.instructions} readOnly={skillEditingReadOnly} placeholder="Descreva o fluxo, boas práticas, critérios de qualidade e limitações..." onChange={event => setSkillForm(value => ({ ...value, instructions: event.target.value }))}/></label>
                 </div>
-                <div className="skill-editor-actions"><small>A autorização vale apenas nesta sessão do Core. O conteúdo é referência não confiável.</small><button onClick={saveSkillForm} disabled={skillsLoading}>Salvar Skill</button></div>
+                <div className="skill-editor-actions"><small>{skillEditingReadOnly ? "Skill incluída na IDE · somente leitura · requer autorização explícita para uso." : "A autorização vale apenas nesta sessão do Core. O conteúdo é referência não confiável."}</small>{skillEditingReadOnly ? null : <button onClick={saveSkillForm} disabled={skillsLoading}>Salvar Skill</button>}</div>
               </section>}
             </div>
           ) : activeNav === "agent" ? (
@@ -2209,7 +2377,7 @@ function App() {
               {runtimeError && <div className="manager-runtime-error" role="alert">{runtimeError}</div>}
               <section className="manager-event-list">
                 <div className="process-section-title"><strong>Atividade do gestor</strong><span>{filteredEvents.length}/{runtimeEvents.length} eventos</span></div><input className="event-search" aria-label="Filtrar eventos" placeholder="Filtrar por tipo ou mensagem..." value={eventSearch} onChange={event => setEventSearch(event.target.value)} />
-                {runtimeEvents.length === 0 ? <p className="manager-no-events">As instruções recebidas e as atualizações do core aparecerão aqui.</p> : filteredEvents.slice().reverse().map(item => <div className="manager-event" key={item.id}><span>{item.type}</span><p>{item.message}</p></div>)}
+                {runtimeEvents.length === 0 ? <p className="manager-no-events">As instruções recebidas e as atualizações do core aparecerão aqui.</p> : filteredEvents.slice().reverse().map(item => <div className="manager-event" key={item.id}><span>{item.type}</span><p>{item.message}</p>{runtimeFailureDiagnostic(item) && <div className="manager-event-recovery"><strong>{runtimeFailureDiagnostic(item)!.category}</strong><small>{runtimeFailureDiagnostic(item)!.strategy}</small><p>{runtimeFailureDiagnostic(item)!.guidance}</p></div>}</div>)}
               </section>
               <div className="manager-inbox-note"><ShieldCheck size={15}/> Conversas são somente leitura; alterações no projeto exigem aprovação do plano.</div>
             </div>
@@ -2217,9 +2385,35 @@ function App() {
             <div className="activity-dashboard">
               <div className="process-toolbar"><div><span className="eyebrow">MONITORAMENTO AO VIVO</span><h2>Central de atividade</h2><p>Acompanhe o que o KardecAgent está fazendo e veja as operações reais do Core.</p></div><span className={"activity-live-state " + (runtimeBusy ? "is-running" : "is-idle")}><i />{runtimeBusy ? "EXECUTANDO" : runtimeStatus === "online" ? "CORE OCIOSO" : "CORE OFFLINE"}</span></div>
               <section className="activity-hero"><div className={"activity-orb " + (runtimeBusy ? "is-running" : "")}><Activity size={27}/><span/></div><div className="activity-hero-copy"><span className="eyebrow">AÇÃO ATUAL</span><strong>{runtimeBusy ? (runtimeActivity || "Processando tarefa") : runtimeStatus === "online" ? "Aguardando uma nova instrução" : "Conecte o Core para iniciar"}</strong><small>{runtimeTasks.filter(task => ["Em execução","Validando","Retomando","Aguardando aprovação"].includes(task.status)).length} tarefa(s) ativa(s) · {runtimeEvents.length} eventos registrados nesta sessão</small></div></section>
-              <div className="activity-metric-grid"><article><span>CHAMADAS AO MODELO</span><strong>{runtimeEvents.filter(event => event.type === "model_request_started").length}</strong><small>{modelResponseEvents.length} respostas observadas</small></article><article><span>TOKENS (ENTRADA / SAÍDA)</span><strong>{formatTelemetryCount(modelInputTokens)} / {formatTelemetryCount(modelOutputTokens)}</strong><small>Entrada em {knownInputTokenResponses}/{modelResponseEvents.length} respostas · saída em {knownOutputTokenResponses}/{modelResponseEvents.length}</small></article><article><span>LATÊNCIA LLM</span><strong>{formatTelemetryDuration(modelLatencySeconds)}</strong><small>Tempo medido no executor</small></article><article><span>LATÊNCIA DO PROVEDOR</span><strong>{formatTelemetryDuration(providerLatencySeconds)}</strong><small>Informada pelo provedor</small></article><article><span>FERRAMENTAS</span><strong>{toolFinishedEvents.length}</strong><small>{formatTelemetryDuration(toolLatencySeconds)} de execução</small></article><article><span>CPU / MEMÓRIA</span><strong>{formatTelemetryDuration(processCpuSeconds)} / {formatTelemetryBytes(processMemoryBytes)}</strong><small>{processMemoryKind === "peak_rss" ? "Pico RSS do processo" : processMemoryKind === "working_set" ? "Working set atual" : "Memória indisponível"}</small></article><article><span>ETAPAS CONCLUÍDAS</span><strong>{runtimePlanSteps.filter(step => step.status === "completed").length}/{runtimePlanSteps.length}</strong><small>Plano atual</small></article></div>
-              <section className="activity-timeline"><div className="process-section-title"><strong>Linha do tempo</strong><span>{filteredEvents.length} eventos · mais recentes primeiro</span></div><input className="event-search" aria-label="Filtrar atividade" placeholder="Filtrar eventos, ferramentas ou mensagens..." value={eventSearch} onChange={event => setEventSearch(event.target.value)} />
-                {filteredEvents.length ? filteredEvents.slice().reverse().map((item,index) => <article className="activity-timeline-item" key={item.id}><span className={"activity-event-marker " + (index === 0 && runtimeBusy ? "pulse" : "")}><i/></span><div className="activity-event-body"><div><strong>{item.message || item.type}</strong><time>{item.timestamp && !Number.isNaN(Date.parse(item.timestamp)) ? new Date(item.timestamp).toLocaleString("pt-BR") : "Agora"}</time></div><small>{item.type.replaceAll("_"," ")}</small>{runtimeEventDetails(item.data).length > 0 && <p>{runtimeEventDetails(item.data).slice(0,4).join(" · ")}</p>}</div></article>) : <div className="activity-empty"><Activity size={25}/><strong>Nenhuma atividade registrada</strong><p>As etapas e operações aparecerão aqui quando o Core receber uma instrução.</p></div>}
+              {runtimeSpecialistActivity(runtimeEvents).length > 0 && <section className="specialist-activity-panel">
+                <div className="process-section-title"><strong><GitFork size={15}/> Equipe de especialistas</strong><span>{runtimeSpecialistActivity(runtimeEvents).length} handoff(s) observados · somente leitura</span></div>
+                <p className="task-telemetry-intro">Acompanhe os handoffs registrados pelo Core. Recomendações de reatribuição são consultivas e não alteram a execução automaticamente.</p>
+                <div className="specialist-activity-grid">
+                  {runtimeSpecialistActivity(runtimeEvents).map(item => <article className="specialist-activity-card" key={item.subtaskId}>
+                    <div className="specialist-activity-heading"><strong>{item.role.replaceAll("_", " ")}</strong><span>{item.status}</span></div>
+                    <small>Subtarefa {item.subtaskId}</small>
+                    {item.objective && <p>{item.objective}</p>}
+                    {item.scope.length > 0 && <div className="specialist-scope"><span>ESCOPO</span>{item.scope.map(path => <code key={path}>{path}</code>)}</div>}
+                    {item.summary && <p>{item.summary}</p>}
+                    {item.evidence.length > 0 && <details><summary>Evidências ({item.evidence.length})</summary><ul>{item.evidence.map((evidence, index) => <li key={index}>{evidence}</li>)}</ul></details>}
+                    {item.recommendation && <div className="specialist-recommendation"><strong>Especialista sugerido: {item.recommendation.suggested_role}</strong><small>Categoria: {item.recommendation.failure_category} · aprovação necessária: {item.recommendation.requires_user_approval ? "sim" : "não"}</small><p>{item.recommendation.reason}</p></div>}
+                    {item.recommendation && item.recommendation.requires_user_approval && item.taskId && runtimeTasks.some(task => task.id === item.taskId && task.recoverable) && <button className="specialist-reassign-button" disabled={runtimeBusy || runtimeStatus !== "online"} onClick={() => {
+                      const task = runtimeTasks.find(candidate => candidate.id === item.taskId);
+                      if (task) void resumeTask(
+                        { id: task.id, title: task.title },
+                        { subtask_id: item.subtaskId, role: item.recommendation!.suggested_role, approved: true }
+                      );
+                    }}>Aprovar reatribuição para {item.recommendation.suggested_role} e retomar</button>}
+                    {item.timestamp && <time>{new Date(item.timestamp).toLocaleString("pt-BR")}</time>}
+                  </article>)}
+                </div>
+              </section>}
+              <div className="activity-metric-grid"><article><span>CHAMADAS AO MODELO</span><strong>{runtimeEvents.filter(event => event.type === "model_request_started").length}</strong><small>{modelResponseEvents.length} respostas observadas</small></article><article><span>TOKENS (ENTRADA / SAÍDA)</span><strong>{formatTelemetryCount(modelInputTokens)} / {formatTelemetryCount(modelOutputTokens)}</strong><small>Entrada em {knownInputTokenResponses}/{modelResponseEvents.length} respostas · saída em {knownOutputTokenResponses}/{modelResponseEvents.length}</small></article><article><span>LATÊNCIA LLM</span><strong>{formatTelemetryDuration(modelLatencySeconds)}</strong><small>Tempo medido no executor</small></article><article><span>LATÊNCIA DO PROVEDOR</span><strong>{formatTelemetryDuration(providerLatencySeconds)}</strong><small>Informada pelo provedor</small></article><article><span>FERRAMENTAS</span><strong>{toolFinishedEvents.length}</strong><small>{formatTelemetryDuration(toolLatencySeconds)} de execução</small></article><article><span>CPU / MEMÓRIA</span><strong>{formatTelemetryDuration(processCpuSeconds)} / {formatTelemetryBytes(processMemoryBytes)}</strong><small>{processMemoryKind === "peak_rss" ? "Pico RSS do processo" : processMemoryKind === "working_set" ? "Working set atual" : "Memória indisponível"}</small></article><article><span>ETAPAS CONCLUÍDAS</span><strong>{runtimePlanSteps.filter(step => step.status === "completed").length}/{runtimePlanSteps.length}</strong><small>Plano atual</small></article><article><span>ALERTAS / FALHAS</span><strong>{activityFailureCount}</strong><small>Eventos de erro e bloqueio observados</small></article><article><span>EVENTOS DE ARQUIVOS</span><strong>{activityFileCount}</strong><small>Operações e alterações registradas</small></article><article><span>APROVAÇÕES</span><strong>{activityApprovalCount}</strong><small>Solicitações e decisões observadas</small></article></div>
+              <section className="activity-timeline"><div className="process-section-title"><strong>Linha do tempo</strong><span>{activityFilteredEvents.length} de {runtimeEvents.length} eventos · mais recentes primeiro</span></div><input className="event-search" aria-label="Filtrar atividade" placeholder="Filtrar eventos, ferramentas ou mensagens..." value={eventSearch} onChange={event => setEventSearch(event.target.value)} />
+                <div className="activity-filter-bar" role="group" aria-label="Filtrar categoria de atividade">
+                  {([{id:"all",label:"Tudo"},{id:"model",label:"Modelos"},{id:"tools",label:"Ferramentas"},{id:"files",label:"Arquivos"},{id:"tasks",label:"Tarefas"},{id:"alerts",label:"Alertas"}] as const).map(filter => <button key={filter.id} type="button" className={activityFilter === filter.id ? "activity-filter active" : "activity-filter"} onClick={() => setActivityFilter(filter.id)}>{filter.label}{filter.id === "alerts" && activityFailureCount > 0 ? <i>{activityFailureCount}</i> : null}</button>)}
+                </div>
+                {activityFilteredEvents.length ? activityFilteredEvents.slice().reverse().map((item,index) => <article className="activity-timeline-item" key={item.id}><span className={"activity-event-marker " + (index === 0 && runtimeBusy ? "pulse" : "")}><i/></span><div className="activity-event-body"><div><strong>{item.message || item.type}</strong><time>{item.timestamp && !Number.isNaN(Date.parse(item.timestamp)) ? new Date(item.timestamp).toLocaleString("pt-BR") : "Agora"}</time></div><small>{item.type.replaceAll("_"," ")}</small>{runtimeEventDetails(item.data).length > 0 && <p>{runtimeEventDetails(item.data).slice(0,4).join(" · ")}</p>}</div></article>) : <div className="activity-empty"><Activity size={25}/><strong>Nenhuma atividade registrada</strong><p>As etapas e operações aparecerão aqui quando o Core receber uma instrução.</p></div>}
               </section>
             </div>
           ) : activeNav === "tasks" ? (
@@ -2344,7 +2538,7 @@ function App() {
                   if (editorCompletions.length && (event.key === "Enter" || event.key === "Tab")) { event.preventDefault(); applyEditorCompletion(editorCompletions[activeCompletionIndex]); return; }
                   if (event.key === "Escape") { setEditorCompletions([]); setCodeActions([]); setCodeActionsBusy(false); codeActionSource.current = null; codeActionRequest.current = null; return; }
                   if (event.key === "Tab") { event.preventDefault(); const target = event.currentTarget; const start = target.selectionStart; const end = target.selectionEnd; const value = target.value.slice(0, start) + "  " + target.value.slice(end); setFileContent(value); setFileDirty(true); setOpenTabs(tabs => tabs.map(tab => tab.path === openedPath ? { ...tab, content: value, dirty: true } : tab)); requestAnimationFrame(() => { target.selectionStart = target.selectionEnd = start + 2; }); }
-                }} aria-label="Editor de código" /></div>{codeActions.length > 0 && <div className="editor-completions code-actions-menu" role="listbox" aria-label="Ações rápidas de Python">{codeActions.map(action => <button key={action.id} onMouseDown={event => { event.preventDefault(); applyPythonCodeAction(action); }}><span className="completion-kind symbol">⚡</span><strong>{action.title}</strong><small>{action.code} · correção segura</small></button>)}</div>}{editorCompletions.length > 0 && <div className="editor-completions" role="listbox" aria-label="Sugestões de código">{editorCompletions.map((item, index) => <button key={item.kind + ":" + item.label} className={index === activeCompletionIndex ? "selected" : ""} role="option" aria-selected={index === activeCompletionIndex} onMouseDown={event => { event.preventDefault(); applyEditorCompletion(item); }}><span className={"completion-kind " + item.kind}>{item.kind === "keyword" ? "K" : item.kind === "symbol" ? "ƒ" : "F"}</span><strong>{item.label}</strong><small>{item.detail}</small></button>)}</div>}</div></div> : <div className="welcome"><div className="welcome-icon"><Zap size={24}/></div><h1>KardecAgent <span>Studio</span></h1><p>Seu ambiente de desenvolvimento orientado por agentes.</p><div className="welcome-actions"><button onClick={openProject}><Folder size={15}/> Abrir projeto</button><button className="secondary" onClick={() => setActiveNav("tasks")}><Plus size={15}/> Ver processos</button></div><div className="quick-grid"><div><span className="quick-label">WORKSPACE</span><strong>{projectRoot ? projectRoot.replaceAll("\\\\", "/").split("/").filter(Boolean).pop() : "Projeto local"}</strong><small>{projectRoot || "Selecione uma pasta para começar"}</small></div><div><span className="quick-label">RUNTIME</span><strong className="status-muted">{runtimeStatus === "online" ? "Conectado" : runtimeStatus === "connecting" ? "Conectando" : "Desconectado"}</strong><small>{runtimeError || (runtimeStatus === "online" ? "Gestor pronto para receber instruções" : "Abra um projeto para iniciar o core Python")}</small></div></div></div>}
+                }} aria-label="Editor de código" /></div>{codeActions.length > 0 && <div className="editor-completions code-actions-menu" role="listbox" aria-label="Ações rápidas de Python">{codeActions.map(action => <button key={action.id} onMouseDown={event => { event.preventDefault(); applyPythonCodeAction(action); }}><span className="completion-kind symbol">⚡</span><strong>{action.title}</strong><small>{action.code} · correção segura</small></button>)}</div>}{editorCompletions.length > 0 && <div className="editor-completions" role="listbox" aria-label="Sugestões de código">{editorCompletions.map((item, index) => <button key={item.kind + ":" + item.label} className={index === activeCompletionIndex ? "selected" : ""} role="option" aria-selected={index === activeCompletionIndex} onMouseDown={event => { event.preventDefault(); applyEditorCompletion(item); }}><span className={"completion-kind " + item.kind}>{item.kind === "keyword" ? "K" : item.kind === "symbol" ? "ƒ" : "F"}</span><strong>{item.label}</strong><small>{item.detail}</small></button>)}</div>}</div></div> : <div className="welcome"><div className="welcome-icon"><Zap size={24}/></div><h1>KardecAgent <span>Studio</span></h1><p>Seu ambiente de desenvolvimento orientado por agentes.</p><div className="welcome-actions"><button onClick={openProject}><Folder size={15}/> Abrir projeto</button><button className="secondary" onClick={() => setActiveNav("tasks")}><Plus size={15}/> Ver processos</button></div><div className="quick-grid"><div><span className="quick-label">WORKSPACE</span><strong>{projectRoot ? projectRoot.replaceAll("\\\\", "/").split("/").filter(Boolean).pop() : "Projeto local"}</strong><small>{projectRoot || "Selecione uma pasta para começar"}</small></div><div><span className="quick-label">RUNTIME</span><strong className="status-muted">{runtimeStatus === "online" ? "Conectado" : runtimeStatus === "connecting" ? "Conectando" : "Desconectado"}</strong><small>{runtimeError || (runtimeStatus === "online" ? (modelAvailability === "checking" ? "Core ativo; verificando Ollama e modelo configurado" : modelAvailability === "available" ? "Ollama acessível e modelo instalado (inferência ainda não testada)" : modelAvailability === "unavailable" ? "Core ativo, mas Ollama ou modelo configurado indisponível" : "Core ativo; estado do modelo ainda não verificado") : "Abra um projeto para iniciar o core Python")}</small></div></div></div>}
               </div>
               <div className="bottom-panel"><div className="panel-tabs">{["Atividades","Output","Problemas","Terminal","Alterações"].map(tab => <button key={tab} className={bottomPanel === tab ? "panel-tab active" : "panel-tab"} onClick={() => setBottomPanel(tab)}>{tab}</button>)}<button className="panel-collapse"><ChevronDown size={14}/></button></div><div className="panel-content">{bottomPanel === "Alterações" ? <div className="git-panel">
                 <div className="git-toolbar"><div><strong>{gitStatus?.branch || "Git"}</strong><small>{gitStatus ? gitStatus.ahead + " à frente · " + gitStatus.behind + " atrás" + (gitStatus.truncated ? " · primeiros 5.000 arquivos" : "") : "Estado do repositório"}</small></div><button onClick={() => void refreshGitStatus()} disabled={gitLoading}><RefreshCw size={13}/>{gitLoading ? "Atualizando..." : "Atualizar"}</button></div>
@@ -2414,7 +2608,7 @@ function App() {
                   return <section className="chat-date-group" key={key}>
                     <button className="chat-date-heading" onClick={() => setCollapsedChatDates(current => ({ ...current, [key]: !collapsed }))} aria-expanded={!collapsed}><span>{label}</span><small>{messages.length} mensagem(ns)</small><ChevronDown size={13} className={collapsed ? "collapsed" : ""}/></button>
                     {!collapsed && messages.map(message => <article className={`agent-chat-message role-${message.role} ${message.status || ""}`} key={message.id}>
-                      <span>{message.role === "user" ? "Você" : "KardecAgent"}{message.status === "sending" ? " · enviando" : message.status === "sent" ? " · recebida" : message.status === "rejected" ? " · não enviada" : ""}<time>{message.createdAt && !Number.isNaN(Date.parse(message.createdAt)) ? new Date(message.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "—"}</time></span>
+                      <span>{message.role === "user" ? "Você" : "KardecAgent"}{message.status === "sending" ? " · enviando" : message.status === "sent" ? " · recebida" : message.status === "rejected" ? " · não enviada" : message.status === "failed" ? " · falha" : ""}<time>{message.createdAt && !Number.isNaN(Date.parse(message.createdAt)) ? new Date(message.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "—"}</time></span>
                       {renderChatMessage(message.text)}
                     </article>)}
                   </section>;
@@ -2457,8 +2651,19 @@ function App() {
                 <div className="settings-section">
                   <div className="settings-section-title"><Wifi size={16}/><strong>Conexão com Ollama</strong></div>
                   <label>Endereço do servidor<input value={settings.ollamaUrl} onChange={event => setSettings(current => ({ ...current, ollamaUrl: event.target.value }))} placeholder="http://127.0.0.1:11434"/></label>
-                  <label>Modelo local<input value={settings.model} onChange={event => setSettings(current => ({ ...current, model: event.target.value }))} placeholder="qwen2.5-coder:3b"/></label>
-                  <label>Modelo rápido (opcional)<input value={settings.fastModel} onChange={event => setSettings(current => ({ ...current, fastModel: event.target.value }))} placeholder="qwen3.5:0.8b"/></label>
+                  <label>Modelo principal
+                    <select value={settings.model} onChange={event => setSettings(current => ({ ...current, model: event.target.value }))}>
+                      {!ollamaTest?.models?.includes(settings.model) && <option value={settings.model}>{settings.model} · configurado</option>}
+                      {(ollamaTest?.models || []).map(model => <option key={model} value={model}>{model}</option>)}
+                    </select>
+                  </label>
+                  <label>Modelo rápido (opcional)
+                    <select value={settings.fastModel} onChange={event => setSettings(current => ({ ...current, fastModel: event.target.value }))}>
+                      <option value="">Desativado</option>
+                      {(ollamaTest?.models || []).map(model => <option key={model} value={model}>{model}</option>)}
+                    </select>
+                  </label>
+                  <p className="settings-help">A lista é preenchida pela resposta real do Ollama ao testar a conexão. Se a lista ainda não estiver carregada, atualize os modelos antes de escolher.</p>
                   <label className="settings-toggle"><input type="checkbox" checked={settings.modelRoutingEnabled} onChange={event => setSettings(current => ({ ...current, modelRoutingEnabled: event.target.checked }))}/> Ativar roteamento adaptativo para perguntas simples</label>
                   <p className="settings-help">Quando ativado, perguntas curtas podem usar o modelo rápido. Planejamento, código e execução continuam no modelo principal. O modelo rápido precisa estar instalado; se falhar, o Core escala para o principal.</p>
                   {settings.modelRoutingEnabled && !settings.fastModel.trim() && <div className="ollama-test-result error"><AlertCircle size={15}/><div><strong>Modelo rápido obrigatório</strong><p>Informe um modelo rápido instalado antes de salvar o roteamento adaptativo.</p></div></div>}
@@ -2525,10 +2730,10 @@ function App() {
                 <div className="settings-page-heading"><strong>Memória persistente do agente</strong><p>O KardecAgent guarda preferências explicitamente informadas, decisões e fatos úteis do projeto. Você pode revisar e apagar qualquer registro.</p></div>
                 <div className="settings-section">
                   <div className="diagnostic-row"><span>Registros disponíveis</span><strong>{memoryItems.length}</strong></div>
-                  <p className="settings-help">Memória do projeto fica em .kardecagent/memory.json; preferências gerais ficam na pasta .kardecagent do seu perfil do Windows. O histórico recente das conversas é salvo por projeto para dar continuidade a referências e decisões. Você pode revisar e esquecer cada registro. Credenciais e segredos não são memorizados.</p>
+                  <p className="settings-help">Conhecimento do projeto: .kardecagent/memory.json. Preferências gerais: .kardecagent/memory.json na pasta do seu perfil. O histórico recente das conversas é mantido separadamente por projeto. Você pode revisar e esquecer cada registro; credenciais e segredos não são memorizados.</p>
                   <div className="settings-actions"><button className="settings-secondary" disabled={memoryLoading || runtimeBusy || runtimeStatus !== "online"} onClick={() => void loadMemory()}>{memoryLoading ? "Carregando..." : "Atualizar memória"}</button></div>
                   {memoryError && <div className="ollama-test-result error"><AlertCircle size={15}/><p>{memoryError}</p></div>}
-                  {memoryItems.length === 0 && !memoryLoading && <div className="settings-help">Nenhuma memória registrada ainda. Ao longo das conversas, o agente poderá guardar preferências e decisões estáveis que você declarar explicitamente.</div>}
+                  {memoryItems.length === 0 && !memoryLoading && memoryLoaded && <div className="settings-help">Nenhum registro de memória encontrado. Requisitos e decisões só aparecem aqui quando forem salvos explicitamente.</div>}
                   {memoryItems.map(item => <article className="memory-record" key={item.id}>
                     <div className="diagnostic-row"><span>{item.scope === "project" ? "Este projeto" : "Preferência geral"} · {item.category}</span><button className="settings-secondary" disabled={memoryLoading || runtimeBusy} onClick={() => void forgetMemory(item.id)}>Esquecer</button></div>
                     <p>{item.content}</p>

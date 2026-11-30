@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from kardecagent.agent.project_memory import ProjectMemoryError, ProjectMemoryStore
+from kardecagent.agent.memory_catalog import AgentMemoryCatalog
 
 
 def test_project_memory_round_trip_and_approved_plan_promotion(tmp_path: Path):
@@ -94,3 +95,44 @@ def test_project_memory_is_loaded_into_agent_context(tmp_path: Path):
 
     assert context["project_memory"]["requirements"][0]["text"] == "Preserve keyboard navigation"
     assert context["project_memory"]["acceptance_criteria"][0]["status"] == "pending"
+
+
+def test_project_memory_uses_memory_json_and_reads_legacy_filename(tmp_path: Path):
+    store = ProjectMemoryStore(tmp_path)
+    store.save(store.empty())
+    assert store.path.name == "memory.json"
+    legacy = store.directory / "project-memory.json"
+    store.path.replace(legacy)
+
+    migrated = ProjectMemoryStore(tmp_path)
+    assert migrated.load()["project"]["root"] == str(tmp_path.resolve())
+    migrated.save(migrated.load())
+    assert migrated.path.is_file()
+    assert legacy.is_file()
+
+
+def test_memory_catalog_lists_and_forgets_user_and_project_records(tmp_path: Path):
+    profile = tmp_path / "profile"
+    ProjectMemoryStore(tmp_path / "workspace").record_approved_plan(
+        "Build project",
+        {"delivery_requirements": ["Preserve keyboard navigation"]},
+        SimpleNamespace(steps=("Implement navigation",), completion_criteria=("Keyboard works",)),
+    )
+    catalog = AgentMemoryCatalog(tmp_path / "workspace", profile_root=profile)
+    catalog.user_path.parent.mkdir(parents=True)
+    catalog.user_path.write_text(
+        '[{"category":"preferência","content":"Responder em português"}]',
+        encoding="utf-8",
+    )
+
+    items = catalog.list_items()
+    user_item = next(item for item in items if item["scope"] == "user")
+    project_item = next(item for item in items if item["scope"] == "project" and item["category"] == "Requisito")
+    assert user_item["content"] == "Responder em português"
+    assert project_item["content"] == "Preserve keyboard navigation"
+
+    after_user_forget = catalog.forget(user_item["id"])
+    assert all(item["id"] != user_item["id"] for item in after_user_forget)
+    after_project_forget = catalog.forget(project_item["id"])
+    assert all(item["id"] != project_item["id"] for item in after_project_forget)
+    assert catalog.project.load()["requirements"] == []

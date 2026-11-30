@@ -116,3 +116,15 @@ def test_parse_plan_handles_dict_elements():
     assert "Compatibility: Use standard CSS" in plan.risks[0]
     assert "HTML page renders correctly: Visual inspection" in plan.completion_criteria[0]
 
+
+
+def test_plan_tracker_rejects_boolean_resume_and_step_values():
+    plan = ExecutionPlan("x", ["one", "two"], ["validate"])
+    with pytest.raises(PlanError, match="integer"):
+        PlanTracker.resume_from(plan, True)
+
+    tracker = PlanTracker(plan)
+    assert tracker.can_start(1) is True
+    assert tracker.can_start(True) is False
+    with pytest.raises(PlanError, match="active plan step"):
+        tracker.complete(True)
