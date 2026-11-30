@@ -1447,7 +1447,7 @@ class AgentLoop:
             if not isinstance(operation, dict):
                 raise ValueError("unsupported deterministic file microtask")
             kind = operation.get("kind")
-            if kind not in {"append_line", "remove_line", "remove_python_symbol", "replace_python_symbol"}:
+            if kind not in {"append_line", "remove_line", "remove_python_symbol", "replace_python_symbol", "insert_python_symbol"}:
                 raise ValueError("unsupported deterministic file microtask")
             path = operation.get("path")
             line = operation.get("line", operation.get("symbol_name"))
@@ -1507,6 +1507,63 @@ class AgentLoop:
                         )
                     del raw_lines[expected_index]
                     expected_after = "".join(raw_lines)
+            elif kind == "insert_python_symbol":
+                import ast
+                if before_fingerprint["sha256"] != expected_sha256:
+                    raise RuntimeError(
+                        f"file changed after plan approval; refusing to insert Python symbol into {path}"
+                    )
+                anchor_name = operation.get("anchor_name")
+                position = operation.get("position")
+                insert_at_line = operation.get("insert_at_line")
+                inserted_block = operation.get("inserted_block")
+                symbol_kind = operation.get("symbol_kind")
+                if (
+                    not isinstance(anchor_name, str) or not anchor_name
+                    or position not in {"before", "after"}
+                    or not isinstance(insert_at_line, int) or isinstance(insert_at_line, bool)
+                    or not isinstance(inserted_block, str) or not inserted_block
+                    or symbol_kind not in {"function", "class"}
+                ):
+                    raise ValueError("approved Python symbol insertion metadata is invalid")
+                tree = ast.parse(before, filename=path)
+                anchors = [
+                    node for node in tree.body
+                    if getattr(node, "name", None) == anchor_name
+                    and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                ]
+                if len(anchors) != 1:
+                    raise RuntimeError("the approved Python insertion anchor is no longer unique")
+                anchor = anchors[0]
+                anchor_start = min(
+                    [anchor.lineno] + [
+                        decorator.lineno for decorator in getattr(anchor, "decorator_list", [])
+                    ]
+                )
+                anchor_end = getattr(anchor, "end_lineno", None)
+                actual_insert_at = anchor_start - 1 if position == "before" else anchor_end
+                if actual_insert_at != insert_at_line:
+                    raise RuntimeError("the approved Python insertion anchor moved after planning")
+                block_tree = ast.parse(inserted_block, filename=path)
+                block_nodes = [
+                    node for node in block_tree.body
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                ]
+                if (
+                    len(block_tree.body) != 1 or len(block_nodes) != 1
+                    or getattr(block_nodes[0], "name", None) != line
+                ):
+                    raise ValueError("inserted block does not define exactly the approved symbol")
+                if any(
+                    getattr(node, "name", None) == line
+                    for node in ast.walk(tree)
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                ):
+                    raise ValueError("the inserted Python symbol already exists in the file")
+                expected_after = _compose_python_symbol_insertion(
+                    before, insert_at_line, inserted_block
+                )
+                ast.parse(expected_after, filename=path)
             elif kind in {"remove_python_symbol", "replace_python_symbol"}:
                 import ast
                 if before_fingerprint["sha256"] != expected_sha256:
@@ -1628,16 +1685,23 @@ class AgentLoop:
                         or (operation["symbol_kind"] == "function" and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
                     )
                 ]
-                line_state_verified = (
-                    not symbol_nodes if kind == "remove_python_symbol"
-                    else len(symbol_nodes) == 1
-                    and operation.get("replacement_span") in after
-                )
+                if kind == "remove_python_symbol":
+                    line_state_verified = not symbol_nodes
+                elif kind == "replace_python_symbol":
+                    line_state_verified = (
+                        len(symbol_nodes) == 1
+                        and operation.get("replacement_span") in after
+                    )
+                else:
+                    line_state_verified = (
+                        len(symbol_nodes) == 1
+                        and operation.get("inserted_block") in after
+                    )
             if not line_state_verified:
                 raise IOError(f"requested line state was not verified for {path}")
 
             after_fingerprint = filesystem.file_fingerprint(path)
-            tool_name = ("append_file" if kind == "append_line" else "remove_line" if kind == "remove_line" else "remove_python_symbol" if kind == "remove_python_symbol" else "replace_python_symbol")
+            tool_name = ("append_file" if kind == "append_line" else "remove_line" if kind == "remove_line" else "remove_python_symbol" if kind == "remove_python_symbol" else "replace_python_symbol" if kind == "replace_python_symbol" else "insert_python_symbol")
             changed = not already_done
             state.record(
                 "tool_result",
