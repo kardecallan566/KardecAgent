@@ -1471,6 +1471,8 @@ class AgentLoop:
                     "expected_sha256": item["expected_sha256"],
                 })
             filesystem = ProjectFilesystem(project_root)
+            if state.status is TaskStatus.RESUMING:
+                state.transition(TaskStatus.RUNNING, reason="Resuming the approved multi-file transaction.")
             state.record(
                 "file_transaction_started",
                 "Preparing all approved file replacements before committing the transaction.",
@@ -1500,8 +1502,6 @@ class AgentLoop:
                 ],
                 "git": None,
             }
-            if state.status is TaskStatus.RESUMING:
-                state.transition(TaskStatus.RUNNING, reason="Resuming the approved multi-file transaction.")
             state.transition(TaskStatus.VERIFYING, reason="All transaction writes completed; read-back evidence is available.")
             state.record(
                 "verification",
