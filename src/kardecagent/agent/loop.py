@@ -319,6 +319,88 @@ def _deterministic_python_symbol_remove_operation(
         "expected_sha256": fingerprint["sha256"],
     }
 
+
+def _deterministic_python_symbol_replace_operation(
+    root: Path, task: str, target: str
+) -> dict | None:
+    """Prepare replacement of one top-level Python function/class from a fenced snippet."""
+    if Path(target).suffix.lower() not in {".py", ".pyi"}:
+        return None
+    target_match = re.search(
+        r"\\b(?:fun[cç][aã]o|classe|function|class)\\s+"
+        r"(?:chamada\\s+|called\\s+|named\\s+)?[`'\"]?([A-Za-z_]\\w*)",
+        task, re.IGNORECASE,
+    )
+    snippets = re.findall(r"```(?:python|py)?[ \\t]*\\r?\\n(.*?)\\r?\\n```", task, re.IGNORECASE | re.DOTALL)
+    if target_match is None or len(snippets) != 1:
+        return None
+    symbol_name = target_match.group(1)
+    replacement_source = snippets[0]
+    try:
+        replacement_tree = ast.parse(replacement_source, filename=target)
+    except SyntaxError:
+        return None
+    replacement_nodes = [
+        node for node in replacement_tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    ]
+    if len(replacement_nodes) != 1 or len(replacement_tree.body) != 1:
+        return None
+    replacement_node = replacement_nodes[0]
+    if getattr(replacement_node, "name", None) != symbol_name:
+        return None
+    symbol_kind = "class" if isinstance(replacement_node, ast.ClassDef) else "function"
+    try:
+        filesystem = ProjectFilesystem(root)
+        fingerprint = filesystem.file_fingerprint(target)
+        source = filesystem.read_file(target)
+        tree = ast.parse(source, filename=target)
+    except (OSError, UnicodeError, ValueError, SyntaxError):
+        return None
+    matches = [
+        node for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        and getattr(node, "name", None) == symbol_name
+        and (
+            (symbol_kind == "class" and isinstance(node, ast.ClassDef))
+            or (symbol_kind == "function" and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
+        )
+    ]
+    if len(matches) != 1:
+        return None
+    node = matches[0]
+    start_line = min(
+        [node.lineno] + [
+            decorator.lineno for decorator in getattr(node, "decorator_list", [])
+        ]
+    )
+    end_line = getattr(node, "end_lineno", None)
+    lines = source.splitlines(keepends=True)
+    if not isinstance(end_line, int) or end_line < start_line or end_line > len(lines):
+        return None
+    original_span = "".join(lines[start_line - 1:end_line])
+    replacement_span = replacement_source
+    if original_span.endswith(("\\n", "\\r")) and not replacement_span.endswith(("\\n", "\\r")):
+        replacement_span += "\\n" if original_span.endswith("\\n") else "\\r\\n"
+    expected_after = "".join(
+        lines[:start_line - 1] + [replacement_span] + lines[end_line:]
+    )
+    try:
+        ast.parse(expected_after, filename=target)
+    except SyntaxError:
+        return None
+    return {
+        "kind": "replace_python_symbol",
+        "path": target,
+        "symbol_name": symbol_name,
+        "symbol_kind": symbol_kind,
+        "start_line": start_line,
+        "end_line": end_line,
+        "original_span": original_span,
+        "replacement_span": replacement_span,
+        "expected_sha256": fingerprint["sha256"],
+    }
+
 def _validate_specialist_reassignment(state: TaskState, board, payload: dict | None) -> dict | None:
     """Validate a user-approved role change against the persisted latest recommendation."""
     if payload is None:
