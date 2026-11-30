@@ -17,8 +17,8 @@ Every operation remains one-file, deterministic, and approval-gated. No inserted
 
 ## Current limitations
 
-This is an incremental semantic editing foundation, not a complete refactoring engine. Structural replacement and insertion are currently limited to one top-level function/class and a single fenced Python block. Multi-file symbol rename, imports-aware refactors, arbitrary block movement, insertion before/after symbols, and multiple simultaneous edits remain separate roadmap items. The Studio's Jedi rename preview remains the appropriate existing workflow for cross-file symbol renames.
+This is an incremental semantic editing foundation, not a complete refactoring engine. Structural replacement and insertion are currently limited to one top-level function/class and a single fenced Python block. Multi-file symbol rename, imports-aware refactors, arbitrary block movement, and multiple simultaneous edits remain separate roadmap items. The Studio's Jedi rename preview remains the appropriate existing workflow for cross-file symbol renames.
 
 ## Verification
 
-The regression suite covers decorated function removal, duplicate-name rejection, explicit approval, concurrent edits, syntax validation, valid replacement snippets, mismatched names, invalid syntax, and deterministic plan persistence.
+The regression suite covers decorated function removal, duplicate-name rejection, explicit approval, concurrent edits, syntax validation, valid replacement snippets, mismatched names, invalid syntax, insertion before/after anchors, duplicate symbol rejection, and deterministic plan persistence.
