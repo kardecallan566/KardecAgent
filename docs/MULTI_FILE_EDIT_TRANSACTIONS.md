@@ -26,3 +26,27 @@ This is a recoverable multi-file transaction, not a filesystem-wide atomic commi
 - Paths remain confined to the project root; symlinks and traversal are rejected.
 - All snapshots are revalidated before writes.
 - Exact read-back evidence is required for success.
+
+
+## Durable crash recovery
+
+Multi-file writes now create a separate workspace journal under
+`.kardecagent/transactions/`. The journal stores the original and intended
+UTF-8 bytes, SHA-256 fingerprints, file modes, and staged-file paths. Its
+checksummed `prepared` record is flushed to disk before the first destination
+is replaced. After all replacements pass read-back verification, a durable
+`committed` marker is written before journal cleanup.
+
+When `ProjectFilesystem` is initialized, it scans pending transaction
+journals. An interrupted `prepared` transaction is rolled back in reverse
+order only when each current file still matches either the original bytes or
+the transaction's replacement bytes. If a user or another process has changed
+a target independently, recovery preserves that content, reports a conflict
+through `recovery_conflicts`, and retains the journal for inspection/retry.
+Malformed or checksum-invalid journals fail closed and block workspace
+filesystem initialization rather than guessing.
+
+This closes the ordinary process-crash window between per-file replacements.
+It does not claim a hardware-level atomic commit across multiple filesystem
+volumes, and it cannot guarantee recovery from storage-device corruption or
+loss of both the journal and workspace data.
