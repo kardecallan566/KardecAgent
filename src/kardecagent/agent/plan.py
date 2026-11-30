@@ -42,11 +42,38 @@ class ExecutionPlan:
             operation = self.deterministic_operation
             lines.extend(["", "Microtarefa determinística aprovada:"])
             lines.append(f"- Operação: {operation.get('kind')} em {operation.get('path')}")
-            lines.append(f"- Conteúdo: {operation.get('line')}")
+            lines.extend(_format_deterministic_preview(operation))
         if self.risks:
             lines.extend(["", "Riscos / observações:"])
             lines.extend(f"- {item}" for item in self.risks)
         return "\n".join(lines)
+
+
+def _format_deterministic_preview(operation: dict[str, Any]) -> list[str]:
+    """Render the exact affected text carried by an approval-gated edit operation."""
+    kind = operation.get("kind")
+    path = operation.get("path", "file")
+    lines = ["Prévia da alteração (somente o trecho afetado):", f"--- a/{path}", f"+++ b/{path}"]
+
+    if kind == "replace_python_symbol":
+        lines.append(f"@@ linhas {operation.get('start_line')}-{operation.get('end_line')} @@")
+        old_text = operation.get("original_span", "")
+        new_text = operation.get("replacement_span", "")
+        lines.extend("-" + line for line in old_text.rstrip("\\r\\n").splitlines())
+        lines.extend("+" + line for line in new_text.rstrip("\\r\\n").splitlines())
+    elif kind == "remove_python_symbol":
+        lines.append(f"@@ linhas {operation.get('start_line')}-{operation.get('end_line')} @@")
+        lines.extend("-" + line for line in operation.get("original_span", "").rstrip("\\r\\n").splitlines())
+    elif kind == "insert_python_symbol":
+        lines.append(f"@@ {operation.get('position')} {operation.get('symbol_kind')} {operation.get('anchor_name')} @@")
+        lines.extend("+" + line for line in operation.get("inserted_block", "").rstrip("\\r\\n").splitlines())
+    elif kind == "append_line":
+        lines.append("@@ final do arquivo @@")
+        lines.extend("+" + line for line in operation.get("append_text", "").rstrip("\\r\\n").splitlines())
+    elif kind == "remove_line":
+        lines.append(f"@@ linha {operation.get('line_index', 0) + 1} @@")
+        lines.append("-" + str(operation.get("line", "")))
+    return lines
 
 @dataclass
 class PlanTracker:
