@@ -240,15 +240,12 @@ def test_write_files_transaction_rolls_back_prior_replacements_on_commit_failure
     fs.write_file("one.py", "one = 1\n")
     fs.write_file("two.py", "two = 2\n")
     original_replace = filesystem_module.os.replace
-    calls = {"count": 0}
-
-    def fail_second_replace(source, destination):
-        calls["count"] += 1
-        if calls["count"] == 2:
+    def fail_second_destination_replace(source, destination):
+        if Path(destination) == tmp_path / "two.py":
             raise OSError("simulated second-file commit failure")
         return original_replace(source, destination)
 
-    monkeypatch.setattr(filesystem_module.os, "replace", fail_second_replace)
+    monkeypatch.setattr(filesystem_module.os, "replace", fail_second_destination_replace)
     with pytest.raises(OSError, match="simulated"):
         fs.write_files_transaction([
             {
