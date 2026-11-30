@@ -361,3 +361,61 @@ def test_deterministic_removal_review_marks_only_removed_source():
     assert "@@ linhas 4-5 @@" in preview
     assert "-def obsolete():" in preview
     assert "-    pass" in preview
+
+
+def test_batch_write_files_plan_requires_exact_original_snapshot_and_unique_paths():
+    import hashlib
+    first = "value = 1\\n"
+    second = "value = 2\\n"
+    payload = {
+        "summary": "Update two modules",
+        "steps": ["Inspect both files", "Apply coordinated replacements"],
+        "validation": ["Read back both files"],
+        "completion_criteria": ["Both files contain the approved replacements"],
+        "deterministic_operation": {
+            "kind": "batch_write_files",
+            "files": [
+                {
+                    "path": "one.py", "original_content": first,
+                    "content": "value = 10\\n",
+                    "expected_sha256": hashlib.sha256(first.encode()).hexdigest(),
+                },
+                {
+                    "path": "two.py", "original_content": second,
+                    "content": "value = 20\\n",
+                    "expected_sha256": hashlib.sha256(second.encode()).hexdigest(),
+                },
+            ],
+        },
+    }
+    import json
+    plan = parse_plan(json.dumps(payload))
+    preview = plan.format_for_review()
+    assert "Arquivo: one.py" in preview
+    assert "-value = 1" in preview
+    assert "+value = 10" in preview
+    assert "Arquivo: two.py" in preview
+    assert "+value = 20" in preview
+
+    payload["deterministic_operation"]["files"][0]["expected_sha256"] = "0" * 64
+    with pytest.raises(PlanError, match="unsupported values"):
+        parse_plan(json.dumps(payload))
+
+
+def test_batch_write_files_plan_rejects_duplicate_paths():
+    import hashlib
+    import json
+    original = "x = 1\\n"
+    item = {
+        "path": "same.py", "original_content": original, "content": "x = 2\\n",
+        "expected_sha256": hashlib.sha256(original.encode()).hexdigest(),
+    }
+    payload = {
+        "summary": "Update duplicate",
+        "steps": ["Inspect", "Update"],
+        "validation": ["Read back"],
+        "completion_criteria": ["Both edits verified"],
+        "deterministic_operation": {"kind": "batch_write_files", "files": [item, item]},
+    }
+    with pytest.raises(PlanError, match="unsupported values"):
+        parse_plan(json.dumps(payload))
