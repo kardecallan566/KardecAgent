@@ -282,3 +282,82 @@ def test_parse_plan_preserves_deterministic_python_symbol_insertion():
     plan = parse_plan(json.dumps(payload, ensure_ascii=False))
 
     assert plan.deterministic_operation == operation
+
+
+def test_deterministic_python_replacement_review_shows_exact_before_and_after():
+    plan = ExecutionPlan(
+        "Replace greet",
+        ["Inspect", "Replace greet"],
+        ["Parse Python syntax"],
+        completion_criteria=["New definition is present"],
+        deterministic_operation={
+            "kind": "replace_python_symbol",
+            "path": "src/app.py",
+            "symbol_name": "greet",
+            "symbol_kind": "function",
+            "start_line": 2,
+            "end_line": 3,
+            "original_span": "def greet():\\n    return 'old'\\n",
+            "replacement_span": "def greet():\\n    return 'new'\\n",
+            "expected_sha256": "a" * 64,
+        },
+    )
+
+    preview = plan.format_for_review()
+
+    assert "Prévia da alteração (somente o trecho afetado):" in preview
+    assert "--- a/src/app.py" in preview
+    assert "+++ b/src/app.py" in preview
+    assert "-    return 'old'" in preview
+    assert "+    return 'new'" in preview
+
+
+def test_deterministic_python_insertion_review_shows_anchor_and_inserted_block():
+    plan = ExecutionPlan(
+        "Insert helper",
+        ["Inspect", "Insert helper"],
+        ["Parse Python syntax"],
+        completion_criteria=["Helper is present"],
+        deterministic_operation={
+            "kind": "insert_python_symbol",
+            "path": "src/app.py",
+            "symbol_name": "helper",
+            "symbol_kind": "function",
+            "anchor_name": "main",
+            "position": "before",
+            "insert_at_line": 0,
+            "inserted_block": "def helper():\\n    return 1",
+            "expected_sha256": "b" * 64,
+        },
+    )
+
+    preview = plan.format_for_review()
+
+    assert "@@ before function main @@" in preview
+    assert "+def helper():" in preview
+    assert "+    return 1" in preview
+
+
+def test_deterministic_removal_review_marks_only_removed_source():
+    plan = ExecutionPlan(
+        "Remove obsolete",
+        ["Inspect", "Remove obsolete"],
+        ["Parse Python syntax"],
+        completion_criteria=["Obsolete definition is absent"],
+        deterministic_operation={
+            "kind": "remove_python_symbol",
+            "path": "src/app.py",
+            "symbol_name": "obsolete",
+            "symbol_kind": "function",
+            "start_line": 4,
+            "end_line": 5,
+            "original_span": "def obsolete():\\n    pass\\n",
+            "expected_sha256": "c" * 64,
+        },
+    )
+
+    preview = plan.format_for_review()
+
+    assert "@@ linhas 4-5 @@" in preview
+    assert "-def obsolete():" in preview
+    assert "-    pass" in preview
