@@ -174,3 +174,55 @@ def test_parse_plan_rejects_boolean_remove_line_index():
 
     with pytest.raises(PlanError, match="unsupported values"):
         parse_plan(json.dumps(payload, ensure_ascii=False))
+
+
+def test_parse_plan_preserves_deterministic_python_symbol_removal():
+    import json
+
+    operation = {
+        "kind": "remove_python_symbol",
+        "path": "loucura.py",
+        "symbol_name": "apagar",
+        "symbol_kind": "function",
+        "start_line": 4,
+        "end_line": 6,
+        "original_span": "def apagar():\n    return 2\n",
+        "expected_sha256": "b" * 64,
+    }
+    payload = {
+        "summary": "Remove function apagar",
+        "steps": ["Inspect file", "Remove AST function and parse the result"],
+        "validation": ["Parse Python syntax"],
+        "risks": [],
+        "completion_criteria": ["Function removed and syntax valid"],
+        "deterministic_operation": operation,
+    }
+
+    plan = parse_plan(json.dumps(payload, ensure_ascii=False))
+
+    assert plan.deterministic_operation == operation
+
+
+def test_parse_plan_rejects_invalid_python_symbol_range():
+    import json
+
+    payload = {
+        "summary": "Remove function apagar",
+        "steps": ["Inspect file", "Remove function"],
+        "validation": ["Parse Python syntax"],
+        "risks": [],
+        "completion_criteria": ["Function removed"],
+        "deterministic_operation": {
+            "kind": "remove_python_symbol",
+            "path": "loucura.py",
+            "symbol_name": "apagar",
+            "symbol_kind": "function",
+            "start_line": 8,
+            "end_line": 3,
+            "original_span": "def apagar():\n    pass\n",
+            "expected_sha256": "b" * 64,
+        },
+    }
+
+    with pytest.raises(PlanError, match="unsupported values"):
+        parse_plan(json.dumps(payload, ensure_ascii=False))
