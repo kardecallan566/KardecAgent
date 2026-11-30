@@ -128,3 +128,49 @@ def test_plan_tracker_rejects_boolean_resume_and_step_values():
     assert tracker.can_start(True) is False
     with pytest.raises(PlanError, match="active plan step"):
         tracker.complete(True)
+
+
+def test_parse_plan_preserves_deterministic_remove_line_operation():
+    import json
+
+    operation = {
+        "kind": "remove_line",
+        "path": "loucura.py",
+        "line": 'print("kardec")',
+        "line_index": 2,
+        "expected_sha256": "a" * 64,
+    }
+    payload = {
+        "summary": "Remove one exact line",
+        "steps": ["Inspect file", "Remove the selected line and read it back"],
+        "validation": ["Verify line is absent"],
+        "risks": [],
+        "completion_criteria": ["The exact line was removed"],
+        "deterministic_operation": operation,
+    }
+
+    plan = parse_plan(json.dumps(payload, ensure_ascii=False))
+
+    assert plan.deterministic_operation == operation
+
+
+def test_parse_plan_rejects_boolean_remove_line_index():
+    import json
+
+    payload = {
+        "summary": "Remove one exact line",
+        "steps": ["Inspect file", "Remove the selected line"],
+        "validation": ["Verify file"],
+        "risks": [],
+        "completion_criteria": ["The line was removed"],
+        "deterministic_operation": {
+            "kind": "remove_line",
+            "path": "loucura.py",
+            "line": 'print("kardec")',
+            "line_index": True,
+            "expected_sha256": "a" * 64,
+        },
+    }
+
+    with pytest.raises(PlanError, match="unsupported values"):
+        parse_plan(json.dumps(payload, ensure_ascii=False))
