@@ -395,5 +395,6 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Keep tool-protocol probes format-only; never execute model-generated tools or code.
 - [x] Add TTL cache keyed by model identity, optional explicit model digest, runtime version and probe definitions.
 - [x] Aggregate behavioral probe outcomes as a separate per-task evaluation suite; retain no-global-score policy.
-- [ ] Persist benchmark evidence across restarts and discover immutable model digests from the local Ollama manifest.
+- [x] Discover the exact model digest from the Ollama manifest and include it in the cache key.
+- [ ] Persist benchmark evidence across application restarts.
 - [ ] Calibrate and repeat probes against installed Qwen, LFM and DeepSeek models before routing decisions consume the results.
