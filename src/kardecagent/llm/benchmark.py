@@ -1045,7 +1045,7 @@ class BehavioralBenchmarkCache:
     ) -> None:
         if ttl_seconds <= 0:
             return
-        current = perf_counter() if now is None else now
+        current = time() if now is None else now
         with self._lock:
             self._entries[key] = (current + ttl_seconds, report)
 
