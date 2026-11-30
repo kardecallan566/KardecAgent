@@ -208,6 +208,16 @@ class ProjectFilesystem:
                     )
 
             for item in prepared:
+                # Recheck immediately before each replacement. If an external
+                # writer races with an earlier commit, rollback our prior files
+                # and never overwrite the externally changed target.
+                if (
+                    not item["path"].is_file()
+                    or self._digest(item["path"].read_bytes()) != item["expected_sha256"]
+                ):
+                    raise RuntimeError(
+                        f"file changed concurrently during transaction: {item['relative']}"
+                    )
                 os.replace(item["temporary"], item["path"])
                 item["temporary"] = None
                 committed.append(item)
