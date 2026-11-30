@@ -814,17 +814,17 @@ class AgentLoop:
                         )
                 else:
                     is_symbol_insert = bool(re.search(
-                        r"\\b(?:insira|insira|inserir|adicione|adicionar|insert)\\b",
+                        r"\b(?:insira|insira|inserir|adicione|adicionar|insert)\b",
                         task, re.IGNORECASE,
                     )) and bool(re.search(
-                        r"\\b(?:antes|depois|before|after)\\b", task, re.IGNORECASE
+                        r"\b(?:antes|depois|before|after)\b", task, re.IGNORECASE
                     ))
                     if is_symbol_insert:
                         operation = _deterministic_python_symbol_insert_operation(
                             root, task, target_path
                         )
                     is_symbol_replace = bool(re.search(
-                        r"\\b(?:substitua|substituir|substitui|replace|redefine|reescreva|reescrever)\\b",
+                        r"\b(?:substitua|substituir|substitui|replace|redefine|reescreva|reescrever)\b",
                         task, re.IGNORECASE,
                     ))
                     if operation is None and is_symbol_replace:
