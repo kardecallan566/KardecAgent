@@ -202,16 +202,17 @@ def parse_plan(content: str) -> ExecutionPlan:
             )
         else:
             raise PlanError("deterministic_operation contains an unsupported operation kind")
+        operation_text = raw_operation.get("line", raw_operation.get("symbol_name"))
         if (
             set(raw_operation) != expected_keys
             or not isinstance(raw_operation.get("path"), str)
             or not raw_operation["path"]
-            or not isinstance(raw_operation.get("line"), str)
-            or not raw_operation["line"]
+            or not isinstance(operation_text, str)
+            or not operation_text
             or not isinstance(raw_operation.get("expected_sha256"), str)
             or not re.fullmatch(r"[a-f0-9]{64}", raw_operation["expected_sha256"])
-            or "\n" in raw_operation["line"]
-            or "\r" in raw_operation["line"]
+            or "\\n" in operation_text
+            or "\\r" in operation_text
             or not valid_payload
         ):
             raise PlanError("deterministic_operation contains unsupported values")
