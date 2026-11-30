@@ -1141,43 +1141,79 @@ class AgentLoop:
         self, project_root: Path, task: str, plan: ExecutionPlan, state: TaskState,
         *, persistence_callback=None,
     ) -> TaskState:
-        """Apply an approved literal one-line append without spending model tokens."""
+        """Apply one approved literal line insertion/removal without model inference."""
         operation = plan.deterministic_operation
         try:
-            if not isinstance(operation, dict) or operation.get("kind") != "append_line":
+            if not isinstance(operation, dict):
+                raise ValueError("unsupported deterministic file microtask")
+            kind = operation.get("kind")
+            if kind not in {"append_line", "remove_line"}:
                 raise ValueError("unsupported deterministic file microtask")
             path = operation.get("path")
             line = operation.get("line")
             expected_sha256 = operation.get("expected_sha256")
-            append_text = operation.get("append_text")
             if (
                 not isinstance(path, str) or not isinstance(line, str)
-                or not isinstance(expected_sha256, str) or not isinstance(append_text, str)
-                or not line or "\n" in line or "\r" in line
+                or not isinstance(expected_sha256, str)
+                or not line or "\\n" in line or "\\r" in line
             ):
                 raise ValueError("deterministic file microtask metadata is invalid")
+
             filesystem = ProjectFilesystem(project_root)
             before_fingerprint = filesystem.file_fingerprint(path)
             before = filesystem.read_file(path)
-            already_present = line in before.splitlines()
-            if before_fingerprint["sha256"] != expected_sha256 and not already_present:
-                raise RuntimeError(
-                    f"file changed after plan approval; refusing to append to {path}"
-                )
-            if not already_present:
-                expected_append = (
-                    line + "\n" if not before or before.endswith("\n")
-                    else "\n" + line + "\n"
-                )
-                if append_text != expected_append:
-                    raise ValueError("approved append payload does not match the inspected file state")
+            already_done = False
+            expected_after = before
+            append_text = operation.get("append_text")
+
+            if kind == "append_line":
+                if not isinstance(append_text, str):
+                    raise ValueError("approved append payload is invalid")
+                already_done = line in before.splitlines()
+                if before_fingerprint["sha256"] != expected_sha256 and not already_done:
+                    raise RuntimeError(
+                        f"file changed after plan approval; refusing to append to {path}"
+                    )
+                if not already_done:
+                    expected_append = (
+                        line + "\\n" if not before or before.endswith("\\n")
+                        else "\\n" + line + "\\n"
+                    )
+                    if append_text != expected_append:
+                        raise ValueError("approved append payload does not match the inspected file state")
+                    expected_after = before + append_text
+            else:
+                raw_lines = before.splitlines(keepends=True)
+                matching_indices = [
+                    index for index, raw_line in enumerate(raw_lines)
+                    if raw_line.rstrip("\\r\\n").strip() == line
+                ]
+                if before_fingerprint["sha256"] != expected_sha256:
+                    if matching_indices:
+                        raise RuntimeError(
+                            f"file changed after plan approval; refusing to remove a line from {path}"
+                        )
+                    already_done = True
+                else:
+                    expected_index = operation.get("line_index")
+                    if (
+                        len(matching_indices) != 1
+                        or not isinstance(expected_index, int)
+                        or isinstance(expected_index, bool)
+                        or matching_indices[0] != expected_index
+                    ):
+                        raise RuntimeError(
+                            f"the approved line is no longer uniquely located in {path}"
+                        )
+                    del raw_lines[expected_index]
+                    expected_after = "".join(raw_lines)
 
             if state.status is TaskStatus.RESUMING:
                 state.transition(TaskStatus.RUNNING, reason="Resuming the persisted deterministic file microtask.")
             state.record(
                 "deterministic_microtask_started",
                 "Executing the approved literal file operation without model inference.",
-                operation="append_line", path=path, line=line,
+                operation=kind, path=path, line=line,
                 model_inference_required=False,
             )
             state.record(
@@ -1187,7 +1223,7 @@ class AgentLoop:
             )
             state.record(
                 "plan_step_completed",
-                "Target file was inspected and its fingerprint still matches the approved plan.",
+                "Target file was inspected and its current state was checked against the approved operation.",
                 step=1, evidence={
                     "path": path, "sha256": before_fingerprint["sha256"],
                     "size_bytes": before_fingerprint["size_bytes"],
@@ -1195,44 +1231,60 @@ class AgentLoop:
             )
             state.record(
                 "plan_step_started",
-                "Applying the exact approved line and verifying it by reading the file back.",
+                "Applying the exact approved line operation and verifying it by reading the file back.",
                 step=2, description=plan.steps[1], path=path,
             )
             if persistence_callback is not None:
                 persistence_callback(state, plan)
-            if not already_present:
-                filesystem.append_file(
-                    path, append_text, expected_sha256=expected_sha256
-                )
+
+            if not already_done:
+                if kind == "append_line":
+                    filesystem.append_file(
+                        path, append_text, expected_sha256=expected_sha256
+                    )
+                else:
+                    filesystem.write_file(
+                        path, expected_after, expected_sha256=expected_sha256
+                    )
+
             after = filesystem.read_file(path)
-            expected_after = before if already_present else before + append_text
-            if after != expected_after or line not in after.splitlines():
+            if after != expected_after:
                 raise IOError(f"read-back verification failed for {path}")
+            after_lines = after.splitlines()
+            line_state_verified = (
+                line in after_lines if kind == "append_line"
+                else line not in [item.strip() for item in after_lines]
+            )
+            if not line_state_verified:
+                raise IOError(f"requested line state was not verified for {path}")
+
             after_fingerprint = filesystem.file_fingerprint(path)
+            tool_name = "append_file" if kind == "append_line" else "remove_line"
+            changed = not already_done
             state.record(
                 "tool_result",
-                "append_file executed and its result was read back.",
-                tool="append_file", path=path, plan_step=2,
+                f"{tool_name} executed and its result was read back.",
+                tool=tool_name, path=path, plan_step=2,
                 result=json.dumps({
-                    "ok": True, "path": path, "changed": not already_present,
+                    "ok": True, "path": path, "changed": changed,
                     "readback_verified": True, "fingerprint": after_fingerprint,
                 }, ensure_ascii=False),
-                no_op=already_present,
+                no_op=already_done,
                 action_signature=hashlib.sha256(
                     json.dumps({
-                        "tool": "append_file",
-                        "arguments": {"path": path, "content": append_text},
+                        "tool": tool_name,
+                        "arguments": {"path": path, "line": line},
                     }, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
                 ).hexdigest(),
             )
-            if already_present and before_fingerprint["sha256"] != expected_sha256:
+            if already_done and before_fingerprint["sha256"] != expected_sha256:
                 state.record(
                     "deterministic_microtask_reconciled",
-                    "The requested literal line was already present after the file changed; no write was performed.",
-                    path=path, line=line, changed=False,
-                    readback_verified=True, external_change_detected=True,
+                    "The requested line state was already satisfied after the file changed; no write was performed.",
+                    path=path, line=line, operation=kind,
+                    changed=False, readback_verified=True, external_change_detected=True,
                 )
-            if not already_present:
+            if changed:
                 state.record(
                     "integrity_change",
                     "The deterministic microtask changed one approved file.",
@@ -1242,7 +1294,7 @@ class AgentLoop:
                         "sha256_after": after_fingerprint["sha256"],
                         "exists_before": True,
                         "exists_after": True,
-                        "tool": "append_file",
+                        "tool": tool_name,
                         "plan_step": 2,
                         "subtask": False,
                         "subtask_id": None,
@@ -1252,14 +1304,15 @@ class AgentLoop:
                 persistence_callback(state, plan)
             state.record(
                 "plan_step_completed",
-                "The approved line is present and the final file content was verified by read-back.",
+                "The approved line operation was applied and the final file content was verified by read-back.",
                 step=2, evidence={
-                    "path": path, "line": line,
+                    "path": path, "line": line, "operation": kind,
                     "sha256_after": after_fingerprint["sha256"],
-                    "readback_verified": True, "changed": not already_present,
+                    "readback_verified": True, "changed": changed,
                 },
             )
             state.transition(TaskStatus.VERIFYING, reason="Deterministic file read-back verification started.")
+            expected_state = "present" if kind == "append_line" else "absent"
             verification = {
                 "verified": True,
                 "summary": {
@@ -1269,7 +1322,7 @@ class AgentLoop:
                 "checks": [{
                     "kind": "file_readback", "available": True, "passed": True,
                     "status": "passed", "path": path,
-                    "summary": "The approved literal line exists in the reread file.",
+                    "summary": f"The approved literal line is {expected_state} in the reread file.",
                 }],
                 "git": None,
             }
@@ -1280,15 +1333,16 @@ class AgentLoop:
             )
             state.transition(TaskStatus.VERIFIED, reason="The exact approved file change was verified.")
             state.transition(TaskStatus.COMPLETED, reason="The deterministic file microtask completed with read-back evidence.")
+            action_past = "present in" if kind == "append_line" else "removed from"
             state.record(
                 "completed",
-                "The requested literal line is present in the target file.",
-                verification=verification, changed_paths=[] if already_present else [path],
+                f"The requested literal line is {action_past} the target file.",
+                verification=verification, changed_paths=[path] if changed else [],
                 readback_paths=[path], model_inference_used=False,
                 criteria_evidence=[
                     {
                         "criterion": plan.completion_criteria[0],
-                        "evidence": f"Read-back confirmed the exact line in {path}.",
+                        "evidence": f"Read-back confirmed the requested line state in {path}.",
                     },
                     {
                         "criterion": plan.completion_criteria[1],
@@ -1298,8 +1352,8 @@ class AgentLoop:
             )
             state.record(
                 "deterministic_microtask_completed",
-                "The one-file append completed without a model execution call.",
-                path=path, line=line, changed=not already_present,
+                "The one-file literal line operation completed without a model execution call.",
+                path=path, line=line, operation=kind, changed=changed,
                 readback_verified=True, model_inference_used=False,
             )
         except Exception as exc:
