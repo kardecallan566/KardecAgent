@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from kardecagent.agent.loop import AgentLoop, _deterministic_literal_append_operation, _deterministic_simple_file_plan, _validate_specialist_reassignment
+from kardecagent.agent.loop import AgentLoop, _deterministic_literal_append_operation, _deterministic_literal_remove_operation, _deterministic_simple_file_plan, _validate_specialist_reassignment
 from kardecagent.agent.plan import ExecutionPlan, PlanTracker, parse_plan
 from kardecagent.agent.recovery import RecoveryResult
 from kardecagent.agent.state import TaskState, TaskStatus
@@ -968,3 +968,125 @@ def test_reported_implemente_request_completes_as_verified_single_file_microtask
     assert completed.data["readback_verified"] is True
     report = next(event for event in state.events if event.event_type == "execution_report")
     assert report.data["report"]["reconciliation"]["completion_consistent"] is True
+
+
+def test_literal_append_extracts_code_without_natural_language_wrapper(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("a = 5+5\\nprint(a)\\n", encoding="utf-8")
+    task = "vamos adicionar mais um codigo na proxima linha esse aqui print(\\"kardec\\") dentro desse arquivo loucura.py"
+
+    operation = _deterministic_literal_append_operation(tmp_path, task, "loucura.py")
+
+    assert operation is not None
+    assert operation["line"] == 'print("kardec")'
+    assert operation["append_text"] == 'print("kardec")\\n'
+
+
+def test_literal_remove_uses_exact_line_mentioned_in_user_request(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text('a = 5+5\\nprint(a)\\nprint("kardec")\\n', encoding="utf-8")
+    task = 'eu quero apagar a linha que tem "na proxima linha esse aqui print("kardec") dentro desse arquivo loucura.py"'
+
+    operation = _deterministic_literal_remove_operation(tmp_path, task, "loucura.py")
+
+    assert operation is not None
+    assert operation["kind"] == "remove_line"
+    assert operation["line"] == 'print("kardec")'
+    assert operation["line_index"] == 2
+    assert len(operation["expected_sha256"]) == 64
+
+
+def test_literal_remove_resolves_recently_added_line_from_conversation(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text('a = 5+5\\nprint(a)\\nprint("kardec")\\n', encoding="utf-8")
+    task = "excelente agora vamos apagar esse comando que acabamos de adicionar"
+    history = [{
+        "role": "user",
+        "content": 'vamos adicionar mais um codigo na proxima linha esse aqui print("kardec") dentro desse arquivo loucura.py',
+    }]
+    loop = AgentLoop(FakeLLM([]), Settings(max_iterations=1))
+    state = TaskState(task, str(tmp_path))
+
+    plan = loop._create_plan(tmp_path, task, state, conversation_history=history)
+
+    assert plan is not None
+    assert plan.deterministic_operation is not None
+    assert plan.deterministic_operation["kind"] == "remove_line"
+    assert plan.deterministic_operation["line"] == 'print("kardec")'
+
+
+def test_literal_remove_refuses_ambiguous_duplicate_lines(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text('print("kardec")\\nprint("kardec")\\n', encoding="utf-8")
+    task = 'apague a linha print("kardec") do arquivo loucura.py'
+
+    assert _deterministic_literal_remove_operation(tmp_path, task, "loucura.py") is None
+
+
+def test_literal_remove_microtask_completes_without_model_inference(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = 'a = 5+5\\nprint(a)\\nprint("kardec")\\n'
+    target.write_text(original, encoding="utf-8")
+
+    class NoModelInference:
+        model = "lfm3:latest"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise AssertionError("A deterministic literal removal must not call the model.")
+
+    loop = AgentLoop(NoModelInference(), Settings(max_iterations=1))
+    task = 'eu quero apagar a linha que tem "na proxima linha esse aqui print("kardec") dentro desse arquivo loucura.py"'
+    state = loop.run(tmp_path, task, approval_callback=lambda _plan: True)
+
+    assert state.status is TaskStatus.COMPLETED
+    assert target.read_text(encoding="utf-8") == 'a = 5+5\\nprint(a)\\n'
+    completed = next(event for event in state.events if event.event_type == "deterministic_microtask_completed")
+    assert completed.data["operation"] == "remove_line"
+    assert completed.data["changed"] is True
+    assert completed.data["readback_verified"] is True
+    assert completed.data["model_inference_used"] is False
+
+
+def test_literal_remove_microtask_requires_approval(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = 'print("kardec")\\n'
+    target.write_text(original, encoding="utf-8")
+    loop = AgentLoop(FakeLLM([]), Settings(max_iterations=1))
+
+    state = loop.run(
+        tmp_path,
+        'apague a linha print("kardec") do arquivo loucura.py',
+        approval_callback=lambda _plan: False,
+    )
+
+    assert state.status is TaskStatus.FAILED
+    assert target.read_text(encoding="utf-8") == original
+    assert not any(event.event_type == "deterministic_microtask_started" for event in state.events)
+
+
+def test_literal_remove_refuses_concurrent_change_after_approval(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = 'print("kardec")\\n'
+    target.write_text(original, encoding="utf-8")
+
+    class NoModelInference:
+        model = "lfm3:latest"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise AssertionError("A deterministic literal removal must not call the model.")
+
+    loop = AgentLoop(NoModelInference(), Settings(max_iterations=1))
+
+    def mutate_then_approve(_plan):
+        target.write_text('print("kardec")\\n# user change\\n', encoding="utf-8")
+        return True
+
+    state = loop.run(
+        tmp_path,
+        'apague a linha print("kardec") do arquivo loucura.py',
+        approval_callback=mutate_then_approve,
+    )
+
+    assert state.status is TaskStatus.FAILED
+    assert target.read_text(encoding="utf-8") == 'print("kardec")\\n# user change\\n'
+    assert any(event.event_type == "deterministic_microtask_failed" for event in state.events)
