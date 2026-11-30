@@ -401,6 +401,103 @@ def _deterministic_python_symbol_replace_operation(
         "expected_sha256": fingerprint["sha256"],
     }
 
+
+def _compose_python_symbol_insertion(source: str, insert_at_line: int, block: str) -> str:
+    """Compose a top-level symbol insertion while preserving the file's newline style."""
+    lines = source.splitlines(keepends=True)
+    if isinstance(insert_at_line, bool) or not isinstance(insert_at_line, int):
+        raise ValueError("insert_at_line must be an integer")
+    if insert_at_line < 0 or insert_at_line > len(lines):
+        raise ValueError("insert_at_line is outside the source file")
+    newline = "\\r\\n" if "\\r\\n" in source else "\\n"
+    prefix = "".join(lines[:insert_at_line])
+    suffix = "".join(lines[insert_at_line:])
+    if prefix and not prefix.endswith(("\\n", "\\r")):
+        prefix += newline
+    if prefix and not prefix.endswith(newline * 2):
+        prefix += newline
+    inserted = block.rstrip("\\r\\n") + newline
+    if suffix and not suffix.startswith(newline):
+        inserted += newline
+    return prefix + inserted + suffix
+
+
+def _deterministic_python_symbol_insert_operation(
+    root: Path, task: str, target: str
+) -> dict | None:
+    """Prepare insertion of one user-supplied top-level Python symbol around a named anchor."""
+    if Path(target).suffix.lower() not in {".py", ".pyi"}:
+        return None
+    anchor_match = re.search(
+        r"\\b(?:antes\\s+da|depois\\s+da|before|after)\\s+"
+        r"(?:fun[cç][aã]o|classe|function|class)\\s+[`'\"]?([A-Za-z_]\\w*)",
+        task, re.IGNORECASE,
+    )
+    position_match = re.search(r"\\b(antes|depois|before|after)\\b", task, re.IGNORECASE)
+    snippets = re.findall(r"```(?:python|py)?[ \\t]*\\r?\\n(.*?)\\r?\\n```", task, re.IGNORECASE | re.DOTALL)
+    if anchor_match is None or position_match is None or len(snippets) != 1:
+        return None
+    anchor_name = anchor_match.group(1)
+    position = "before" if position_match.group(1).lower() in {"antes", "before"} else "after"
+    block = snippets[0]
+    try:
+        block_tree = ast.parse(block, filename=target)
+        fs = ProjectFilesystem(root)
+        fingerprint = fs.file_fingerprint(target)
+        source = fs.read_file(target)
+        tree = ast.parse(source, filename=target)
+    except (OSError, UnicodeError, ValueError, SyntaxError):
+        return None
+    inserted_nodes = [
+        node for node in block_tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    ]
+    if len(block_tree.body) != 1 or len(inserted_nodes) != 1:
+        return None
+    inserted_node = inserted_nodes[0]
+    new_name = getattr(inserted_node, "name", None)
+    if not isinstance(new_name, str) or not new_name.isidentifier():
+        return None
+    all_existing_names = {
+        getattr(node, "name", None) for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    }
+    if new_name in all_existing_names:
+        return None
+    anchors = [
+        node for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        and getattr(node, "name", None) == anchor_name
+    ]
+    if len(anchors) != 1:
+        return None
+    anchor = anchors[0]
+    start_line = min(
+        [anchor.lineno] + [
+            decorator.lineno for decorator in getattr(anchor, "decorator_list", [])
+        ]
+    )
+    end_line = getattr(anchor, "end_lineno", None)
+    if not isinstance(end_line, int):
+        return None
+    insert_at_line = start_line - 1 if position == "before" else end_line
+    expected_after = _compose_python_symbol_insertion(source, insert_at_line, block)
+    try:
+        ast.parse(expected_after, filename=target)
+    except SyntaxError:
+        return None
+    return {
+        "kind": "insert_python_symbol",
+        "path": target,
+        "symbol_name": new_name,
+        "symbol_kind": "class" if isinstance(inserted_node, ast.ClassDef) else "function",
+        "anchor_name": anchor_name,
+        "position": position,
+        "insert_at_line": insert_at_line,
+        "inserted_block": block,
+        "expected_sha256": fingerprint["sha256"],
+    }
+
 def _validate_specialist_reassignment(state: TaskState, board, payload: dict | None) -> dict | None:
     """Validate a user-approved role change against the persisted latest recommendation."""
     if payload is None:
