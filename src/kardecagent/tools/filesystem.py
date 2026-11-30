@@ -245,7 +245,7 @@ class ProjectFilesystem:
                         or self._digest(item["path"].read_bytes()) != self._digest(item["encoded"])
                     ):
                         raise RuntimeError("target changed after commit; preserving the external edit")
-                    self._atomic_write(item["path"], item["original"])
+                    self._atomic_write(item["path"], item["original"].decode("utf-8"))
                     if item["path"].read_bytes() != item["original"]:
                         raise IOError("rollback read-back mismatch")
                 except Exception as rollback_exc:
