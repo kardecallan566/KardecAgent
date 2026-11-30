@@ -1197,7 +1197,7 @@ def run_behavioral_benchmark(
         runtime_version=runtime_version,
         probes=selected_probes,
     )
-    current = perf_counter() if now is None else now
+    current = time() if now is None else now
     if cache is not None:
         cached = cache.get(key, now=current)
         if cached is not None:
