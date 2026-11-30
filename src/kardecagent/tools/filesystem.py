@@ -3,7 +3,10 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
+import uuid
 from pathlib import Path
+
+from .transaction_journal import FileTransactionJournal
 
 
 _UNSET = object()
@@ -19,6 +22,7 @@ class ProjectFilesystem:
 
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
+        self.recovery_conflicts = FileTransactionJournal(self.root).recover_pending()
 
     def safe_path(self, relative_path: str) -> Path:
         if not isinstance(relative_path, str) or not relative_path or chr(0) in relative_path:
@@ -137,12 +141,11 @@ class ProjectFilesystem:
         return created
 
     def write_files_transaction(self, changes: list[dict]) -> dict:
-        """Validate, stage, and commit a set of existing-file replacements as one recoverable transaction.
+        """Commit coordinated replacements with crash-recoverable rollback.
 
-        Every change must contain path, content, and the SHA-256 observed during
-        planning. All inputs are validated before the first replacement. If a
-        later replacement or read-back fails, already replaced files are
-        restored from their original bytes.
+        A durable prepared journal containing original and replacement bytes
+        is fsynced before any destination is replaced. Startup recovery rolls
+        back interrupted commits without overwriting unrelated external edits.
         """
         if not isinstance(changes, list) or not changes:
             raise ValueError("transaction requires at least one file change")
@@ -172,45 +175,56 @@ class ProjectFilesystem:
             original = path.read_bytes()
             if self._digest(original) != expected:
                 raise RuntimeError(f"file changed concurrently before transaction: {relative}")
-            # Decode the existing file before staging to enforce UTF-8 semantics.
             original.decode("utf-8")
             encoded = content.encode("utf-8")
+            temporary = path.parent / (
+                f".{path.name}.{uuid.uuid4().hex}.kardecagent-tmp"
+            )
             prepared.append({
-                "relative": relative, "path": path, "original": original,
-                "expected_sha256": expected, "encoded": encoded,
-                "mode": path.stat().st_mode, "temporary": None,
+                "relative": relative,
+                "path": path,
+                "original": original,
+                "expected_sha256": expected,
+                "encoded": encoded,
+                "mode": path.stat().st_mode,
+                "temporary": temporary,
             })
 
-        staged = []
-        committed = []
+        journal = FileTransactionJournal(self.root)
+        transaction_id = None
         try:
-            # Stage every replacement in its destination directory first.
+            # Persist the rollback material and deterministic staging paths
+            # before creating or replacing any workspace destination.
+            transaction_id = journal.prepare([
+                {
+                    "path": item["path"],
+                    "temporary": item["temporary"],
+                    "original": item["original"],
+                    "replacement": item["encoded"],
+                    "mode": item["mode"],
+                }
+                for item in prepared
+            ])
+
             for item in prepared:
-                fd, temporary_name = tempfile.mkstemp(
-                    prefix=f".{item['path'].name}.",
-                    suffix=".kardecagent-tmp",
-                    dir=item["path"].parent,
-                )
-                temporary = Path(temporary_name)
-                item["temporary"] = temporary
-                with os.fdopen(fd, "wb") as stream:
+                with item["temporary"].open("xb") as stream:
                     stream.write(item["encoded"])
                     stream.flush()
                     os.fsync(stream.fileno())
-                os.chmod(temporary, item["mode"])
-                staged.append(temporary)
+                os.chmod(item["temporary"], item["mode"])
 
-            # Recheck every source immediately before the first commit.
+            # Recheck every source before the first replacement and again
+            # immediately before each replacement to preserve concurrent edits.
             for item in prepared:
-                if not item["path"].is_file() or self._digest(item["path"].read_bytes()) != item["expected_sha256"]:
+                if (
+                    not item["path"].is_file()
+                    or self._digest(item["path"].read_bytes()) != item["expected_sha256"]
+                ):
                     raise RuntimeError(
                         f"file changed concurrently before transaction commit: {item['relative']}"
                     )
 
             for item in prepared:
-                # Recheck immediately before each replacement. If an external
-                # writer races with an earlier commit, rollback our prior files
-                # and never overwrite the externally changed target.
                 if (
                     not item["path"].is_file()
                     or self._digest(item["path"].read_bytes()) != item["expected_sha256"]
@@ -219,16 +233,20 @@ class ProjectFilesystem:
                         f"file changed concurrently during transaction: {item['relative']}"
                     )
                 os.replace(item["temporary"], item["path"])
-                item["temporary"] = None
-                committed.append(item)
+                self._fsync_parent(item["path"].parent)
 
             for item in prepared:
-                actual = item["path"].read_bytes()
-                if actual != item["encoded"]:
-                    raise IOError(f"transaction read-back verification failed for {item['relative']}")
+                if item["path"].read_bytes() != item["encoded"]:
+                    raise IOError(
+                        f"transaction read-back verification failed for {item['relative']}"
+                    )
 
+            # If the process stops after this durable marker, startup recovery
+            # only removes the journal; it never rolls back committed content.
+            journal.finish(transaction_id)
             return {
                 "committed": True,
+                "transaction_id": transaction_id,
                 "changed_paths": [item["relative"] for item in prepared],
                 "file_count": len(prepared),
                 "sha256": {
@@ -237,30 +255,33 @@ class ProjectFilesystem:
                 },
             }
         except Exception as exc:
-            rollback_errors = []
-            for item in reversed(committed):
+            if transaction_id is not None:
                 try:
-                    if (
-                        not item["path"].is_file()
-                        or self._digest(item["path"].read_bytes()) != self._digest(item["encoded"])
-                    ):
-                        raise RuntimeError("target changed after commit; preserving the external edit")
-                    self._atomic_write(item["path"], item["original"].decode("utf-8"))
-                    if item["path"].read_bytes() != item["original"]:
-                        raise IOError("rollback read-back mismatch")
+                    journal.rollback(transaction_id)
                 except Exception as rollback_exc:
-                    rollback_errors.append(f"{item['relative']}: {rollback_exc}")
-            if rollback_errors:
-                raise RuntimeError(
-                    f"file transaction failed ({exc}); rollback incomplete: {'; '.join(rollback_errors)}"
-                ) from exc
+                    raise RuntimeError(
+                        f"file transaction failed ({exc}); durable recovery is pending: {rollback_exc}"
+                    ) from exc
             raise
         finally:
-            for temporary in staged:
+            for item in prepared:
                 try:
-                    temporary.unlink(missing_ok=True)
+                    item["temporary"].unlink(missing_ok=True)
                 except OSError:
                     pass
+
+    @staticmethod
+    def _fsync_parent(directory: Path) -> None:
+        if os.name == "nt":
+            return
+        try:
+            descriptor = os.open(directory, os.O_RDONLY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+        except OSError:
+            pass
 
     def append_file(self, relative_path: str, content: str, *, expected_sha256=_UNSET) -> None:
         if not isinstance(content, str):
