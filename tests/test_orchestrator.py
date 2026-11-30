@@ -319,12 +319,13 @@ def test_subtask_skills_are_selected_and_loaded_only_after_explicit_approval(tmp
 
     def approve(skill_ids):
         approvals.append(skill_ids)
-        return True
+        return skill_ids == ("python-tests",)
 
     def execute(root, task, plan, state, **kwargs):
         observed_contexts.append(kwargs["context"]["skill_prompt_sections"])
         state.transition(TaskStatus.VERIFYING, reason="Fixture verification.")
         state.transition(TaskStatus.VERIFIED, reason="Fixture verified.")
+        state.record("completed", "Fixture completion evidence.", result="fixture verification passed")
         state.transition(TaskStatus.COMPLETED, reason="Fixture completed.")
         return state
 
@@ -336,7 +337,8 @@ def test_subtask_skills_are_selected_and_loaded_only_after_explicit_approval(tmp
     )
 
     assert result.completed
-    assert approvals == [("python-tests",)]
+    assert ("python-tests",) in approvals
+    assert len(approvals) > 1
     assert len(observed_contexts) == 1
     assert "REFERENCE SKILL: Python Testing" in observed_contexts[0][0]
 
@@ -367,6 +369,7 @@ def test_subtask_skill_refusal_keeps_skill_instructions_unloaded(tmp_path: Path,
         observed.extend(kwargs["context"]["skill_prompt_sections"])
         state.transition(TaskStatus.VERIFYING, reason="Fixture verification.")
         state.transition(TaskStatus.VERIFIED, reason="Fixture verified.")
+        state.record("completed", "Fixture completion evidence.", result="fixture verification passed")
         state.transition(TaskStatus.COMPLETED, reason="Fixture completed.")
         return state
 
@@ -403,13 +406,16 @@ def test_specialist_model_executes_only_after_explicit_subtask_approval(tmp_path
         scope=("src",), plan_steps=(1,), role="developer",
     ))
     seen_models = []
+    handoff_contexts = []
     approvals = []
 
     def fake_execute(self, *args, **kwargs):
         seen_models.append(self.llm.model)
+        handoff_contexts.append(kwargs.get("context", {}).get("specialist_handoff"))
         state = args[3]
         state.transition(TaskStatus.VERIFYING, reason="fixture verification")
         state.transition(TaskStatus.VERIFIED, reason="fixture verified")
+        state.record("completed", "Fixture completion evidence.", result="fixture verification passed")
         state.transition(TaskStatus.COMPLETED, reason="fixture completed")
         return state
 
@@ -421,6 +427,9 @@ def test_specialist_model_executes_only_after_explicit_subtask_approval(tmp_path
 
     assert result.completed
     assert seen_models == ["coder"]
+    assert handoff_contexts[0]["role"] == "developer"
+    assert handoff_contexts[0]["allowed_paths"] == ["src"]
+    assert handoff_contexts[0]["permissions_granted"] == []
     assert len(approvals) == 1
     assert approvals[0].target_model == "coder"
     assert approvals[0].trigger == "subtask_assignment"
@@ -453,6 +462,7 @@ def test_specialist_model_is_not_used_without_approval_callback(tmp_path: Path, 
         state = args[3]
         state.transition(TaskStatus.VERIFYING, reason="fixture verification")
         state.transition(TaskStatus.VERIFIED, reason="fixture verified")
+        state.record("completed", "Fixture completion evidence.", result="fixture verification passed")
         state.transition(TaskStatus.COMPLETED, reason="fixture completed")
         return state
 
@@ -492,6 +502,7 @@ def test_rejected_specialist_model_keeps_primary_for_subtask(tmp_path: Path, mon
         state = args[3]
         state.transition(TaskStatus.VERIFYING, reason="fixture verification")
         state.transition(TaskStatus.VERIFIED, reason="fixture verified")
+        state.record("completed", "Fixture completion evidence.", result="fixture verification passed")
         state.transition(TaskStatus.COMPLETED, reason="fixture completed")
         return state
 
@@ -503,3 +514,200 @@ def test_rejected_specialist_model_keeps_primary_for_subtask(tmp_path: Path, mon
 
     assert result.completed
     assert seen_models == ["primary"]
+
+
+def test_resume_rejects_unknown_subtask_instead_of_running_another(tmp_path):
+    orchestrator = Orchestrator(FakeLLM("{}"), Settings())
+    board = TaskBoard()
+    board.add(Subtask("available", "Available", "Work", scope=("src",), plan_steps=(1,)))
+    calls = []
+
+    with pytest.raises(OrchestrationError, match="unknown subtask"):
+        orchestrator.execute_sequentially(
+            board,
+            lambda subtask: calls.append(subtask.id),
+            resume_subtask_id="missing",
+        )
+    assert calls == []
+    assert board.get("available").status is SubtaskStatus.PENDING
+
+
+def test_resume_rejects_target_with_unfinished_dependencies(tmp_path):
+    orchestrator = Orchestrator(FakeLLM("{}"), Settings())
+    board = TaskBoard()
+    board.add(Subtask("dependency", "Dependency", "Work", scope=("src",), plan_steps=(1,)))
+    board.add(Subtask(
+        "target", "Target", "Work", scope=("tests",),
+        dependencies=("dependency",), plan_steps=(2,),
+    ))
+    calls = []
+
+    with pytest.raises(OrchestrationError, match="dependencies must be completed"):
+        orchestrator.execute_sequentially(
+            board,
+            lambda subtask: calls.append(subtask.id),
+            resume_subtask_id="target",
+        )
+    assert calls == []
+    assert board.get("dependency").status is SubtaskStatus.PENDING
+
+
+def test_executor_result_for_wrong_subtask_is_rejected(tmp_path):
+    orchestrator = Orchestrator(FakeLLM("{}"), Settings())
+    board = TaskBoard()
+    board.add(Subtask("expected", "Expected", "Work", scope=("src",), plan_steps=(1,)))
+
+    result = orchestrator.execute_sequentially(
+        board,
+        lambda subtask: SubtaskExecutionResult(
+            "different", "completed", "wrong result", ["some evidence"]
+        ),
+    )
+
+    assert not result.completed
+    assert result.get("expected").status is SubtaskStatus.FAILED
+    assert "expected 'expected'" in result.get("expected").result
+
+
+def test_completed_executor_result_requires_nonempty_evidence(tmp_path):
+    orchestrator = Orchestrator(FakeLLM("{}"), Settings())
+    board = TaskBoard()
+    board.add(Subtask("1", "Work", "Work", scope=("src",), plan_steps=(1,)))
+
+    result = orchestrator.execute_sequentially(
+        board,
+        lambda subtask: SubtaskExecutionResult(subtask.id, "completed", "done", []),
+    )
+
+    assert not result.completed
+    assert result.get("1").status is SubtaskStatus.FAILED
+    assert "requires at least one evidence item" in result.get("1").result
+
+
+@pytest.mark.parametrize("value", [0, -1, True, "2"])
+def test_parallelism_limit_requires_positive_integer(tmp_path, value):
+    orchestrator = Orchestrator(FakeLLM("{}"), Settings())
+    board = TaskBoard()
+    board.add(Subtask("1", "Work", "Work", scope=("src",), plan_steps=(1,)))
+
+    with pytest.raises(OrchestrationError, match="parallelism_limit"):
+        orchestrator.execute_sequentially(
+            board,
+            lambda subtask: SubtaskExecutionResult(subtask.id, "completed", "done", ["verified"]),
+            parallelism_limit=value,
+        )
+
+
+@pytest.mark.parametrize("value", [0, -1, True, "2"])
+def test_resume_step_requires_positive_integer(tmp_path, value):
+    orchestrator = Orchestrator(FakeLLM("{}"), Settings())
+    board = TaskBoard()
+    board.add(Subtask("1", "Work", "Work", scope=("src",), plan_steps=(1,)))
+
+    with pytest.raises(OrchestrationError, match="resume_step"):
+        orchestrator.execute_sequentially(
+            board,
+            lambda subtask: SubtaskExecutionResult(subtask.id, "completed", "done", ["verified"]),
+            resume_step=value,
+        )
+
+
+def test_typed_specialist_handoff_contains_only_approved_scope_and_context(tmp_path):
+    from kardecagent.agent.specialist_handoff import SpecialistHandoff, SpecialistHandoffError
+
+    board = TaskBoard()
+    dependency = Subtask("base", "Base", "Build base", scope=("src/base",), plan_steps=(1,))
+    dependency.status = SubtaskStatus.COMPLETED
+    dependency.result = "Base implemented"
+    dependency.evidence = ["base tests passed"]
+    board.add(dependency)
+    target = Subtask("tests", "Test base", "Validate base", role="tester", scope=("tests/base",), dependencies=("base",), plan_steps=(2,))
+    board.add(target)
+    handoff = SpecialistHandoff.build("Project task", make_plan(2), target, board)
+    payload = handoff.as_dict()
+    assert payload["role"] == "tester"
+    assert payload["approved_plan_steps"] == [2]
+    assert payload["allowed_paths"] == ["tests/base"]
+    assert payload["dependencies"] == [{"subtask_id": "base", "summary": "Base implemented", "evidence": ["base tests passed"]}]
+    assert payload["permissions_granted"] == []
+    assert payload["authority"] == "approved_plan_and_declared_scope_only"
+    dependency.status = SubtaskStatus.FAILED
+    with pytest.raises(SpecialistHandoffError, match="not completed"):
+        SpecialistHandoff.build("Project task", make_plan(2), target, board)
+
+
+def test_specialist_outcome_rejects_wrong_subtask_and_unsubstantiated_success(tmp_path):
+    from kardecagent.agent.specialist_handoff import SpecialistHandoff, SpecialistOutcome, SpecialistHandoffError
+    board = TaskBoard()
+    subtask = Subtask("one", "Work", "Do work", role="developer", scope=("src",), plan_steps=(1,))
+    board.add(subtask)
+    handoff = SpecialistHandoff.build("Project", make_plan(1), subtask, board)
+    with pytest.raises(SpecialistHandoffError, match="does not match"):
+        SpecialistOutcome.validate(handoff, subtask_id="other", status="completed", summary="done", evidence=["verified"])
+    with pytest.raises(SpecialistHandoffError, match="requires evidence"):
+        SpecialistOutcome.validate(handoff, subtask_id="one", status="completed", summary="done", evidence=[])
+    outcome = SpecialistOutcome.validate(handoff, subtask_id="one", status="completed", summary="done", evidence=["tests passed"])
+    assert outcome.handoff_id == handoff.handoff_id
+    assert outcome.as_dict()["role"] == "developer"
+
+
+def test_decomposition_accepts_security_and_documentation_specialists(tmp_path):
+    response = '{"subtasks":['
+    response += '{"id":"1","title":"Security review","objective":"Review security","role":"security_reviewer","scope":["src"],"dependencies":[],"completion_criteria":["review"],"plan_steps":[1]},'
+    response += '{"id":"2","title":"Docs","objective":"Document API","role":"documenter","scope":["docs"],"dependencies":[],"completion_criteria":["docs"],"plan_steps":[2]}]}'
+    board = Orchestrator(FakeLLM(response), Settings()).decompose(make_plan(2), tmp_path)
+    assert board.get("1").role == "security_reviewer"
+    assert board.get("2").role == "documenter"
+
+
+def test_failure_router_recommends_specialist_without_automatic_reassignment():
+    from kardecagent.agent.failure_routing import SpecialistFailureRouter
+
+    recommendation = SpecialistFailureRouter.recommend(
+        {"category": "verification", "recovery_guidance": "Inspect failed assertions."},
+        current_role="developer",
+    )
+    payload = recommendation.as_dict()
+    assert payload["suggested_role"] == "tester"
+    assert payload["requires_user_approval"] is True
+    assert payload["automatic_reassignment"] is False
+    assert payload["model_switch_performed"] is False
+    assert payload["skill_activation_performed"] is False
+    assert "Inspect failed assertions." in payload["reason"]
+
+
+def test_failure_router_unknown_category_uses_safe_review_fallback():
+    from kardecagent.agent.failure_routing import SpecialistFailureRouter
+
+    recommendation = SpecialistFailureRouter.recommend(
+        {"category": "untrusted-invented-category"}, current_role="developer"
+    )
+    assert recommendation.failure_category == "unknown"
+    assert recommendation.suggested_role == "reviewer"
+    assert recommendation.automatic_reassignment is False
+
+
+def test_orchestrator_records_failure_route_without_changing_role(tmp_path):
+    from kardecagent.agent.state import TaskState
+
+    orchestrator = Orchestrator(FakeLLM("{}"), Settings())
+    board = TaskBoard()
+    board.add(Subtask("one", "Implement", "Implement feature", role="developer", scope=("src",), plan_steps=(1,)))
+    parent = TaskState("parent task", str(tmp_path))
+    parent.transition(TaskStatus.RUNNING)
+
+    result = orchestrator.execute_sequentially(
+        board,
+        lambda subtask: SubtaskExecutionResult(
+            subtask.id, "failed", "verification failed", [],
+            diagnostic={"category": "verification", "recovery_guidance": "Run focused tests."},
+        ),
+        parent_state=parent,
+    )
+    route_events = [event for event in parent.events if event.event_type == "specialist_failure_route_recommended"]
+    assert result.get("one").status is SubtaskStatus.FAILED
+    assert result.get("one").role == "developer"
+    assert len(route_events) == 1
+    recommendation = route_events[0].data["recommendation"]
+    assert recommendation["suggested_role"] == "tester"
+    assert recommendation["automatic_reassignment"] is False

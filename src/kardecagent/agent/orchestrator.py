@@ -11,7 +11,7 @@ from typing import Callable
 from ..config import Settings
 from ..llm.router import ChatClient, EscalatingLLMClient, ModelSwitchRequest
 from ..llm.cleaner import extract_json_payload
-from ..project import project_snapshot
+from ..project import project_inventory, project_snapshot
 from .diagnostics import diagnose_failure
 from .adaptive_intelligence import AdaptiveIntelligenceEngine
 from .skills import SkillCatalog, SkillError
@@ -21,6 +21,8 @@ from .loop import AgentLoop
 from .plan import ExecutionPlan
 from .recovery import RecoveryManager
 from .retry_policy import RetryPolicy
+from .specialist_handoff import SpecialistHandoff, SpecialistOutcome
+from .failure_routing import SpecialistFailureRouter
 from .state import TaskStatus
 from ..tasks import Subtask, SubtaskManager, TaskBoard, SubtaskStatus
 
@@ -32,7 +34,9 @@ Rules:
 - Never expand the approved scope.
 - Every subtask must map to one or more approved plan steps.
 - Every implementation subtask must declare a non-empty project-relative scope.
+- project_files is a bounded, relevance-ranked path sample. project_map.total_files, top_level_directories and extension_counts describe the full workspace; directory_map is a bounded top-directory sample with parent relationships and file counts. Never assume omitted paths do not exist; use native list/search tools during execution. Treat index_cache as cache telemetry, not source semantics.
 - Dependencies must be explicit.
+- role must be one of: architect, developer, debugger, tester, reviewer, security_reviewer, documenter, planner.
 - Independent subtasks may run in parallel only when dependencies and file scopes do not overlap.
 - Return ONLY JSON:
 {"subtasks":[{"id":"1","title":"...","objective":"...","scope":["src/..."],"dependencies":[],"completion_criteria":["..."],"plan_steps":[1]}]}
@@ -49,6 +53,7 @@ class SubtaskExecutionResult:
     evidence: list[str]
     resume_step: int = 1
     diagnostic: dict | None = None
+    specialist_outcome: dict | None = None
 
 class Orchestrator:
     """Decomposes approved plans and runs scoped subtasks on consented model clients."""
@@ -81,19 +86,34 @@ class Orchestrator:
         ]
 
     def should_decompose(
-        self, plan: ExecutionPlan, project_root: Path, *, assessment=None
+        self, plan: ExecutionPlan, project_root: Path, *, assessment=None,
+        project_file_count: int | None = None,
     ) -> bool:
         manager = SubtaskManager(project_root)
+        file_count = (
+            project_file_count if project_file_count is not None
+            else len(project_snapshot(project_root))
+        )
         return bool(
             (assessment is not None and assessment.recommend_decomposition)
-            or manager.should_decompose(plan.steps, len(project_snapshot(project_root)))
+            or manager.should_decompose(plan.steps, file_count)
         )
 
-    def decompose(self, plan: ExecutionPlan, project_root: Path) -> TaskBoard:
+    def decompose(
+        self, plan: ExecutionPlan, project_root: Path, *,
+        inventory: dict | None = None,
+    ) -> TaskBoard:
         manager = SubtaskManager(project_root)
+        inventory = (
+            inventory if inventory is not None
+            else project_inventory(project_root, limit=120)
+        )
         context = {
             "approved_plan": plan.as_dict(),
-            "project_files": project_snapshot(project_root, limit=500),
+            "project_files": inventory["files"],
+            "project_map": {
+                key: value for key, value in inventory.items() if key != "files"
+            },
             "constraints": {"max_subtasks": manager.max_subtasks, "max_depth": manager.max_depth},
         }
         messages = [
@@ -207,7 +227,23 @@ class Orchestrator:
         parallelism_limit: int | None = None,
         model_switch_approval_callback: Callable[[ModelSwitchRequest], bool] | None = None,
     ) -> TaskBoard:
-        effective_parallelism = max(1, min(4, int(parallelism_limit or self.settings.max_parallel_subtasks)))
+        if parallelism_limit is not None and (
+            type(parallelism_limit) is not int or parallelism_limit < 1
+        ):
+            raise OrchestrationError("parallelism_limit must be a positive integer")
+        if type(resume_step) is not int or resume_step < 1:
+            raise OrchestrationError("resume_step must be a positive integer")
+        if resume_subtask_id is not None and resume_subtask_id not in board.subtasks:
+            raise OrchestrationError(
+                f"cannot resume unknown subtask {resume_subtask_id!r}"
+            )
+        configured_parallelism = self.settings.max_parallel_subtasks
+        if type(configured_parallelism) is not int or configured_parallelism < 1:
+            configured_parallelism = 1
+        requested_parallelism = (
+            parallelism_limit if parallelism_limit is not None else configured_parallelism
+        )
+        effective_parallelism = max(1, min(4, requested_parallelism))
         while not board.completed:
             ready = board.ready()
             if not ready:
@@ -224,7 +260,18 @@ class Orchestrator:
                 break
 
             if resume_subtask_id is not None:
-                batch = [next((item for item in ready if item.id == resume_subtask_id), ready[0])]
+                resume_target = next(
+                    (item for item in ready if item.id == resume_subtask_id),
+                    None,
+                )
+                if resume_target is None:
+                    target = board.get(resume_subtask_id)
+                    raise OrchestrationError(
+                        f"cannot resume subtask {resume_subtask_id!r}: "
+                        f"status={target.status.value}; dependencies must be completed "
+                        "and the subtask must be pending"
+                    )
+                batch = [resume_target]
             else:
                 batch = self._parallel_batch(
                     ready, limit=effective_parallelism
@@ -250,13 +297,43 @@ class Orchestrator:
                         resume_step if subtask.id == resume_subtask_id
                         else max(1, int(subtask.current_step))
                     )
-                    if requested_step > 1:
-                        return executor(subtask, requested_step)
-                    return executor(subtask)
+                    raw_result = (
+                        executor(subtask, requested_step)
+                        if requested_step > 1
+                        else executor(subtask)
+                    )
+                    if not isinstance(raw_result, SubtaskExecutionResult):
+                        raise OrchestrationError(
+                            "subtask executor must return SubtaskExecutionResult"
+                        )
+                    if raw_result.subtask_id != subtask.id:
+                        raise OrchestrationError(
+                            f"executor returned result for subtask {raw_result.subtask_id!r}; "
+                            f"expected {subtask.id!r}"
+                        )
+                    if not isinstance(raw_result.status, str) or not raw_result.status.strip():
+                        raise OrchestrationError("subtask result status must be non-empty text")
+                    if not isinstance(raw_result.summary, str) or not raw_result.summary.strip():
+                        raise OrchestrationError("subtask result summary must be non-empty text")
+                    if not isinstance(raw_result.evidence, list) or any(
+                        not isinstance(item, str) or not item.strip()
+                        for item in raw_result.evidence
+                    ):
+                        raise OrchestrationError("subtask result evidence must be a list of non-empty strings")
+                    if raw_result.status == "completed" and not raw_result.evidence:
+                        raise OrchestrationError(
+                            "completed subtask result requires at least one evidence item"
+                        )
+                    return raw_result
                 except Exception as exc:
                     return SubtaskExecutionResult(
                         subtask.id, "failed",
-                        f"Subtask executor raised {type(exc).__name__}: {exc}", [],
+                        f"Subtask executor contract failed: {type(exc).__name__}: {exc}", [],
+                        diagnostic={
+                            "category": "orchestration_contract",
+                            "message": str(exc),
+                            "exception": type(exc).__name__,
+                        },
                     )
 
             if len(batch) == 1:
@@ -299,6 +376,15 @@ class Orchestrator:
                             diagnostic=result.diagnostic,
                             resume_step=result.resume_step,
                             board=board.as_dict(),
+                        )
+                        route = SpecialistFailureRouter.recommend(
+                            result.diagnostic, current_role=subtask.role
+                        )
+                        parent_state.record(
+                            "specialist_failure_route_recommended",
+                            "A specialist role was recommended for triage; no reassignment or model change was performed.",
+                            subtask_id=subtask.id,
+                            recommendation=route.as_dict(),
                         )
                         prior_retries = sum(
                             1 for event in parent_state.events
@@ -511,6 +597,14 @@ class Orchestrator:
                 return SubtaskExecutionResult(
                     subtask.id, "failed", message, [], diagnostic=diagnostic
                 )
+            handoff = SpecialistHandoff.build(parent_task, parent_plan, subtask, board)
+            if parent_state is not None:
+                with self._progress_lock:
+                    parent_state.record(
+                        "specialist_handoff_created",
+                        "Typed specialist handoff created within the approved plan and declared scope.",
+                        handoff=handoff.as_dict(),
+                    )
             subplan = self._subtask_plan(parent_plan, subtask)
             from .state import TaskState
             state = TaskState(
@@ -536,19 +630,18 @@ class Orchestrator:
                                 parent_state.record(
                                     "subtask_" + event.event_type,
                                     event.message,
-                                    subtask_id=subtask.id,
-                                    **event.data,
+                                    **{**event.data, "subtask_id": subtask.id},
                                 )
                             elif event.event_type in {
                                 "model_request_started", "model_response_received",
                                 "model_request_failed", "tool_started", "tool_result",
-                                "tool_error",
+                                "tool_error", "file_change", "integrity_change",
+                                "plan_step_completed", "verification", "verification_failed",
                             }:
                                 parent_state.record(
                                     event.event_type,
                                     event.message,
-                                    subtask_id=subtask.id,
-                                    **event.data,
+                                    **{**event.data, "subtask_id": subtask.id},
                                 )
                         propagated_model_events = len(current_state.events)
                         parent_state.record(
@@ -582,6 +675,7 @@ class Orchestrator:
                     "parent_plan": parent_plan.as_dict(),
                     "subtask": subtask.as_dict(),
                     "specialist_role": subtask.role,
+                    "specialist_handoff": handoff.as_dict(),
                     "skill_prompt_sections": combined_skill_sections,
                 },
                 allowed_scope=subtask.scope,
@@ -732,10 +826,22 @@ class Orchestrator:
                     fallback_message=summary,
                 ).as_dict()
                 summary = summary + " Diagnostic: " + diagnostic["message"]
+            outcome = SpecialistOutcome.validate(
+                handoff, subtask_id=subtask.id, status=result_state.status.value,
+                summary=summary, evidence=evidence[-10:],
+            )
+            if parent_state is not None:
+                with self._progress_lock:
+                    parent_state.record(
+                        "specialist_handoff_returned",
+                        "Specialist returned a typed outcome for coordinator reconciliation.",
+                        outcome=outcome.as_dict(),
+                    )
             return SubtaskExecutionResult(
                 subtask.id, result_state.status.value, summary, evidence[-10:],
                 resume_step=result_state.active_plan_step,
                 diagnostic=diagnostic,
+                specialist_outcome=outcome.as_dict(),
             )
 
         return self.execute_sequentially(

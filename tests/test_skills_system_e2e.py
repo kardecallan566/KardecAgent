@@ -134,7 +134,7 @@ def test_skill_selection_is_deterministic_and_bounded_for_large_catalog(tmp_path
     catalog = SkillCatalog(tmp_path)
     first = SkillOrchestrator(catalog, max_skills=3).select("python testing database")
     second = SkillOrchestrator(catalog, max_skills=3).select("python testing database")
-    assert len(catalog.discover()) == 60
+    assert sum(item.source == "project" for item in catalog.discover()) == 60
     assert first.candidate_ids == second.candidate_ids
     assert len(first.candidate_ids) <= 3
 

@@ -7,6 +7,31 @@ from kardecagent.config import Settings
 from kardecagent.llm.client import LLMResponse
 
 
+
+
+import pytest
+
+from kardecagent.agent.executor import AgentExecutor
+
+
+@pytest.fixture(autouse=True)
+def _stub_independent_reviewer_for_execution_fixtures(monkeypatch):
+    """Keep deterministic execution tests independent from reviewer prompt calls.
+
+    The reviewer contract and failure modes are covered in test_independent_review.py.
+    These modules focus on execution behavior and use scripted implementer responses.
+    """
+    monkeypatch.setattr(
+        AgentExecutor,
+        "_independent_review",
+        lambda self, root, task, plan, state, verification, allowed_scope: {
+            "status": "pass",
+            "summary": "Deterministic reviewer fixture approved the verified test artifact.",
+            "findings": [],
+        },
+    )
+
+
 class FakeLLM:
     def __init__(self, responses: list[str]) -> None:
         self.responses = iter(responses)
@@ -27,11 +52,11 @@ def test_execute_approved_plan_does_not_request_approval(tmp_path: Path):
         encoding="utf-8",
     )
     llm = FakeLLM([
-        '{"tool":"run_checks","arguments":{"kind":"test"},"plan_step":1}',
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"The test check was executed and its result recorded."},"plan_step":1}',
+        '{"tool":"run_checks","arguments":{"kind":"validate"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Static HTML validation passed."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":["verified"]}}',
     ])
-    loop = AgentLoop(llm, Settings(max_iterations=2))
+    loop = AgentLoop(llm, Settings(max_iterations=3))
     plan = ExecutionPlan("Approved", ["Validate"], ["validator"], [], ["verified"])
     state = make_state(tmp_path)
 
@@ -202,15 +227,15 @@ def test_finish_rejects_missing_criterion_evidence_before_accepting_complete_evi
         encoding="utf-8",
     )
     llm = FakeLLM([
-        '{"tool":"run_checks","arguments":{"kind":"test"},"plan_step":1}',
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"The test check was executed and its result recorded."},"plan_step":1}',
+        '{"tool":"run_checks","arguments":{"kind":"validate"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Static HTML validation passed."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":'
         '[{"criterion":"Page validates","evidence":"validator passed"}]}}',
         '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":'
         '[{"criterion":"Page validates","evidence":"validator passed"},'
         '{"criterion":"Mobile viewport exists","evidence":"viewport meta tag is present"}]}}',
     ])
-    loop = AgentLoop(llm, Settings(max_iterations=3))
+    loop = AgentLoop(llm, Settings(max_iterations=4))
     plan = ExecutionPlan(
         "Approved",
         ["Validate"],
@@ -427,7 +452,7 @@ def test_executor_stops_repeated_future_step_actions_instead_of_burning_iteratio
     loop = AgentLoop(llm, Settings(max_iterations=20))
     plan = ExecutionPlan(
         "Create a counter",
-        ["Read the project metadata file", "Create the counter file if missing", "Write a counter from 0 to 10"],
+        ["Inspect the project manifest before creating the counter", "Create teste.py if missing", "Write a counter from 0 to 10"],
         ["Read back teste.py"],
         [],
         ["teste.py contains a counter from 0 to 10"],
@@ -472,17 +497,17 @@ def test_executor_advances_only_after_explicit_step_completion(tmp_path: Path):
     )
     llm = FakeLLM([
         '{"tool":"read_file","arguments":{"path":"pyproject.toml"},"plan_step":1}',
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Read pyproject.toml and confirmed the project metadata."},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Inspected the project manifest and confirmed its project metadata before creating the counter."},"plan_step":1}',
         '{"tool":"write_file","arguments":{"path":"teste.py","content":"# counter placeholder\\n"},"plan_step":2}',
         '{"tool":"complete_step","arguments":{"step":2,"evidence":"Created teste.py and verified it exists."},"plan_step":2}',
-        '{"tool":"write_file","arguments":{"path":"teste.py","content":"for i in range(11):\n    print(i)\n"},"plan_step":3}',
+        '{"tool":"append_file","arguments":{"path":"teste.py","content":"for i in range(11):\n    print(i)\n"},"plan_step":3}',
         '{"tool":"complete_step","arguments":{"step":3,"evidence":"Read back the file and confirmed the loop prints values 0 through 10."},"plan_step":3}',
         '{"tool":"finish","arguments":{"reason":"Counter file created and verified.","criteria_evidence":[{"criterion":"teste.py contains a counter from 0 to 10","evidence":"Read-back confirms range(11) and print(i)."}]}}',
     ])
     loop = AgentLoop(llm, Settings(max_iterations=10))
     plan = ExecutionPlan(
         "Create a counter",
-        ["Read the project metadata file", "Create teste.py if missing", "Write a counter from 0 to 10"],
+        ["Inspect the project manifest before creating the counter", "Create teste.py if missing", "Write a counter from 0 to 10"],
         ["Read back teste.py"],
         [],
         ["teste.py contains a counter from 0 to 10"],
@@ -490,8 +515,16 @@ def test_executor_advances_only_after_explicit_step_completion(tmp_path: Path):
 
     result = loop.execute_approved_plan(tmp_path, "create counter", plan, make_state(tmp_path))
 
-    assert result.status is TaskStatus.COMPLETED, [(event.event_type, {key: event.data.get(key) for key in ("tool", "plan_step", "reason", "intent", "observed_tools", "error")}) for event in result.events if event.event_type in {"tool_result", "semantic_step_evidence", "semantic_step_completion_rejected", "tool_error"}]
-    assert (tmp_path / "teste.py").read_text(encoding="utf-8") == "for i in range(11):\n    print(i)\n"
+    assert result.status is TaskStatus.COMPLETED, [
+        (event.event_type, event.data)
+        for event in result.events
+        if event.event_type in {
+            "semantic_step_evidence", "semantic_step_completion_rejected",
+            "artifact_verification", "artifact_verification_failed",
+            "integrity_change", "plan_scope_violation", "tool_result", "tool_error",
+        }
+    ]
+    assert (tmp_path / "teste.py").read_text(encoding="utf-8") == "# counter placeholder\nfor i in range(11):\n    print(i)\n"
     assert [event.data["step"] for event in result.events if event.event_type == "plan_step_completed"] == [1, 2, 3]
 
 
@@ -520,14 +553,15 @@ def test_executor_escalates_after_repeated_invalid_tool_protocol_with_approval(t
 
     weak = SequenceClient("small-coder", ["not-json", "not-json"])
     strong = SequenceClient("strong-coder", [
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Analyzed the task and confirmed the approved operation is ready to finish."},"plan_step":1}',
+        '{"tool":"read_file","arguments":{"path":"pyproject.toml"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Inspected the project manifest and test fixture before proceeding."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":[{"criterion":"done","evidence":"verified"}]}}',
     ])
     approvals = []
     llm = EscalatingLLMClient(weak, [strong])
     llm.set_approval_callback(lambda request: approvals.append(request) or True)
     loop = AgentLoop(llm, Settings(max_iterations=6))
-    plan = ExecutionPlan("Small task", ["Analyze the task result and finish"], ["checks"], [], ["done"])
+    plan = ExecutionPlan("Small task", ["Inspect and finish"], ["checks"], [], ["done"])
 
     result = loop.execute_approved_plan(tmp_path, "small task", plan, make_state(tmp_path))
 
@@ -542,11 +576,12 @@ def test_executor_escalates_after_repeated_invalid_tool_protocol_with_approval(t
 
 def test_subtask_defers_global_verification_until_parent_integration(tmp_path: Path):
     llm = FakeLLM([
-        '{"tool":"write_file","arguments":{"path":"component.py","content":"READY = True"},"plan_step":1}',
-        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Created component.py and recorded its change."},"plan_step":1}',
-        '{"tool":"finish","arguments":{"reason":"component ready","criteria_evidence":[{"criterion":"component exists","evidence":"component implementation is present"}]}}',
+        '{"tool":"write_file","arguments":{"path":"component.py","content":"VALUE = 1\\n"},"plan_step":1}',
+        '{"tool":"read_file","arguments":{"path":"component.py"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Created component.py and read it back to confirm VALUE = 1."},"plan_step":1}',
+        '{"tool":"finish","arguments":{"reason":"component ready","criteria_evidence":[{"criterion":"component exists","evidence":"component.py exists and its contents were read back"}]}}',
     ])
-    loop = AgentLoop(llm, Settings(max_iterations=3))
+    loop = AgentLoop(llm, Settings(max_iterations=4))
     plan = ExecutionPlan(
         "Implement component",
         ["Implement component"],
@@ -817,7 +852,7 @@ def test_executor_uses_native_tool_calling_for_file_replacement(tmp_path: Path):
             raise AssertionError("executor should use native tool calling")
     llm = NativeFakeLLM()
     loop = AgentLoop(llm, Settings(max_iterations=5))
-    plan = ExecutionPlan("Replace file", ["Modify loucura.py"], ["Read back saved file"], [], ["calculator saved"])
+    plan = ExecutionPlan("Replace file", ["Implement calculator by replacing loucura.py"], ["Read back saved file"], [], ["calculator saved"])
     result = loop.execute_approved_plan(tmp_path, "replace loucura.py with calculator", plan, make_state(tmp_path))
     assert result.status is TaskStatus.COMPLETED, [(e.event_type, e.message, e.data.get("error"), e.data.get("tool")) for e in result.events[-20:]]
     assert target.read_text(encoding="utf-8") == calculator
@@ -888,3 +923,56 @@ def test_read_only_inspection_step_can_complete_and_advance(tmp_path: Path):
         and event.data.get("plan_step") == 1
         for event in result.events
     )
+
+
+def test_bound_messages_marks_only_plain_history_as_optional(tmp_path: Path):
+    from kardecagent.agent.executor import AgentExecutor
+    from kardecagent.agent.plan import PlanTracker
+
+    plan = ExecutionPlan("Inspect project", ["Inspect project files"], [], [], ["Files inspected"])
+    state = make_state(tmp_path)
+    messages = [
+        {"role": "system", "content": "System policy."},
+        {"role": "user", "content": "Original task contract."},
+        {"role": "assistant", "content": "An older explanatory turn."},
+        {"role": "user", "content": '{"tool":"read_file","result":"canonical file evidence"}'},
+        {"role": "assistant", "content": '{"tool":"read_file","arguments":{"path":"main.py"}}'},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call-1"}]},
+        {"role": "tool", "content": "Tool output must remain canonical."},
+        {"role": "user", "content": "Latest user instruction."},
+    ]
+
+    bounded = AgentExecutor._bound_messages(messages, state, PlanTracker(plan))
+
+    assert bounded[0] == messages[0]
+    assert bounded[1] == messages[1]
+    assert bounded[2]["kardecagent_ephemeral"] is True
+    assert bounded[2]["kardecagent_context_source"] == "execution_history"
+    assert "kardecagent_ephemeral" not in bounded[3]
+    assert "kardecagent_ephemeral" not in bounded[4]
+    assert "kardecagent_ephemeral" not in bounded[5]
+    assert "kardecagent_ephemeral" not in bounded[6]
+    assert "kardecagent_ephemeral" not in bounded[7]
+
+
+def test_bound_messages_preserves_compacted_evidence_summary_as_canonical(tmp_path: Path):
+    from kardecagent.agent.executor import AgentExecutor
+    from kardecagent.agent.plan import PlanTracker
+
+    plan = ExecutionPlan("Inspect project", ["Inspect project files"], [], [], ["Files inspected"])
+    state = make_state(tmp_path)
+    state.record("tool_result", "Read the main module.", tool="read_file", result="def main(): pass", plan_step=1)
+    messages = [{"role": "system", "content": "System policy."}, {"role": "user", "content": "Original task."}]
+    messages.extend(
+        {"role": "assistant" if index % 2 == 0 else "user", "content": f"Conversation turn {index}"}
+        for index in range(30)
+    )
+
+    bounded = AgentExecutor._bound_messages(messages, state, PlanTracker(plan))
+
+    assert len(bounded) == 21
+    summary = bounded[2]
+    assert summary["kardecagent_canonical"] is True
+    assert summary["kardecagent_context_source"] == "execution_evidence"
+    assert "recent_evidence" in summary["content"]
+    assert "kardecagent_ephemeral" not in summary

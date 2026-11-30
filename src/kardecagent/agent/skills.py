@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,7 @@ class SkillManifest:
     version: str = "1.0.0"
     tags: tuple[str, ...] = ()
     dependencies: tuple[str, ...] = ()
+    source: str = "project"
 
     @classmethod
     def from_dict(cls, value: Any, *, directory_name: str) -> "SkillManifest":
@@ -94,6 +95,19 @@ class SkillCatalog:
     def __init__(self, project_root: str | Path) -> None:
         self.project_root = Path(project_root).resolve()
         self.root = self.project_root / ".kardecagent" / "skills"
+        self.builtin_root = Path(__file__).resolve().parent.parent / "native_skills"
+
+    def directory_for(self, skill_id: str, source: str | None = None) -> Path:
+        manifests = {item.id: item for item in self.discover()}
+        manifest = manifests.get(skill_id)
+        if manifest is None:
+            raise SkillError(f"unknown skill: {skill_id}")
+        selected_source = source or manifest.source
+        if selected_source == "builtin":
+            return self.builtin_root / skill_id
+        if selected_source == "project":
+            return self.root / skill_id
+        raise SkillError(f"unknown skill source: {selected_source}")
 
     def _safe_file(self, directory: Path, filename: str, limit: int) -> Path:
         path = directory / filename
@@ -109,28 +123,36 @@ class SkillCatalog:
         return resolved
 
     def discover(self) -> list[SkillManifest]:
-        if not self.root.exists():
-            return []
-        if self.root.is_symlink() or not self.root.is_dir():
-            raise SkillError("skill catalog root must be a regular directory")
         manifests: dict[str, SkillManifest] = {}
-        directories = sorted(self.root.iterdir(), key=lambda p: p.name)
-        if len(directories) > self.MAX_SKILLS:
-            raise SkillError(f"skill catalog exceeds the limit of {self.MAX_SKILLS} packages")
-        for directory in directories:
-            if directory.is_symlink() or not directory.is_dir():
+        package_count = 0
+        # Bundled skills are discovered first and cannot be shadowed by project packages.
+        for source, catalog_root in (("builtin", self.builtin_root), ("project", self.root)):
+            if not catalog_root.exists():
                 continue
-            manifest_path = self._safe_file(directory, self.MANIFEST, self.MAX_MANIFEST_BYTES)
-            try:
-                raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise SkillError(f"invalid manifest for skill directory {directory.name}") from exc
-            manifest = SkillManifest.from_dict(raw, directory_name=directory.name)
-            if manifest.id in manifests:
-                raise SkillError(f"duplicate skill id: {manifest.id}")
-            # Validate the instruction file during discovery, without loading its contents.
-            self._safe_file(directory, self.INSTRUCTIONS, self.MAX_INSTRUCTIONS_BYTES)
-            manifests[manifest.id] = manifest
+            if catalog_root.is_symlink() or not catalog_root.is_dir():
+                raise SkillError(f"{source} skill catalog root must be a regular directory")
+            directories = sorted(catalog_root.iterdir(), key=lambda p: p.name)
+            package_count += len(directories)
+            if package_count > self.MAX_SKILLS:
+                raise SkillError(f"skill catalog exceeds the limit of {self.MAX_SKILLS} packages")
+            for directory in directories:
+                if directory.is_symlink() or not directory.is_dir():
+                    continue
+                manifest_path = self._safe_file(directory, self.MANIFEST, self.MAX_MANIFEST_BYTES)
+                try:
+                    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise SkillError(f"invalid manifest for skill directory {directory.name}") from exc
+                manifest = replace(
+                    SkillManifest.from_dict(raw, directory_name=directory.name),
+                    source=source,
+                )
+                if manifest.id in manifests:
+                    raise SkillError(
+                        f"project skill '{manifest.id}' cannot shadow a bundled native skill"
+                    )
+                self._safe_file(directory, self.INSTRUCTIONS, self.MAX_INSTRUCTIONS_BYTES)
+                manifests[manifest.id] = manifest
         for manifest in manifests.values():
             missing = set(manifest.dependencies) - set(manifests)
             if missing:
@@ -162,6 +184,7 @@ class SkillCatalog:
             "id": item.id, "name": item.name, "description": item.description,
             "version": item.version, "tags": list(item.tags),
             "dependencies": list(item.dependencies), "requires_approval": True,
+            "source": item.source, "editable": item.source == "project",
         } for item in self.discover()]
 
     def load(self, skill_id: str, *, approved: bool = False) -> list[Skill]:
@@ -180,7 +203,7 @@ class SkillCatalog:
                 return
             for dependency in manifest.dependencies:
                 visit(dependency)
-            directory = self.root / current
+            directory = self.builtin_root / current if manifest.source == "builtin" else self.root / current
             path = self._safe_file(directory, self.INSTRUCTIONS, self.MAX_INSTRUCTIONS_BYTES)
             try:
                 instructions = path.read_text(encoding="utf-8")

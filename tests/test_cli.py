@@ -78,14 +78,14 @@ def test_ollama_health_emits_machine_readable_json(monkeypatch, capsys):
     assert payload == {
         "version": "0.13.0",
         "models": ["qwen2.5-coder:3b"],
-        "model": "qwen2.5-coder:3b",
+        "model": "qwen3.5:4b",
         "fast_model": None,
         "routing_enabled": False,
         "response": "KARDECAGENT_OK",
     }
 
 
-def test_ollama_health_returns_json_error_when_model_is_missing(monkeypatch, capsys):
+def test_ollama_health_does_not_substitute_missing_configured_model(monkeypatch, capsys):
     from kardecagent import cli
 
     class FakeOllama:
@@ -108,7 +108,7 @@ def test_ollama_health_returns_json_error_when_model_is_missing(monkeypatch, cap
     assert _ollama_health(Settings()) == 0
     import json
     payload = json.loads(capsys.readouterr().out)
-    assert payload["model"] == "other-model"
+    assert payload["model"] == "qwen3.5:4b"
     assert payload["models"] == ["other-model"]
 
 

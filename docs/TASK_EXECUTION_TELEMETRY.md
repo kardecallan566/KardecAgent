@@ -22,3 +22,8 @@ The Studio Tasks and Activity views expose measurements collected by the Python 
 ## Validation
 
 Unit tests cover OpenAI-compatible and Ollama usage normalization, missing usage, process metric labeling, and telemetry fields emitted by an executor run.
+
+
+## Activity Center filters
+
+The Activity Center supports category filters for model requests/context budgeting, tools and commands, file/resource operations, task orchestration, and alerts/errors. Summary counters for alerts, file/resource events and approvals are derived from the event buffer. These counts describe observed events only; they do not imply that every file operation or approval was captured outside the current runtime session.

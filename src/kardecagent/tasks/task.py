@@ -99,6 +99,22 @@ class TaskBoard:
         subtask.result = result
         subtask.evidence = list(evidence)
 
+    def reassign_failed(self, subtask_id: str, *, role: str) -> None:
+        """Reset a failed subtask for an explicitly approved specialist reassignment."""
+        subtask = self.get(subtask_id)
+        if subtask.status is not SubtaskStatus.FAILED:
+            raise TaskBoardError(
+                f"subtask {subtask_id} must be failed before specialist reassignment"
+            )
+        if not isinstance(role, str) or not role.strip():
+            raise TaskBoardError("specialist role must be non-empty")
+        if role not in {"architect", "developer", "debugger", "tester", "reviewer", "security_reviewer", "documenter", "planner"}:
+            raise TaskBoardError(f"unsupported specialist role: {role!r}")
+        subtask.role = role
+        subtask.status = SubtaskStatus.PENDING
+        subtask.result = None
+        subtask.evidence = []
+
     def fail(self, subtask_id: str, *, result: str) -> None:
         subtask = self.get(subtask_id)
         if subtask.status is not SubtaskStatus.RUNNING:

@@ -12,7 +12,7 @@ from typing import Callable
 from ..config import Settings
 from ..harness import load_registry
 from ..harness.registry import compose_system_prompt
-from ..project import detect_project, discover_command, project_snapshot, scan_project, validate_project
+from ..project import detect_project, discover_command, project_inventory, scan_project, validate_project
 from ..project.dependencies import discover_audit_command, summarize_audit
 from ..project.test_results import format_for_model, parse_test_result
 from ..tools import (
@@ -30,7 +30,11 @@ from .security import assess_security, security_requirements_for
 from .security_review import (
     SecurityReviewError, parse_security_review, security_review_instructions,
 )
+from .independent_review import (
+    IndependentReviewError, independent_review_instructions, parse_independent_review,
+)
 from .state import TaskState, TaskStatus
+from .role_context import build_shared_task_context, build_role_handoff
 from .telemetry import extract_model_usage, process_metrics
 from .tools_schema import GIT_MUTATING_TOOLS, ToolCallError, parse_tool_call, tool_definitions, tool_instructions
 from .verification import evaluate_completion_evidence, summarize_check_results
@@ -188,6 +192,129 @@ class AgentExecutor:
                 "uncommitted_changes": git_has_uncommitted_changes(root),
             }
         return result
+
+    def _independent_review(
+        self, root: Path, task: str, plan: ExecutionPlan, state: TaskState,
+        verification: dict, allowed_scope: tuple[str, ...] | None,
+    ) -> dict:
+        """Review approved requirements against fresh workspace and check evidence."""
+        diff = git_diff(root).stdout if git_is_repo(root) else ""
+        changed_files: dict[str, dict] = {}
+        evidence_events = []
+        for event in state.events:
+            if event.event_type == "file_change":
+                for item in event.data.get("files", event.data.get("changes", [])):
+                    if isinstance(item, dict) and isinstance(item.get("path"), str):
+                        changed_files[item["path"]] = {
+                            key: item.get(key) for key in (
+                                "path", "change_kind", "sha256_before", "sha256_after",
+                                "added_lines", "removed_lines", "diff", "diff_truncated",
+                            ) if key in item
+                        }
+            elif event.event_type == "integrity_change":
+                for item in event.data.get("changes", []):
+                    if isinstance(item, dict) and isinstance(item.get("path"), str):
+                        changed_files.setdefault(item["path"], {
+                            "path": item["path"],
+                            "sha256_before": item.get("sha256_before"),
+                            "sha256_after": item.get("sha256_after"),
+                        })
+            if event.event_type in {
+                "plan_step_completed", "review_correction_plan_step_completed", "tool_result", "verification", "verification_failed"
+            }:
+                evidence_events.append({
+                    "type": event.event_type,
+                    "message": event.message[:500],
+                    "iteration": event.iteration,
+                })
+        if not changed_files and not diff.strip():
+            return {
+                "status": "pass",
+                "summary": "No workspace changes were made; implementation review was not applicable.",
+                "findings": [],
+                "review_mode": "no_workspace_changes",
+            }
+        shared_context = build_shared_task_context(
+            task,
+            root,
+            plan,
+            state,
+            recipient_role="reviewer",
+            approved_scope=allowed_scope,
+        )
+        payload = {
+            "shared_task_context": shared_context.as_dict(),
+            "task": task,
+            "approved_plan": plan.as_dict(),
+            "changed_files": list(changed_files.values()),
+            "workspace_diff": diff[:40000],
+            "workspace_diff_truncated": len(diff) > 40000,
+            "validation_results": verification.get("checks", []),
+            "verification_summary": verification.get("summary", {}),
+            "completion_evidence_events": evidence_events[-80:],
+            "approved_scope": list(allowed_scope) if allowed_scope is not None else None,
+        }
+        messages = [
+            {"role": "system", "content": independent_review_instructions()},
+            {"role": "user", "content": json.dumps(payload, ensure_ascii=False, default=str)},
+        ]
+        for _ in range(2):
+            try:
+                response = self.llm.chat(messages)
+            except Exception as exc:
+                return {
+                    "status": "findings",
+                    "summary": "Independent reviewer was unavailable; completion is blocked.",
+                    "findings": [{
+                        "severity": "high",
+                        "category": "review_unavailable",
+                        "message": "The independent review call could not be completed.",
+                        "evidence": type(exc).__name__ + ": " + str(exc)[:500],
+                        "rationale": "A missing review result cannot authorize task completion.",
+                        "recommendation": "Restore local model availability and resume the approved task.",
+                        "path": None,
+                        "line": None,
+                    }],
+                }
+            try:
+                review = parse_independent_review(response.content).as_dict()
+                if allowed_scope is not None:
+                    for finding in review["findings"]:
+                        path = finding.get("path")
+                        if path and not self._scope_allows(root, path, allowed_scope):
+                            finding["severity"] = "high"
+                            finding["category"] = "scope_boundary"
+                            finding["message"] = "Review finding requires a path outside the approved scope."
+                            finding["recommendation"] = (
+                                "Do not modify this path. Request user approval for a plan/scope change."
+                            )
+                review["role_handoff"] = build_role_handoff(
+                    shared_context,
+                    from_role="reviewer",
+                    outcome=review["status"],
+                    output=review,
+                ).as_dict()
+                return review
+            except IndependentReviewError as exc:
+                messages += [
+                    {"role": "assistant", "content": response.content},
+                    {"role": "user", "content": "Invalid review contract: " + str(exc) +
+                     ". Return a valid structured review JSON only."},
+                ]
+        return {
+            "status": "findings",
+            "summary": "Independent review integrity failure; completion is blocked.",
+            "findings": [{
+                "severity": "high",
+                "category": "review_integrity",
+                "message": "The reviewer did not produce a valid structured result.",
+                "evidence": "Two review responses failed schema validation.",
+                "rationale": "An unvalidated review cannot authorize task completion.",
+                "recommendation": "Retry the review in a later approved execution; do not claim completion.",
+                "path": None,
+                "line": None,
+            }],
+        }
 
     def _security_review(self, root: Path, task: str, plan: ExecutionPlan) -> dict:
         diff = git_diff(root).stdout if git_is_repo(root) else ""
@@ -589,46 +716,81 @@ class AgentExecutor:
 
     @staticmethod
     def _bound_messages(messages: list[dict], state: TaskState, tracker: PlanTracker) -> list[dict]:
-        """Keep the initial task contract and recent turns while summarizing older tool evidence."""
+        """Compact old tool evidence and mark only plain conversational turns as optional."""
         max_messages = 26
         recent_messages = 18
-        if len(messages) <= max_messages:
-            return messages
+        if len(messages) > max_messages:
+            omitted_count = len(messages) - 2 - recent_messages
+            evidence_lines = []
+            for event in reversed(state.events):
+                if event.event_type not in {"tool_result", "tool_error", "verification_failed", "plan_step_completed"}:
+                    continue
+                data = event.data or {}
+                if event.event_type == "tool_result":
+                    detail = str(data.get("result", ""))
+                elif event.event_type == "tool_error":
+                    detail = str(data.get("error", ""))
+                elif event.event_type == "verification_failed":
+                    detail = json.dumps(data.get("verification", {}), ensure_ascii=False)
+                else:
+                    detail = str(data.get("evidence", ""))
+                detail = " ".join(detail.split())
+                if len(detail) > 900:
+                    detail = detail[:900] + "…"
+                evidence_lines.append(f"- {event.event_type} ({data.get('tool', 'agent')}): {detail}")
+                if len(evidence_lines) == 10:
+                    break
+            evidence_lines.reverse()
+            summary = {
+                "notice": "Earlier conversation turns were compacted to keep the working context bounded.",
+                "omitted_message_count": omitted_count,
+                "approved_plan_progress": tracker.as_dict(),
+                "recent_evidence": evidence_lines,
+                "instruction": "Continue the approved plan. Re-read project files when exact older contents are needed; do not assume omitted details.",
+            }
+            summary_text = json.dumps(summary, ensure_ascii=False)
+            if len(summary_text) > 10000:
+                summary_text = summary_text[:10000] + "…"
+            bounded = [dict(message) for message in messages[:2]] + [
+                {
+                    "role": "user",
+                    "content": summary_text,
+                    "kardecagent_canonical": True,
+                    "kardecagent_context_source": "execution_evidence",
+                }
+            ] + [dict(message) for message in messages[-recent_messages:]]
+        else:
+            bounded = [dict(message) for message in messages]
 
-        omitted_count = len(messages) - 2 - recent_messages
-        evidence_lines = []
-        for event in reversed(state.events):
-            if event.event_type not in {"tool_result", "tool_error", "verification_failed", "plan_step_completed"}:
-                continue
-            data = event.data or {}
-            if event.event_type == "tool_result":
-                detail = str(data.get("result", ""))
-            elif event.event_type == "tool_error":
-                detail = str(data.get("error", ""))
-            elif event.event_type == "verification_failed":
-                detail = json.dumps(data.get("verification", {}), ensure_ascii=False)
-            else:
-                detail = str(data.get("evidence", ""))
-            detail = " ".join(detail.split())
-            if len(detail) > 900:
-                detail = detail[:900] + "…"
-            evidence_lines.append(f"- {event.event_type} ({data.get('tool', 'agent')}): {detail}")
-            if len(evidence_lines) == 10:
-                break
-        evidence_lines.reverse()
-        summary = {
-            "notice": "Earlier conversation turns were compacted to keep the working context bounded.",
-            "omitted_message_count": omitted_count,
-            "approved_plan_progress": tracker.as_dict(),
-            "recent_evidence": evidence_lines,
-            "instruction": "Continue the approved plan. Re-read project files when exact older contents are needed; do not assume omitted details.",
+        latest_user = next(
+            (index for index in range(len(bounded) - 1, -1, -1)
+             if bounded[index].get("role") == "user"),
+            None,
+        )
+        structured_keys = {
+            "tool", "result", "plan_progress", "active_step", "verification",
+            "error", "completion_criteria", "context_budget", "tool_result",
         }
-        summary_text = json.dumps(summary, ensure_ascii=False)
-        if len(summary_text) > 10000:
-            summary_text = summary_text[:10000] + "…"
-        return messages[:2] + [
-            {"role": "user", "content": summary_text}
-        ] + messages[-recent_messages:]
+        for index, message in enumerate(bounded):
+            role = message.get("role")
+            if (
+                index < 2
+                or index == latest_user
+                or role not in {"assistant", "user"}
+                or message.get("tool_calls")
+                or message.get("kardecagent_canonical")
+                or not isinstance(message.get("content"), str)
+            ):
+                continue
+            try:
+                structured = json.loads(message["content"])
+            except (TypeError, ValueError):
+                structured = None
+            if isinstance(structured, dict) and structured_keys.intersection(structured):
+                continue
+            message["kardecagent_ephemeral"] = True
+            message["kardecagent_context_source"] = "execution_history"
+        return bounded
 
     def execute(
         self, root: Path, task: str, plan: ExecutionPlan, state: TaskState,
@@ -661,13 +823,21 @@ class AgentExecutor:
             if not tracker.completed and 1 <= tracker.current_step <= len(semantic_steps)
             else None
         )
+        parent_context = context or {}
+        project_files = parent_context.get("project_files")
+        project_map = parent_context.get("project_map")
+        if not isinstance(project_files, list) or not isinstance(project_map, dict):
+            inventory = project_inventory(root, task=task, limit=120)
+            project_files = inventory["files"]
+            project_map = {key: value for key, value in inventory.items() if key != "files"}
         execution_context = {
             "task": task,
-            "parent_context": context or {},
+            "parent_context": parent_context,
             "project": {"kind": profile.kind, "language": profile.language,
                         "framework": profile.framework, "package_manager": profile.package_manager,
                         "commands": profile.commands},
-            "project_files": project_snapshot(root),
+            "project_files": project_files,
+            "project_map": project_map,
             "approved_plan": plan.as_dict(),
             "security_level": plan.security_level,
             "security_requirements": plan.security_requirements,
@@ -709,6 +879,9 @@ class AgentExecutor:
         no_progress_count = 0
         no_progress_limit = 3
         verification_failure_count = 0
+        independent_review_attempts = sum(
+            1 for event in state.events if event.event_type == "independent_review"
+        )
         verification_repair_mode = False
         protocol_escalation_attempted = False
 
@@ -842,13 +1015,35 @@ class AgentExecutor:
                 **usage_metrics,
                 **process_metrics(task_cpu_started),
             )
+            context_budget = raw_response.get("_kardecagent_context_budget")
+            if isinstance(context_budget, dict):
+                state.record(
+                    "context_budget_measured",
+                    "Context budget measured for the execution request.",
+                    phase="execution",
+                    iteration=iteration,
+                    plan_step=state.active_plan_step,
+                    **context_budget,
+                )
             escalation = raw_response.get("_kardecagent_escalation")
             if isinstance(escalation, dict):
                 state.record("model_escalated", "The model changed after explicit user approval.",
                              **escalation)
             state.record("model_response", response.content)
             try:
-                action = parse_tool_call(response.content)
+                action = parse_tool_call(
+                    response.content,
+                    expected_plan_step=active_step_number(),
+                )
+                if action.plan_step_inferred:
+                    state.record(
+                        "tool_plan_step_inferred",
+                        "Bound an omitted or descriptive model plan_step to the active approved step.",
+                        tool=action.tool,
+                        plan_step=action.plan_step,
+                        active_step_description=active_step_description(),
+                        model=model_name,
+                    )
             except ToolCallError as exc:
                 signature = (str(exc), response.content.strip())
                 repeated_invalid_count = repeated_invalid_count + 1 if signature == last_invalid_signature else 1
@@ -1189,6 +1384,51 @@ class AgentExecutor:
                         "verification_failure",
                     ):
                         verification_failure_count = 0
+                    continue
+                independent_review_attempts += 1
+                independent_review = self._independent_review(
+                    root, task, plan, state, verification, allowed_scope
+                )
+                state.record(
+                    "independent_review",
+                    "Independent implementation review completed.",
+                    review=independent_review,
+                    attempt=independent_review_attempts,
+                    reviewer_model=getattr(self.llm, "model", None),
+                )
+                if independent_review.get("status") != "pass":
+                    verification_repair_mode = True
+                    state.record(
+                        "independent_review_findings",
+                        "Independent review found issues that must be addressed within the approved scope.",
+                        review=independent_review,
+                        attempt=independent_review_attempts,
+                    )
+                    if independent_review_attempts >= 2:
+                        state.transition(
+                            TaskStatus.FAILED,
+                            reason="Independent review findings remained after the bounded correction cycle.",
+                            failure_source="independent_review_unresolved",
+                        )
+                        if persistence_callback is not None:
+                            persistence_callback(state, plan)
+                        return state
+                    state.transition(
+                        TaskStatus.RUNNING,
+                        reason="Independent review found actionable issues; returning bounded feedback to implementation.",
+                    )
+                    messages += [
+                        {"role": "assistant", "content": response.content},
+                        {"role": "user", "content": json.dumps({
+                            "independent_review": independent_review,
+                            "instruction": (
+                                "Address only actionable findings that fit the approved plan and scope. "
+                                "Do not expand scope or change permissions. Use the cited evidence, make the "
+                                "smallest correction, then rerun relevant checks and request completion again. "
+                                "If a finding requires scope expansion, stop and ask the user for approval."
+                            ),
+                        }, ensure_ascii=False)},
+                    ]
                     continue
                 if security_required:
                     review = self._security_review(root, task, plan)

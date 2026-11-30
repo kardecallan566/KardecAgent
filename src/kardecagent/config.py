@@ -19,7 +19,7 @@ class Settings:
     # available through the existing LocalLLMClient for future providers.
     llm_provider: str = "ollama"
     llm_base_url: str = "http://127.0.0.1:8080/v1"
-    llm_model: str = "qwen2.5-coder:3b"
+    llm_model: str = "qwen3.5:4b"
     llm_fast_model: str = ""
     llm_routing_enabled: bool = False
     max_parallel_subtasks: int = 2

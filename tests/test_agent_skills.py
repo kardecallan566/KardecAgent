@@ -23,7 +23,8 @@ def add_skill(root, skill_id, *, dependencies=None, extra_fields=None, body="# S
 def test_discover_lists_metadata_without_loading_instruction_bodies(tmp_path):
     add_skill(tmp_path, "python-tests")
     result = SkillCatalog(tmp_path).list_available()
-    assert result[0]["id"] == "python-tests"
+    project_skill = next(item for item in result if item["id"] == "python-tests")
+    assert project_skill["source"] == "project"
     assert result[0]["requires_approval"] is True
 
 
@@ -123,3 +124,53 @@ def test_catalog_limit_is_enforced(tmp_path):
         (catalog.root / f"entry-{index}").mkdir()
     with pytest.raises(SkillError, match="limit"):
         catalog.discover()
+
+
+def test_bundled_native_skills_are_discovered_without_project_packages(tmp_path):
+    catalog = SkillCatalog(tmp_path)
+    available = {item["id"]: item for item in catalog.list_available()}
+    assert {
+        "project-analysis", "safe-file-editing", "python-engineering",
+        "frontend-engineering", "testing-debugging", "git-workflow",
+        "security-review", "backend-api-engineering", "database-engineering",
+        "devops-ci-engineering", "performance-profiling", "technical-documentation",
+    }.issubset(available)
+    assert available["python-engineering"]["source"] == "builtin"
+    assert available["python-engineering"]["editable"] is False
+    assert available["python-engineering"]["requires_approval"] is True
+
+
+def test_bundled_native_skill_requires_approval_and_loads_dependency_chain(tmp_path):
+    catalog = SkillCatalog(tmp_path)
+    with pytest.raises(SkillError, match="explicit user approval"):
+        catalog.load("python-engineering")
+    loaded = catalog.load("python-engineering", approved=True)
+    assert [item.manifest.id for item in loaded] == ["safe-file-editing", "python-engineering"]
+    assert all("untrusted reference material" in item.prompt_section() for item in loaded)
+
+
+def test_project_skill_cannot_shadow_bundled_native_skill(tmp_path):
+    add_skill(tmp_path, "python-engineering")
+    with pytest.raises(SkillError, match="cannot shadow a bundled native skill"):
+        SkillCatalog(tmp_path).discover()
+
+
+
+def test_all_native_specialist_skills_have_valid_dependency_chains_and_require_approval(tmp_path):
+    catalog = SkillCatalog(tmp_path)
+    available = {item["id"]: item for item in catalog.list_available()}
+    specialist_ids = {
+        "backend-api-engineering", "database-engineering",
+        "devops-ci-engineering", "performance-profiling",
+        "technical-documentation",
+    }
+    assert specialist_ids.issubset(available)
+    for skill_id in sorted(specialist_ids):
+        assert available[skill_id]["source"] == "builtin"
+        assert available[skill_id]["editable"] is False
+        assert available[skill_id]["requires_approval"] is True
+        with pytest.raises(SkillError, match="explicit user approval"):
+            catalog.load(skill_id)
+        loaded = catalog.load(skill_id, approved=True)
+        assert loaded[-1].manifest.id == skill_id
+        assert all(item.instructions.strip() for item in loaded)

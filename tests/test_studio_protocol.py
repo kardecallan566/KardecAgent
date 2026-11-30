@@ -114,6 +114,9 @@ def test_run_stdio_restores_persisted_task_history_without_resuming(monkeypatch,
 
     assert restored["task_id"] == "persisted-task-id"
     assert restored["payload"]["restored"] is True
+    ready = next(index for index, item in enumerate(messages) if item["type"] == "runtime.ready")
+    restored_index = next(index for index, item in enumerate(messages) if item["type"] == "task.created")
+    assert ready > restored_index, "runtime.ready must be emitted only after persisted task restoration"
     assert restored_event["payload"]["event_type"] == "plan_created"
     assert restored_event["payload"]["restored"] is True
     assert terminal["payload"]["recoverable"] is True
@@ -333,13 +336,16 @@ def test_chat_message_includes_real_workspace_tree_and_requested_file(monkeypatc
             assert context["inspected_files"][0]["path"] == "loucura.py"
             assert "def soma" in context["inspected_files"][0]["content"]
             assert context["current_local_datetime"]["date_pt_br"]
+            assert context["runtime_identity"]["assistant"] == "KardecAgent"
+            assert context["runtime_identity"]["inference"] == "local"
+            assert context["runtime_identity"]["active_model"] == "qwen3.5:4b"
             assert context["active_editor"]["path"] == "loucura.py"
             assert context["active_editor"]["dirty"] is True
             assert "def soma" in context["active_editor"]["content"]
             return SimpleNamespace(content="O arquivo define a função soma.")
 
     class FakeAgent:
-        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0)
+        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0, llm_model="qwen3.5:4b")
         llm = FakeLLM()
 
     assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
@@ -764,3 +770,372 @@ def test_studio_restore_apply_revalidates_after_preview(monkeypatch, tmp_path):
     assert response["payload"]["available"] is False
     assert "conflict" in response["payload"]["message"].lower()
     assert target.read_bytes() == b"external edit after preview\n"
+
+
+def test_chat_model_identity_uses_configured_local_model_without_llm_guessing(monkeypatch, tmp_path):
+    command = {
+        "type": "chat.message", "schema_version": 1, "command_id": "model-identity",
+        "payload": {"message": "que modelo é voce?"},
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    class FakeLLM:
+        model = "qwen3.5:4b"
+
+        def chat(self, *args, **kwargs):
+            raise AssertionError("A identidade deve ser respondida com os metadados do runtime.")
+
+    class FakeAgent:
+        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0)
+        llm = FakeLLM()
+
+    assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    answer = next(item for item in messages if item["type"] == "assistant.response")
+    assert "KardecAgent" in answer["payload"]["message"]
+    assert "qwen3.5:4b" in answer["payload"]["message"]
+    assert "Anthropic" in answer["payload"]["message"]
+
+
+def test_chat_lists_installed_ollama_models_from_local_runtime(monkeypatch, tmp_path):
+    command = {
+        "type": "chat.message", "schema_version": 1, "command_id": "local-model-list",
+        "payload": {"message": "quais modelos locais tem disponivel?"},
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    class FakeLLM:
+        model = "qwen3.5:4b"
+
+        def list_models(self):
+            return [
+                {"name": "qwen3.5:4b", "details": {"parameter_size": "4.0B", "quantization_level": "Q4_K_M"}},
+                {"name": "qwen3.5:2b", "details": {"parameter_size": "2.0B"}},
+            ]
+
+        def chat(self, *args, **kwargs):
+            raise AssertionError("A lista de modelos vem da API local do Ollama.")
+
+    class FakeAgent:
+        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0)
+        llm = FakeLLM()
+
+    assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    answer = next(item for item in messages if item["type"] == "assistant.response")
+    assert "qwen3.5:4b" in answer["payload"]["message"]
+    assert "qwen3.5:2b" in answer["payload"]["message"]
+    assert "4.0B" in answer["payload"]["message"]
+
+
+def test_run_stdio_lists_and_forgets_persistent_memory(monkeypatch, tmp_path):
+    from kardecagent.agent.memory_catalog import AgentMemoryCatalog
+
+    project_root = tmp_path / "workspace"
+    project_root.mkdir()
+    profile_root = tmp_path / "profile"
+    catalog = AgentMemoryCatalog(project_root, profile_root=profile_root)
+    catalog.project.record_approved_plan(
+        "Approved task",
+        {"delivery_requirements": ["Preserve existing API"]},
+        SimpleNamespace(steps=("Implement change",), completion_criteria=("Tests pass",)),
+    )
+    project_item = next(item for item in catalog.list_items() if item["scope"] == "project")
+    monkeypatch.setattr(studio_protocol, "AgentMemoryCatalog", lambda root: catalog)
+    commands = [
+        {"type": "memory.list", "schema_version": 1, "command_id": "memory-list",
+         "payload": {"project_root": str(project_root)}},
+        {"type": "memory.forget", "schema_version": 1, "command_id": "memory-forget",
+         "payload": {"project_root": str(project_root), "memory_id": project_item["id"]}},
+    ]
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO("".join(json.dumps(item) + "\n" for item in commands)))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    class FakeAgent:
+        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0)
+
+    assert studio_protocol.run_stdio(project_root, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    snapshot = next(item for item in messages if item["type"] == "memory.snapshot")
+    updated = next(item for item in messages if item["type"] == "memory.updated")
+    assert snapshot["command_id"] == "memory-list"
+    assert any(item["id"] == project_item["id"] for item in snapshot["payload"]["items"])
+    assert updated["command_id"] == "memory-forget"
+    assert all(item["id"] != project_item["id"] for item in updated["payload"]["items"])
+
+
+def test_workspace_context_classifier_skips_greetings_and_general_conversation():
+    assert studio_protocol._requires_workspace_context("oi") is False
+    assert studio_protocol._requires_workspace_context("tudo bem?") is False
+    assert studio_protocol._requires_workspace_context("me explique recursão") is False
+    assert studio_protocol._requires_workspace_context("leia loucura.py") is True
+    assert studio_protocol._requires_workspace_context("analise a estrutura do projeto") is True
+    assert studio_protocol._requires_workspace_context("substituir o conteúdo de app.py") is True
+
+
+def test_simple_chat_does_not_scan_or_attach_workspace_snapshot(monkeypatch, tmp_path):
+    command = {
+        "type": "chat.message", "schema_version": 1, "command_id": "small-chat",
+        "payload": {"message": "oi"},
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    def forbidden_snapshot(*args, **kwargs):
+        raise AssertionError("A conversa simples não deve percorrer o workspace.")
+
+    monkeypatch.setattr("kardecagent.project.context.project_snapshot", forbidden_snapshot)
+
+    class FakeLLM:
+        def chat(self, messages, **kwargs):
+            encoded = json.dumps(messages, ensure_ascii=False)
+            workspace_message = next(
+                item["content"] for item in messages
+                if item["role"] == "system" and "CONTEXTO REAL DO WORKSPACE (JSON): " in item["content"]
+            )
+            workspace_payload = json.loads(workspace_message.split("CONTEXTO REAL DO WORKSPACE (JSON): ", 1)[1])
+            assert workspace_payload["workspace_context_included"] is False
+            assert "project_files" not in workspace_payload
+            assert "inspected_files" not in workspace_payload
+            assert len(encoded) < 12000
+            return SimpleNamespace(content="Olá! Como posso ajudar?", raw={})
+
+    class FakeAgent:
+        settings = SimpleNamespace(
+            max_iterations=4, max_command_output_chars=1200,
+            llm_timeout_seconds=30.0, command_timeout_seconds=15.0,
+            llm_model="lfm3:latest",
+        )
+        llm = FakeLLM()
+
+    assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    failures = [item for item in messages if item["type"] == "chat.failed"]
+    assert not failures, f"Chat falhou inesperadamente: {failures}"
+    answer = next(item for item in messages if item["type"] == "assistant.response")
+    assert answer["payload"]["message"] == "Olá! Como posso ajudar?"
+
+
+def test_bounded_chat_history_limits_messages_and_total_characters():
+    history = []
+    for index in range(30):
+        history.append({"role": "user" if index % 2 == 0 else "assistant", "content": f"{index}:" + ("x" * 4000)})
+    bounded = studio_protocol._bounded_chat_history(history)
+    assert len(bounded) <= 8
+    assert sum(len(item["content"]) for item in bounded) <= 700
+    assert all(len(item["content"]) <= 350 for item in bounded)
+    assert bounded[-1]["content"].startswith("29:")
+    assert bounded[0]["role"] in {"user", "assistant"}
+
+
+def test_bounded_chat_history_ignores_invalid_items_and_preserves_recent_turns():
+    bounded = studio_protocol._bounded_chat_history([
+        {"role": "user", "content": "old"},
+        None,
+        {"role": "system", "content": "not a chat turn"},
+        {"role": "assistant", "content": "latest"},
+    ])
+    assert bounded == [
+        {"role": "user", "content": "old"},
+        {"role": "assistant", "content": "latest"},
+    ]
+
+
+def test_chat_failed_includes_classified_recovery_guidance_for_empty_model_response(monkeypatch, tmp_path):
+    command = {
+        "type": "chat.message",
+        "schema_version": 1,
+        "command_id": "chat-empty-model",
+        "payload": {"message": "oi"},
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    class FakeLLM:
+        def chat(self, *args, **kwargs):
+            raise RuntimeError(
+                "Ollama model 'lfm3:latest' returned an empty response (done_reason=length)."
+            )
+
+    class FakeAgent:
+        settings = SimpleNamespace(
+            max_iterations=4, max_command_output_chars=1200,
+            llm_timeout_seconds=30.0, command_timeout_seconds=15.0,
+            llm_model="lfm3:latest",
+        )
+        llm = FakeLLM()
+
+    assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    failure = next(item for item in messages if item["type"] == "chat.failed")
+    assert failure["payload"]["reason"] == "model_empty_response"
+    assert failure["payload"]["retryable"] is False
+    assert failure["payload"]["failure_diagnostic"]["recovery_strategy"] == "stop_and_report_empty_model_output"
+    assert "não repita o mesmo pedido indefinidamente" in failure["payload"]["failure_diagnostic"]["recovery_guidance"]
+    assert "Orientação de recuperação" in failure["payload"]["message"]
+
+
+def test_chat_completion_confirmation_reports_failed_task_without_claiming_success():
+    reply = studio_protocol._task_confirmation_reply(
+        "então conseguiu?",
+        [{
+            "instruction": "alterar loucura.py para calculadora",
+            "status": "failed",
+            "changed_paths": [],
+            "readback_paths": [],
+        }],
+    )
+    assert reply is not None
+    assert reply.startswith("Não.")
+    assert "failed" in reply
+    assert "não posso afirmar" in reply
+
+
+def test_chat_completion_confirmation_requires_post_write_readback():
+    completed_without_readback = studio_protocol._task_confirmation_reply(
+        "então conseguiu?",
+        [{
+            "instruction": "alterar loucura.py",
+            "status": "completed",
+            "changed_paths": ["loucura.py"],
+            "readback_paths": [],
+        }],
+    )
+    assert completed_without_readback is not None
+    assert "não encontrei leitura posterior" in completed_without_readback
+
+    completed_with_readback = studio_protocol._task_confirmation_reply(
+        "então conseguiu?",
+        [{
+            "instruction": "alterar loucura.py",
+            "status": "completed",
+            "changed_paths": ["loucura.py"],
+            "readback_paths": ["loucura.py"],
+        }],
+    )
+    assert completed_with_readback is not None
+    assert completed_with_readback.startswith("Sim.")
+    assert "loucura.py" in completed_with_readback
+
+
+def test_task_outcome_ignores_readback_that_happened_before_write():
+    state = SimpleNamespace(
+        status=SimpleNamespace(value="completed"),
+        events=[
+            SimpleNamespace(
+                event_type="tool_result", sequence=1,
+                data={"tool": "read_file", "path": "loucura.py"},
+            ),
+            SimpleNamespace(
+                event_type="file_change", sequence=2,
+                data={"files": [{"path": "loucura.py"}]},
+            ),
+        ],
+    )
+    outcome = studio_protocol._task_outcome_from_state("alterar loucura.py", state)
+    assert outcome["changed_paths"] == ["loucura.py"]
+    assert outcome["readback_paths"] == []
+
+
+def test_task_outcome_accepts_readback_only_after_file_change():
+    state = SimpleNamespace(
+        status=SimpleNamespace(value="completed"),
+        events=[
+            SimpleNamespace(
+                event_type="file_change", sequence=4,
+                data={"files": [{"path": "loucura.py"}]},
+            ),
+            SimpleNamespace(
+                event_type="tool_result", sequence=5,
+                data={"tool": "read_file", "path": "loucura.py"},
+            ),
+        ],
+    )
+    outcome = studio_protocol._task_outcome_from_state("alterar loucura.py", state)
+    assert outcome["changed_paths"] == ["loucura.py"]
+    assert outcome["readback_paths"] == ["loucura.py"]
+
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        'eu quero que voce coloque dentro do arquivo loucura.py o seguinte comando print("kardec")',
+        "adicione uma linha em src/main.py",
+        "modifique o arquivo app.ts",
+    ],
+)
+def test_explicit_file_mutation_request_is_detected(message):
+    assert studio_protocol._is_explicit_file_mutation_request(message) is True
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "oi",
+        "o que tem dentro do arquivo loucura.py?",
+        "me explique como modificar o arquivo loucura.py",
+        "voce consegue ler o arquivo loucura.py?",
+    ],
+)
+def test_non_mutating_file_conversation_is_not_routed_as_task(message):
+    assert studio_protocol._is_explicit_file_mutation_request(message) is False
+
+
+def test_chat_file_mutation_uses_approval_gated_task_pipeline(monkeypatch, tmp_path):
+    command = {
+        "type": "chat.message",
+        "schema_version": 1,
+        "command_id": "chat-file-mutation",
+        "payload": {
+            "message": 'eu quero que voce coloque dentro do arquivo loucura.py o seguinte comando print("kardec")',
+        },
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+    monkeypatch.setattr(studio_protocol, "_approval", lambda *args, **kwargs: True)
+
+    class FakeLLM:
+        def chat(self, *args, **kwargs):
+            raise AssertionError("File mutation must use task execution, not ordinary chat inference.")
+
+    class FakeAgent:
+        settings = SimpleNamespace(
+            max_iterations=4, max_command_output_chars=1200,
+            llm_timeout_seconds=30.0, command_timeout_seconds=15.0,
+            llm_model="lfm3:latest",
+        )
+        llm = FakeLLM()
+
+        def __init__(self):
+            self.calls = []
+
+        def run(self, root, instruction, **kwargs):
+            self.calls.append((root, instruction, kwargs))
+            kwargs["event_callback"](AgentEvent(
+                1, "plan_fallback_created", "Deterministic one-file plan created.",
+                {"planning_mode": "deterministic_single_file"}, sequence=1,
+            ))
+            return SimpleNamespace(status=TaskStatus.COMPLETED, events=[])
+
+    fake_agent = FakeAgent()
+    assert studio_protocol.run_stdio(tmp_path, fake_agent) == 0
+    assert len(fake_agent.calls) == 1
+    assert fake_agent.calls[0][1] == command["payload"]["message"]
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert any(item["type"] == "task.created" and item["payload"].get("routed_from_chat") for item in messages)
+    assert any(
+        item["type"] == "core.event"
+        and item["payload"]["event_type"] == "plan_fallback_created"
+        for item in messages
+    )
+    assert any(item["type"] == "task.completed" for item in messages)
+    assert not any(item["type"] == "assistant.response" for item in messages)

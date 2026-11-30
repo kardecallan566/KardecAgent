@@ -139,28 +139,17 @@ def _build_llm(settings: Settings):
         configured = settings.llm_model.strip()
         if configured and configured in by_name:
             primary_name = configured
-        elif installed:
-            def primary_key(item):
-                name = item["name"].casefold()
-                coding_hint = any(
-                    marker in name
-                    for marker in ("coder", "code", "deepseek", "qwen", "starcoder", "codegemma")
-                )
-                size = item.get("size")
-                size_key = float(size) if isinstance(size, (int, float)) else float("inf")
-                return (0 if coding_hint else 1, size_key, name)
-
-            primary_name = min(installed, key=primary_key)["name"]
-            logger.info(
-                "Configured Ollama model %r is unavailable; auto-selected installed model %r",
-                configured or None,
-                primary_name,
-            )
         else:
-            # Keep the configured model as a deferred target. The first actual
-            # inference reports the provider error, while Studio can complete
-            # its JSONL handshake and remain usable for diagnostics/settings.
+            # Never silently replace the user's configured primary model.
+            # Alternatives remain available through the existing approval-gated
+            # escalation flow after an actual capability/provider failure.
             primary_name = configured or settings.llm_model
+            if installed:
+                logger.warning(
+                    "Configured Ollama model %r is not installed; keeping it selected. "
+                    "Choose an installed model or approve a model switch explicitly.",
+                    primary_name,
+                )
         primary.model = primary_name
         primary_size = by_name.get(primary_name, {}).get("size")
 

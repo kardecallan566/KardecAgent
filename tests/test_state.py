@@ -95,3 +95,32 @@ def test_parallel_subtask_progress_does_not_overwrite_other_resume_cursor():
     assert state.active_subtask_id == "second"
     assert state.active_subtask_step == 2
     assert state.active_plan_step == 4
+
+
+def test_boolean_values_never_advance_execution_cursor():
+    from kardecagent.agent.persistence import journal_cursor_from_event
+    from kardecagent.agent.state import AgentEvent
+
+    state = TaskState("strict-cursor", ".")
+    state.record("plan_step_started", "invalid bool step", step=True)
+    state.record("plan_step_completed", "invalid bool step", step=False)
+    state.record(
+        "subtask_started", "invalid bool subtask cursor",
+        subtask_id="worker", plan_steps=[True],
+    )
+    state.record(
+        "subtask_progress", "invalid bool progress",
+        subtask_id="worker", plan_step=True, parent_plan_step=False,
+    )
+    assert state.active_plan_step == 1
+    assert state.active_subtask_step == 1
+
+    event = AgentEvent(
+        iteration=1, event_type="plan_step_completed",
+        message="invalid bool step", data={"step": True},
+    )
+    cursor = journal_cursor_from_event(
+        event, current_plan_step=3,
+        current_subtask_id=None, current_subtask_step=1,
+    )
+    assert cursor["plan_step"] == 3

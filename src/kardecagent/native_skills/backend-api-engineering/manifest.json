@@ -1,0 +1,23 @@
+{
+  "id": "backend-api-engineering",
+  "name": "Engenharia de APIs e backend",
+  "description": "Projeta e evolui APIs e serviços backend com contratos estáveis, validação e tratamento de falhas.",
+  "version": "1.0.0",
+  "tags": [
+    "api",
+    "backend",
+    "rest",
+    "http",
+    "fastapi",
+    "django",
+    "flask",
+    "servico",
+    "service",
+    "contrato"
+  ],
+  "dependencies": [
+    "project-analysis",
+    "python-engineering",
+    "testing-debugging"
+  ]
+}

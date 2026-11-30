@@ -1,0 +1,20 @@
+{
+  "id": "git-workflow",
+  "name": "Fluxo Git e revisão",
+  "description": "Organiza mudanças em commits e pull requests pequenos, auditáveis e testáveis.",
+  "version": "1.0.0",
+  "tags": [
+    "git",
+    "github",
+    "commit",
+    "pull request",
+    "pr",
+    "branch",
+    "merge",
+    "review",
+    "versionamento"
+  ],
+  "dependencies": [
+    "project-analysis"
+  ]
+}

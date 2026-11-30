@@ -22,18 +22,16 @@ class RecoveryResult:
 
 def _extract_plan_step(event) -> int | None:
     if "plan_step" in event.data and event.data["plan_step"] is not None:
-        try:
-            return int(event.data["plan_step"])
-        except (ValueError, TypeError):
-            pass
+        value = event.data["plan_step"]
+        if type(value) is int and value > 0:
+            return value
     changes = event.data.get("changes")
     if isinstance(changes, list):
         for change in changes:
             if isinstance(change, dict) and change.get("plan_step") is not None:
-                try:
-                    return int(change["plan_step"])
-                except (ValueError, TypeError):
-                    pass
+                value = change["plan_step"]
+                if type(value) is int and value > 0:
+                    return value
     return None
 
 

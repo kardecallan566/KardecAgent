@@ -2,6 +2,8 @@
 
 Source of truth for implementation progress.
 
+Roadmap sequencing, dependencies, exit gates and implementation governance: [`docs/ROADMAP_EXECUTION_GOVERNANCE.md`](docs/ROADMAP_EXECUTION_GOVERNANCE.md). This checklist remains the item-level source of truth; a milestone is not complete until its documented exit gate is satisfied.
+
 Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 
 ## M0 — Foundation
@@ -109,20 +111,21 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Stored plan
 - [x] Plan progress
 - [x] Completion criteria
-- [ ] Reviewer phase
-- [ ] Reviewer findings
-- [ ] Reviewer → coder feedback
-- [ ] Final verification
-- [ ] Final report
+- [~] Reviewer phase (structured independent implementation review for changed workspaces; uses the configured local model in a separate review call)
+- [~] Reviewer findings (severity, category, evidence, rationale, recommendation and optional file/line provenance)
+- [~] Reviewer → coder feedback (one bounded correction/re-review cycle; unresolved findings block completion)
+- [~] Final verification (existing deterministic checks plus review gate; independent scope/evidence reconciliation remains)
+- [x] Final report contract: versioned report generated from the task journal with plan, completed steps, criteria evidence, changed files, checks, review, model/context/resource events.
+- [~] Final independent reconciliation: completed tasks are blocked as inconsistent when approved steps, criteria evidence, verification, review or required subtask completion are missing; workspace-state reconciliation and full runtime validation remain.
 
 ## M3 — Multi-Agent
 - [x] Planner role
 - [x] Coder role
 - [x] Tester role
 - [x] Reviewer role
-- [ ] Shared task context
+- [~] Shared task context (immutable reviewer context snapshot with approved plan, scope and journal provenance; rollout to all roles remains)
 - [ ] Role prompts
-- [ ] Agent handoffs
+- [~] Agent handoffs (typed reviewer handoff with context identity and output digest; other specialist roles remain)
 - [ ] Failure routing
 - [ ] Context/execution tracking
 
@@ -242,85 +245,131 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Automatic safe remediation/rollback for out-of-scope command side effects.
 
 
-## M7 — Local Inference Intelligence (strategic research)
+## M6 / Small-model context efficiency
 
-Status: [~] Research and architecture planning only. No runtime implementation is authorized yet.
+- [x] P1 foundation: explicit context budget, output reserve, safety margin and exact/estimated token-count distinction.
+- [x] P1 foundation: safe trimming primitive restricted to explicitly ephemeral messages.
+- [x] P1 integration: Ollama model metadata, request assembly and task telemetry.
+- [x] P1 integration: model-scaled source budgets for ranked project paths, conversation history and skill metadata.
+- [x] P1 integration: token-aware execution-history compaction with canonical evidence preservation.
+- [x] P1 integration: derive Ollama output-token reservation from measured prompt headroom and reject requests below the minimum safe generation budget.
+- [ ] P1 verification: validate adaptive output headroom against LFM3 and other small local models with regression and synthetic large-context benchmarks.
 
-- [x] Register the long-term goal: stronger local models with efficient RAM/CPU/GPU use.
-- [x] Initial review of OpenSet LLM, llama.cpp, ik_llama.cpp, ExLlamaV3, MLC LLM, vLLM, SGLang, mistral.rs, and MoE offload experiments.
-- [x] Document candidate architectures, limitations, risks, and staged validation plan.
-- [ ] Inventory target PC hardware and operating system.
-- [ ] Define desktop responsiveness and resource-budget thresholds.
-- [ ] Build a reproducible, same-hardware benchmark matrix.
-- [ ] Compare model quality after quantization on coding/planning/tool-use tasks.
-- [ ] Validate RAM/VRAM pressure, CPU limits, hybrid placement, and model lifecycle.
-- [ ] Prototype isolated backend adapters only after benchmark evidence.
-- [ ] Add task-aware inference routing under existing model-approval policy.
-- [ ] Production hardening, version pinning, license tracking, and fallback validation.
+- [x] P1 integration: Ollama `/api/show` context and parameter metadata with unknown-state fallback.
+- [x] P1 integration: per-request context measurement and bounded `num_ctx`/`num_predict` when metadata is authoritative.
+- [x] P1 telemetry: planning and execution context-budget events, including per-source trim/overflow reports.
+- [x] P1 safety: only explicitly ephemeral, non-tool messages may be trimmed; approved project memory and active context are preserved.
+- [ ] P1 verification: regression and synthetic large-context benchmarks.
 
-Reference: [docs/LOCAL_INFERENCE_INTELLIGENCE.md](docs/LOCAL_INFERENCE_INTELLIGENCE.md)
 
-Guardrails:
-- This track does not replace or delay M2 planning/verification and M3 orchestration reliability.
-- No automatic model download, dependency installation, engine execution, or model identity change without the required user approval.
-- Keep inference engines isolated from the KardecAgent Core process.
-- Prefer measured quality/resource/desktop-responsiveness gains over tokens/second alone.
+## M7 / Project Intelligence Index
 
-## Tucano architecture research — roadmap proposal (planning only)
+- [x] P2 L0 workspace inventory: total files, top-level directories and extension distribution.
+- [x] P2 L1 directory hierarchy: parent relationships, recursive/direct counts, extension summaries and bounded file samples.
+- [x] Incremental file fingerprints with stat-based invalidation, SHA-256 for small files, stat-only handling for large assets, deleted-file removal and atomic cache persistence.
+- [x] Reuse the same bounded project inventory between planning and execution.
+- [x] P2 L2 initial Python symbol index: class/function/method definitions, source lines, imports, lexical references and package-local module dependency candidates.
+- [x] P2 task-aware bounded symbol summary shared with planning and execution; parse failures degrade to L0/L1 context.
+- [~] P2 semantic dependency graph and cross-language symbol retrieval (Python-only initial coverage; lexical references are not resolved call graphs).
+- [ ] P2 verification: synthetic repositories with 1k/10k/50k files and incremental update benchmarks.
 
-Reference analysis: `docs/TUCANO_ARCHITECTURE_RESEARCH.md`.
 
-**Hard invariants:** 100% of agent inference and intelligence runs on locally configured models. All agents, coordination and tool dispatch remain inside KardecAgent. No cloud LLM, external inference API, hosted gateway, subscription-backed harness, remote model fallback, MCP integration or connection to external agent runtimes. Future internet research uses KardecAgent-owned tools; websites and repositories provide information, not agents or AI inference.
+## Studio reliability follow-up
 
-This section records future work only. It does not mark unimplemented capabilities as complete and does not authorize implementation by itself.
+- [x] Ground chat identity in the KardecAgent runtime and configured local Ollama model.
+- [x] Answer installed local-model questions from the live Ollama model list.
+- [x] Confirm task-history deletion in the Core before removing the UI record.
+- [x] Delete task snapshots by stable ID, independent of the bounded recent-history listing.
+- [x] Implement memory list/forget protocol responses for profile preferences and project knowledge.
+- [x] Migrate project memory reads from legacy .kardecagent/project-memory.json to .kardecagent/memory.json without discarding the legacy source.
+- [x] Add bounded memory-request timeout and explicit error state in Studio.
+- [x] Add category filters and alert/file/approval counters to the Activity Center.
+- [x] Set qwen3.5:4b as the new default while preserving custom model selections.
+- [ ] Add explicit user-preference capture/approval workflow; listing and forgetting are implemented, but automatic memory extraction remains disabled.
 
-### M2 — finish reliable single-task lifecycle first
-- [ ] Independent reviewer phase with structured findings.
-- [ ] Reviewer-to-executor feedback and bounded repair within approved scope.
-- [ ] Final verification of every acceptance criterion.
-- [ ] Evidence-backed final report.
-- [ ] Regression suite for repeated inspection/tool calls, failed validation, replanning and model-switch loops.
 
-### M3 — coordinated specialist agents
-- [ ] Define one canonical shared task-context contract derived from existing task, plan, event and subtask records.
-- [ ] Define typed delegation records linked to parent task and approved plan steps.
-- [ ] Add explicit role responsibilities, deliverable schemas and workflow permissions.
-- [ ] Implement bounded handoff/return lifecycle with requester identity, depth limits, cycle prevention and cancellation propagation.
-- [ ] Route failures to eligible specialists without expanding approved scope.
-- [ ] Share evidence and context by stable references; avoid duplicated mutable task state.
-- [ ] Add unified parent/child/agent trace correlation.
-- [ ] Enable parallelism only after dependency, disjoint-scope and measured local-resource checks.
+### M2 implementation notes — independent review gate
 
-### M4 — scoped persistent memory
-- [ ] Agent-private memory scope.
-- [ ] Task-shared memory/context scope.
-- [ ] Project-shared architecture and decision memory.
-- [ ] Evidence provenance, confidence/status, supersession and deletion semantics.
-- [ ] Retrieval budgets and cross-project/privacy isolation tests.
-- [ ] Keep task state and execution journal as the source of truth; memory is derived knowledge, not a duplicate task database.
+- [x] Add a strict structured review contract with validated severity, evidence, rationale, recommendation and workspace-relative path/line provenance.
+- [x] Run a separate reviewer call after deterministic verification for executions that changed the workspace; read-only/no-change executions record that code review was not applicable.
+- [x] Supply the reviewer with the approved plan, changed-file inventory/diffs, validation results and bounded execution evidence rather than the implementer's completion claims.
+- [x] Record review attempts and findings as durable task events.
+- [x] Return actionable findings to the implementer without changing the approved plan or scope.
+- [x] Bound correction/re-review to one correction cycle; unresolved findings or invalid review output block completion.
+- [ ] Independent reviewer identity/model separation; current phase is role-separated but uses the same configured local model to preserve local-only inference and avoid unapproved model switching.
+- [ ] Final report contract and final independent reconciliation.
 
-### M9 — unified security, permissions and isolation
-- [ ] Central effective-permission evaluation at tool/process execution time.
-- [ ] Per-agent/per-tool read, write, sensitive and high-risk grants.
-- [ ] Exact-call approval receipt bound to the native tool, schema and canonical arguments.
-- [ ] Approval expiry, revocation, audit and revalidation on any material call change.
-- [ ] Prove delegated agents cannot gain authority beyond parent/user grants.
-- [ ] Process lifecycle, cancellation, environment filtering and resource ceilings.
-- [ ] Evaluate disposable local sandbox/container execution with explicit mounts and network policy.
-- [ ] Security tests for tool-description/output injection, stale approvals, schema changes, path escapes and cross-scope access.
+- [x] M6 incremental: classify model context exhaustion, empty responses, truncated output and malformed tool protocols with explicit recovery strategies; persist the diagnostic and avoid blind retries.
+- [x] M3/M6 incremental: bundle seven native, read-only skills with dependency-aware selection and explicit session approval.
+- [ ] Verify native skill resources are present in wheel/sdist and Windows Studio packaging; verify Studio displays native entries as read-only.
+- [ ] Validate failure-class recovery against real Ollama/LFM3 runs and ensure no model switch or unsafe tool retry occurs without approval.
 
-### M5/M6 — coordinated-agent Studio and resource awareness
-- [ ] Agent roster, roles, delegation tree and handoff visualization.
-- [ ] Approval queue with exact operation, arguments and impact.
-- [ ] Unified timeline for agent/model/tool/approval/review events.
-- [ ] Per-agent measured token, duration, RAM/VRAM/CPU and tool metrics; mark unavailable metrics honestly.
-- [ ] Global pause and per-task/per-agent cancellation.
-- [ ] Resource-aware concurrency based on actual local hardware headroom.
 
-### Architectural decision
-- [x] Tucano is a reference for patterns and design study only; no Tucano subsystem/framework is adopted.
-- [x] Preserve KardecAgent Core, IDE, task model, Skills, model client and single-source-of-truth architecture.
-- [x] Local-only inference is a hard invariant for planning, routing, delegation, coding, review, memory and summarization.
-- [x] Roles, Skills, external tool descriptions and tool outputs cannot grant permissions or override policy.
-- [x] No MCP integration or external agent-runtime connections; all agents are managed locally by KardecAgent.
+## Native specialist Skills (incremental)
+- [x] Backend/API engineering
+- [x] Database engineering
+- [x] DevOps and CI/CD engineering
+- [x] Performance profiling and measurement discipline
+- [x] Technical documentation and architecture records
+- [~] Validate wheel/sdist/Windows packaging and Studio catalog rendering for all twelve native Skills.
 
+## M2 workspace reconciliation
+- [x] Compare journal file paths and after-fingerprints with a fresh workspace snapshot at report generation; reject path escapes and symlink traversal.
+- [~] Parent/subtask evidence aggregation, persistence-after-restart validation, and real local-model end-to-end validation remain.
+
+
+## M2/M3 — evidências compostas e retomada de relatórios
+- [x] Agregar evidências das subtarefas concluídas a partir dos eventos duráveis da tarefa pai.
+- [x] Bloquear conclusão quando o board e o journal divergem ou não possuem evidência correspondente.
+- [x] Reabrir o relatório final pelo journal validado após reconstruir o TaskStore.
+- [ ] Validar restauração de relatório com execução real e reinicialização do Studio/Core.
+
+
+## M3 — handoffs tipados entre especialistas
+- [x] Definir envelope imutável de handoff com papel, objetivo, etapas aprovadas, escopo declarado e evidências de dependências concluídas.
+- [x] Definir contrato tipado de retorno vinculado ao mesmo handoff e à mesma subtarefa; conclusão exige evidência.
+- [x] Registrar criação e retorno dos handoffs no journal da tarefa pai.
+- [x] Expandir papéis para revisão de segurança, documentação e planejamento, sem conceder permissões adicionais.
+- [ ] Integrar visualização de handoffs e resultados no Activity Center/Studio.
+- [ ] Validar handoffs e roteamento de falhas em execução local real com Ollama.
+
+
+## M3 — roteamento conservador de falhas
+- [x] Mapear categorias de falha para recomendações determinísticas de especialista.
+- [x] Registrar recomendação no journal da tarefa pai sem reatribuir subtarefa automaticamente.
+- [x] Exigir aprovação explícita para qualquer reatribuição futura; manter troca de modelo e ativação de Skills em gates separados.
+- [ ] Implementar fluxo de aprovação/retomada de handoff no Studio.
+- [ ] Validar roteamento com falhas reais de modelos locais e ferramentas.
+
+
+## M3/M4 — edição confiável de arquivo único e confirmação baseada em evidências
+- [x] Resolver o arquivo-alvo de pedidos referenciais ("altere esse código") usando a última referência explícita do usuário ou o arquivo ativo no editor.
+- [x] Criar plano determinístico de inspeção → edição → releitura para uma única edição de arquivo, sem depender de uma chamada de planejamento sujeita a estouro de contexto.
+- [x] Manter aprovação explícita do plano antes de qualquer mutação; o caminho determinístico não concede permissões nem executa ferramentas por conta própria.
+- [x] Responder perguntas de confirmação usando o resultado da tarefa e o journal, exigindo leitura posterior à mutação para confirmar edição.
+- [ ] Validar o fluxo ponta a ponta no Studio com LFM3 e modelos locais pequenos, incluindo aprovação, escrita, releitura, falha de escrita e reinicialização do Core.
+
+
+## M3 — visibilidade de especialistas no Activity Center
+- [x] Exibir handoffs tipados registrados pelo Core com papel, objetivo, escopo declarado e status.
+- [x] Exibir retorno do especialista com resumo e evidências associadas.
+- [x] Exibir recomendação de roteamento de falha, categoria e razão sem permitir reatribuição automática.
+- [x] Adicionar ação explícita de aprovação de reatribuição no Studio, validada contra a recomendação mais recente persistida para a subtarefa.
+- [x] Retomar somente subtarefa em falha, preservando cursor e dependências concluídas; limpar resultado/evidências da tentativa anterior para não mascarar a nova execução.
+- [ ] Validar fluxo ponta a ponta com reinicialização do Core, recuperação de workspace e modelos Ollama reais.
+- [ ] Validar a experiência com execução real usando Ollama e modelos locais pequenos.
+
+
+### M6 implementation notes — small-model deterministic file microtasks
+
+- [x] Route explicit chat file mutations through the approval-gated task pipeline.
+- [x] Compact optional execution context for deterministic single-file operations.
+- [x] Prepare a literal one-line append operation from explicit user-supplied source text.
+- [x] Include exact target path and source line in the approval plan.
+- [x] Persist the deterministic operation and its pre-approval file fingerprint.
+- [x] Apply the approved append through the root-confined atomic filesystem implementation.
+- [x] Reject concurrent file changes before mutation.
+- [x] Verify the exact UTF-8 file contents by reading the file back.
+- [x] Record microtask, plan-step, tool and integrity evidence without model inference.
+- [ ] Extend deterministic contracts to exact text replacement, bounded multi-line patches and safe file creation.
+- [ ] Validate real local-model behavior in Studio with LFM3 and Qwen 3.5 4B.
