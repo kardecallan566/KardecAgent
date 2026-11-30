@@ -217,9 +217,9 @@ def test_optional_source_budgets_scale_with_the_active_input_limit():
         input_limit=100,
     )
     sources = reports[0]["sources"]
-    assert sources["project_files"]["budget_tokens"] == 25
-    assert sources["project_files"]["input_limit_share"] == 0.25
-    assert sources["conversation_history"]["budget_tokens"] == 20
+    assert sources["project_files"]["budget_tokens"] == 15
+    assert sources["project_files"]["input_limit_share"] == 0.15
+    assert sources["conversation_history"]["budget_tokens"] == 25
     assert sources["available_skills"]["budget_tokens"] == 10
 
 
