@@ -1155,7 +1155,7 @@ class AgentLoop:
             if (
                 not isinstance(path, str) or not isinstance(line, str)
                 or not isinstance(expected_sha256, str)
-                or not line or "\\n" in line or "\\r" in line
+                or not line or "\n" in line or "\r" in line
             ):
                 raise ValueError("deterministic file microtask metadata is invalid")
 
@@ -1176,8 +1176,8 @@ class AgentLoop:
                     )
                 if not already_done:
                     expected_append = (
-                        line + "\\n" if not before or before.endswith("\\n")
-                        else "\\n" + line + "\\n"
+                        line + "\n" if not before or before.endswith("\n")
+                        else "\n" + line + "\n"
                     )
                     if append_text != expected_append:
                         raise ValueError("approved append payload does not match the inspected file state")
@@ -1186,7 +1186,7 @@ class AgentLoop:
                 raw_lines = before.splitlines(keepends=True)
                 matching_indices = [
                     index for index, raw_line in enumerate(raw_lines)
-                    if raw_line.rstrip("\\r\\n").strip() == line
+                    if raw_line.rstrip("\r\n").strip() == line
                 ]
                 if before_fingerprint["sha256"] != expected_sha256:
                     if matching_indices:
