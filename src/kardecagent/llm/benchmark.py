@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from time import perf_counter
+from time import perf_counter, time
 from typing import Callable
 
 from .cleaner import extract_json_payload, strip_thinking
@@ -1024,7 +1024,7 @@ class BehavioralBenchmarkCache:
         self._lock = RLock()
 
     def get(self, key: str, *, now: float | None = None) -> BehavioralBenchmarkReport | None:
-        current = perf_counter() if now is None else now
+        current = time() if now is None else now
         with self._lock:
             entry = self._entries.get(key)
             if entry is None:
@@ -1090,8 +1090,8 @@ def behavioral_probes() -> tuple[BehavioralProbe, ...]:
             name="instruction_following",
             task_type="instruction_following",
             system_prompt="Follow the user instruction exactly. Output no explanation.",
-            prompt="Output exactly this token and nothing else: KARD E C_OK_731",
-            validator=lambda text: text.strip() == "KARD E C_OK_731",
+            prompt="Output exactly this token and nothing else: KARDEC_OK_731",
+            validator=lambda text: text.strip() == "KARDEC_OK_731",
         ),
         BehavioralProbe(
             name="tool_envelope_schema",
