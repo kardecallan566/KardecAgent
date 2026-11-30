@@ -482,7 +482,7 @@ def test_executor_advances_only_after_explicit_step_completion(tmp_path: Path):
     loop = AgentLoop(llm, Settings(max_iterations=10))
     plan = ExecutionPlan(
         "Create a counter",
-        ["Inspect whether teste.py exists", "Create teste.py if missing", "Write a counter from 0 to 10"],
+        ["Read the project metadata file", "Create teste.py if missing", "Write a counter from 0 to 10"],
         ["Read back teste.py"],
         [],
         ["teste.py contains a counter from 0 to 10"],
