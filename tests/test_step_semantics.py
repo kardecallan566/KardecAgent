@@ -20,7 +20,8 @@ from kardecagent.agent.step_semantics import (
         ("Executar testes e verificar a compilação", "validation"),
         ("Implement tests for the parser", "validation"),
         ("Create teste.py if missing", "implementation"),
-        ("Create tests/test_parser.py", "implementation"),
+        ("Create parser.ts", "implementation"),
+        ("Run tests/test_parser.py", "validation"),
         ("Run tests for the parser", "validation"),
     ],
 )
