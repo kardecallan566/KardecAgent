@@ -264,8 +264,8 @@ def _deterministic_python_symbol_remove_operation(
     if Path(target).suffix.lower() not in {".py", ".pyi"}:
         return None
     kind_match = re.search(
-        r"\\b(fun[cç][aã]o|m[eé]todo|classe|function|method|class)\\s+"
-        r"(?:chamada\\s+|called\\s+|named\\s+)?[`'\"]?([A-Za-z_]\\w*)",
+        r"\b(fun[cç][aã]o|m[eé]todo|classe|function|method|class)\s+"
+        r"(?:chamada\s+|called\s+|named\s+)?[`'\"]?([A-Za-z_]\w*)",
         task, re.IGNORECASE,
     )
     if kind_match is None:
