@@ -1095,9 +1095,9 @@ def test_literal_remove_refuses_concurrent_change_after_approval(tmp_path: Path)
 def test_python_symbol_removal_prepares_exact_decorated_function_span(tmp_path: Path):
     target = tmp_path / "loucura.py"
     source = (
-        "def keep():\\n    return 1\\n\\n"
-        "@staticmethod\\ndef apagar():\\n    return 2\\n\\n"
-        "class Other:\\n    pass\\n"
+        "def keep():\n    return 1\n\n"
+        "@staticmethod\ndef apagar():\n    return 2\n\n"
+        "class Other:\n    pass\n"
     )
     target.write_text(source, encoding="utf-8")
 
@@ -1111,13 +1111,13 @@ def test_python_symbol_removal_prepares_exact_decorated_function_span(tmp_path: 
     assert operation["symbol_kind"] == "function"
     assert operation["start_line"] == 4
     assert operation["end_line"] == 5
-    assert operation["original_span"] == "@staticmethod\\ndef apagar():\\n    return 2\\n"
+    assert operation["original_span"] == "@staticmethod\ndef apagar():\n    return 2\n"
 
 
 def test_python_symbol_removal_rejects_ambiguous_duplicate_names(tmp_path: Path):
     target = tmp_path / "loucura.py"
     target.write_text(
-        "def apagar():\\n    return 1\\n\\nclass A:\\n    def apagar(self):\\n        return 2\\n",
+        "def apagar():\n    return 1\n\nclass A:\n    def apagar(self):\n        return 2\n",
         encoding="utf-8",
     )
     assert _deterministic_python_symbol_remove_operation(
@@ -1127,7 +1127,7 @@ def test_python_symbol_removal_rejects_ambiguous_duplicate_names(tmp_path: Path)
 
 def test_python_symbol_removal_plan_and_execution_are_approval_gated(tmp_path: Path):
     target = tmp_path / "loucura.py"
-    original = "def manter():\\n    return 1\\n\\ndef apagar():\\n    return 2\\n"
+    original = "def manter():\n    return 1\n\ndef apagar():\n    return 2\n"
     target.write_text(original, encoding="utf-8")
 
     class NoModelInference:
@@ -1164,7 +1164,7 @@ def test_python_symbol_removal_plan_and_execution_are_approval_gated(tmp_path: P
 
 def test_python_symbol_removal_refuses_concurrent_change_after_approval(tmp_path: Path):
     target = tmp_path / "loucura.py"
-    original = "def apagar():\\n    return 2\\n"
+    original = "def apagar():\n    return 2\n"
     target.write_text(original, encoding="utf-8")
 
     class NoModelInference:
@@ -1176,7 +1176,7 @@ def test_python_symbol_removal_refuses_concurrent_change_after_approval(tmp_path
     loop = AgentLoop(NoModelInference(), Settings(max_iterations=1))
 
     def concurrent_edit(_plan):
-        target.write_text(original + "# alteração do usuário\\n", encoding="utf-8")
+        target.write_text(original + "# alteração do usuário\n", encoding="utf-8")
         return True
 
     state = loop.run(
@@ -1184,4 +1184,4 @@ def test_python_symbol_removal_refuses_concurrent_change_after_approval(tmp_path
         approval_callback=concurrent_edit,
     )
     assert state.status is TaskStatus.FAILED
-    assert target.read_text(encoding="utf-8") == original + "# alteração do usuário\\n"
+    assert target.read_text(encoding="utf-8") == original + "# alteração do usuário\n"
