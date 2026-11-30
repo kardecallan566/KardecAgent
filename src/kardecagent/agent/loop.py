@@ -327,11 +327,11 @@ def _deterministic_python_symbol_replace_operation(
     if Path(target).suffix.lower() not in {".py", ".pyi"}:
         return None
     target_match = re.search(
-        r"\\b(?:fun[cç][aã]o|classe|function|class)\\s+"
-        r"(?:chamada\\s+|called\\s+|named\\s+)?[`'\"]?([A-Za-z_]\\w*)",
+        r"\b(?:fun[cç][aã]o|classe|function|class)\s+"
+        r"(?:chamada\s+|called\s+|named\s+)?[`'\"]?([A-Za-z_]\w*)",
         task, re.IGNORECASE,
     )
-    snippets = re.findall(r"```(?:python|py)?[ \\t]*\\r?\\n(.*?)\\r?\\n```", task, re.IGNORECASE | re.DOTALL)
+    snippets = re.findall(r"```(?:python|py)?[ \t]*\r?\n(.*?)\r?\n```", task, re.IGNORECASE | re.DOTALL)
     if target_match is None or len(snippets) != 1:
         return None
     symbol_name = target_match.group(1)
@@ -380,8 +380,8 @@ def _deterministic_python_symbol_replace_operation(
         return None
     original_span = "".join(lines[start_line - 1:end_line])
     replacement_span = replacement_source
-    if original_span.endswith(("\\n", "\\r")) and not replacement_span.endswith(("\\n", "\\r")):
-        replacement_span += "\\n" if original_span.endswith("\\n") else "\\r\\n"
+    if original_span.endswith(("\n", "\r")) and not replacement_span.endswith(("\n", "\r")):
+        replacement_span += "\n" if original_span.endswith("\n") else "\r\n"
     expected_after = "".join(
         lines[:start_line - 1] + [replacement_span] + lines[end_line:]
     )
