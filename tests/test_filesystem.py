@@ -230,3 +230,37 @@ def test_write_files_transaction_rejects_path_escape_without_mutation(tmp_path: 
             },
         ])
     assert fs.read_file("one.py") == "value = 1\n"
+
+
+def test_write_files_transaction_rolls_back_prior_replacements_on_commit_failure(tmp_path: Path, monkeypatch):
+    import hashlib
+    import kardecagent.tools.filesystem as filesystem_module
+
+    fs = ProjectFilesystem(tmp_path)
+    fs.write_file("one.py", "one = 1\\n")
+    fs.write_file("two.py", "two = 2\\n")
+    original_replace = filesystem_module.os.replace
+    calls = {"count": 0}
+
+    def fail_second_replace(source, destination):
+        calls["count"] += 1
+        if calls["count"] == 2:
+            raise OSError("simulated second-file commit failure")
+        return original_replace(source, destination)
+
+    monkeypatch.setattr(filesystem_module.os, "replace", fail_second_replace)
+    with pytest.raises(OSError, match="simulated"):
+        fs.write_files_transaction([
+            {
+                "path": "one.py", "content": "one = 10\\n",
+                "expected_sha256": hashlib.sha256(b"one = 1\\n").hexdigest(),
+            },
+            {
+                "path": "two.py", "content": "two = 20\\n",
+                "expected_sha256": hashlib.sha256(b"two = 2\\n").hexdigest(),
+            },
+        ])
+
+    assert fs.read_file("one.py") == "one = 1\\n"
+    assert fs.read_file("two.py") == "two = 2\\n"
+    assert not list(tmp_path.rglob("*.kardecagent-tmp"))
