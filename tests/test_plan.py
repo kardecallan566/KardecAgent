@@ -365,8 +365,8 @@ def test_deterministic_removal_review_marks_only_removed_source():
 
 def test_batch_write_files_plan_requires_exact_original_snapshot_and_unique_paths():
     import hashlib
-    first = "value = 1\\n"
-    second = "value = 2\\n"
+    first = "value = 1\n"
+    second = "value = 2\n"
     payload = {
         "summary": "Update two modules",
         "steps": ["Inspect both files", "Apply coordinated replacements"],
@@ -377,12 +377,12 @@ def test_batch_write_files_plan_requires_exact_original_snapshot_and_unique_path
             "files": [
                 {
                     "path": "one.py", "original_content": first,
-                    "content": "value = 10\\n",
+                    "content": "value = 10\n",
                     "expected_sha256": hashlib.sha256(first.encode()).hexdigest(),
                 },
                 {
                     "path": "two.py", "original_content": second,
-                    "content": "value = 20\\n",
+                    "content": "value = 20\n",
                     "expected_sha256": hashlib.sha256(second.encode()).hexdigest(),
                 },
             ],
@@ -405,9 +405,9 @@ def test_batch_write_files_plan_requires_exact_original_snapshot_and_unique_path
 def test_batch_write_files_plan_rejects_duplicate_paths():
     import hashlib
     import json
-    original = "x = 1\\n"
+    original = "x = 1\n"
     item = {
-        "path": "same.py", "original_content": original, "content": "x = 2\\n",
+        "path": "same.py", "original_content": original, "content": "x = 2\n",
         "expected_sha256": hashlib.sha256(original.encode()).hexdigest(),
     }
     payload = {
