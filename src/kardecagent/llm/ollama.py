@@ -416,6 +416,17 @@ class OllamaClient:
             raise RuntimeError("Ollama returned an invalid model list.")
         return models
 
+    def get_model_digest(self) -> str | None:
+        """Return the exact Ollama manifest digest for the currently selected model."""
+        for item in self.list_models():
+            if not isinstance(item, dict):
+                continue
+            name = item.get("name") or item.get("model")
+            digest = item.get("digest")
+            if name == self.model and isinstance(digest, str) and digest.strip():
+                return digest.strip()
+        return None
+
     def show_model(self, model: str | None = None) -> dict[str, Any]:
         """Return Ollama metadata for a model (family, quantization, context, capabilities)."""
         response = httpx.post(
