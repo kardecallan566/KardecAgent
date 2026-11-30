@@ -248,7 +248,7 @@ class ContextBudgetManager:
                 if source not in payload:
                     continue
                 share = source_shares.get(source)
-                limit = compiled_budgets.get(source, configured_limit)
+                limit = compiled_budgets.get(source, configured_limit) if input_limit is not None else configured_limit
 
                 value = payload[source]
                 before_tokens, count_kind = self.count_text(
