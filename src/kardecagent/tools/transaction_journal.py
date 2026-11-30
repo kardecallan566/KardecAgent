@@ -30,6 +30,20 @@ class FileTransactionJournal:
     def _digest(data: bytes) -> str:
         return hashlib.sha256(data).hexdigest()
 
+    @staticmethod
+    def _canonical(payload: dict) -> bytes:
+        return json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+
+    @classmethod
+    def _seal(cls, payload: dict) -> dict:
+        unsigned = dict(payload)
+        unsigned.pop("checksum", None)
+        sealed = dict(unsigned)
+        sealed["checksum"] = hashlib.sha256(cls._canonical(unsigned)).hexdigest()
+        return sealed
+
     def _journal_path(self, identifier: str) -> Path:
         if (
             not isinstance(identifier, str)
@@ -91,12 +105,12 @@ class FileTransactionJournal:
                 "replacement_sha256": self._digest(replacement),
                 "mode": int(entry["mode"]),
             })
-        payload = {
+        payload = self._seal({
             "version": self.VERSION,
             "transaction_id": identifier,
             "state": "prepared",
             "entries": serialized,
-        }
+        })
         self._atomic_json(self._journal_path(identifier), payload)
         return identifier
 
@@ -104,6 +118,7 @@ class FileTransactionJournal:
         path = self._journal_path(identifier)
         payload = self._read(path)
         payload["state"] = "committed"
+        payload = self._seal(payload)
         self._atomic_json(path, payload)
         try:
             path.unlink()
@@ -173,6 +188,12 @@ class FileTransactionJournal:
             or not payload["entries"]
         ):
             raise TransactionJournalError("transaction journal has an invalid schema")
+        unsigned = dict(payload)
+        supplied_checksum = unsigned.pop("checksum", None)
+        expected_checksum = hashlib.sha256(self._canonical(unsigned)).hexdigest()
+        if not isinstance(supplied_checksum, str) or supplied_checksum != expected_checksum:
+            raise TransactionJournalError("transaction journal checksum mismatch")
+        seen_paths = set()
         for entry in payload["entries"]:
             if not isinstance(entry, dict):
                 raise TransactionJournalError("transaction journal entry is invalid")
@@ -185,8 +206,11 @@ class FileTransactionJournal:
                     or type(entry["mode"]) is not int
                 ):
                     raise ValueError("digest or mode mismatch")
-                self._safe_target(entry["path"])
+                target = self._safe_target(entry["path"])
                 self._safe_target(entry["staged_path"])
+                if target.as_posix() in seen_paths:
+                    raise ValueError("duplicate transaction target")
+                seen_paths.add(target.as_posix())
             except (KeyError, TypeError, ValueError) as exc:
                 raise TransactionJournalError("transaction journal entry failed validation") from exc
         return payload
