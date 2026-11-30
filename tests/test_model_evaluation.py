@@ -69,3 +69,36 @@ def test_invalid_metrics_are_ignored_and_empty_input_is_safe():
 def test_results_without_model_or_case_are_ignored():
     result = SimpleNamespace(model="", case="task", passed=True)
     assert build_model_evaluation_profiles([result]) == ()
+
+def test_behavioral_probe_results_are_aggregated_as_separate_task_evidence():
+    from kardecagent.llm.benchmark import BehavioralProbeResult
+
+    results = [
+        BehavioralProbeResult(
+            model="local-model",
+            probe="structured_json",
+            task_type="structured_output",
+            passed=True,
+            elapsed_seconds=1.2,
+            eval_tokens=24,
+            tokens_per_second=20.0,
+            response='{"ok": true}',
+        ),
+        BehavioralProbeResult(
+            model="local-model",
+            probe="tool_envelope_schema",
+            task_type="tool_protocol",
+            passed=False,
+            elapsed_seconds=0.8,
+            eval_tokens=12,
+            tokens_per_second=15.0,
+            response="invalid",
+        ),
+    ]
+
+    profiles = build_model_evaluation_profiles(results)
+
+    assert len(profiles) == 1
+    assert profiles[0].for_task("structured_json", suite="behavioral").success_rate == 1.0
+    assert profiles[0].for_task("tool_envelope_schema", suite="behavioral").success_rate == 0.0
+    assert profiles[0].as_dict()["overall_score"] is None
