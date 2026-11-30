@@ -113,6 +113,14 @@ def _is_date_question(message: str) -> bool:
     normalized = " ".join(message.casefold().split())
     return bool(re.search(r"\b(?:que dia [eé] hoje|qual [eé] a data de hoje|data de hoje|dia de hoje|que data [eé] hoje)\b", normalized))
 
+def _is_simple_greeting(message: str) -> bool:
+    """Recognize standalone greetings that should not depend on model inference."""
+    normalized = " ".join(message.casefold().strip().split())
+    return bool(re.fullmatch(
+        r"(?:oi|olá|ola|e aí|eai|bom dia|boa tarde|boa noite|tudo bem)[!?.]*",
+        normalized,
+    ))
+
 
 def _bounded_chat_history(
     history: list,
@@ -1064,6 +1072,10 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 project_files = project_snapshot(root, limit=60) if needs_workspace_context else []
                 if _is_date_question(text):
                     answer = "Hoje é " + _local_date_context()["date_pt_br"] + "."
+                    _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": answer}})
+                    continue
+                if _is_simple_greeting(text):
+                    answer = "Oi! 👋 Estou aqui como o KardecAgent. Como posso ajudar?"
                     _write({"type": "assistant.response", "schema_version": 1, "command_id": command_identifier, "payload": {"message": answer}})
                     continue
 
