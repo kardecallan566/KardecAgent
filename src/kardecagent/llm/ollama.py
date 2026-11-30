@@ -308,6 +308,12 @@ class OllamaClient:
         profile = self.get_context_profile()
         task_type, task_type_source = ContextCompiler.task_type_from_messages(messages)
         initial_measurement = self.context_budget_manager.measure_for_profile(messages, capability_profile)
+        context_compilation = ContextCompiler.compile(
+            input_limit=initial_measurement.budget.input_limit,
+            configured_budgets=self.context_budget_manager.source_budgets,
+            task_type=task_type,
+            metadata_source=task_type_source,
+        )
         structured_messages, source_budget_reports = (
             self.context_budget_manager.trim_structured_context(
                 messages,
@@ -353,10 +359,7 @@ class OllamaClient:
             "model": self.model,
             "task_type": task_type,
             "task_type_source": task_type_source,
-            "context_compiler": (
-                source_budget_reports[0].get("compiler")
-                if source_budget_reports else None
-            ),
+            "context_compiler": context_compilation.as_dict(),
             "context_window": profile.get("context_window"),
             "context_window_source": profile.get("context_window_source"),
             "parameter_billions": profile.get("parameter_billions"),
