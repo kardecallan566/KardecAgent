@@ -150,9 +150,9 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 ## M6 — Advanced Autonomy
 - [~] Evidence-backed model capability profiles from local runtime metadata (context, parameter size, family, quantization, tool/vision/embedding support; behavioral reliability probes remain)
 - [ ] Per-model behavioral benchmark profiles (tool-call validity, structured output, coding, planning, latency and context reliability)
-- [ ] Capability-aware context/output budgeting and task decomposition
+- [~] Capability-aware context/output budgeting and task decomposition (task-aware context compiler integrated; calibration and task-decomposition adaptation remain)
 - [ ] Adaptive routing based on observed task outcomes, not model-name heuristics
-- [ ] Context ranking
+- [~] Context ranking (task-aware source allocation is in place; evidence-based ranking calibration remains)
 - [~] Model routing (approval-gated escalation and deterministic fast/primary routing; capability-aware task routing remains)
 - [x] Context compression (source-aware budgets, canonical evidence preservation and ephemeral-history trimming)
 - [x] Failure classification (bounded deterministic recovery categories; model-specific behavioral diagnosis remains)
@@ -377,3 +377,13 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Record microtask, plan-step, tool and integrity evidence without model inference.
 - [ ] Extend deterministic contracts to exact text replacement, bounded multi-line patches and safe file creation.
 - [ ] Validate real local-model behavior in Studio with LFM3 and Qwen 3.5 4B.
+
+
+## M6 / Task-aware Context Compiler
+
+- [x] Define explicit task classes for conversation, planning, coding, debugging, testing, review and security review.
+- [x] Compile deterministic source shares from explicit Core metadata; unknown metadata uses the conservative conversation policy.
+- [x] Integrate task labels into planning, decomposition, execution and review requests.
+- [x] Preserve system policy, latest user request, approved plan, completion criteria, tool evidence and canonical project context.
+- [x] Strip internal task metadata before sending provider requests and expose compiler decisions in context telemetry.
+- [ ] Calibrate task shares using real local-model benchmark outcomes before using them for adaptive model routing.
