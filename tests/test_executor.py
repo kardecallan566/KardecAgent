@@ -427,7 +427,7 @@ def test_executor_stops_repeated_future_step_actions_instead_of_burning_iteratio
     loop = AgentLoop(llm, Settings(max_iterations=20))
     plan = ExecutionPlan(
         "Create a counter",
-        ["Inspect whether teste.py exists", "Create teste.py if missing", "Write a counter from 0 to 10"],
+        ["Read the project metadata file", "Create teste.py if missing", "Write a counter from 0 to 10"],
         ["Read back teste.py"],
         [],
         ["teste.py contains a counter from 0 to 10"],
