@@ -45,17 +45,34 @@ _EXPECTED = {
     "validation": "Comandos ou verificações executados, resultados observados e falhas restantes.",
 }
 
+_FILE_PATH = re.compile(
+    r"(?<![\w.-])(?:[\w.-]+/)*[\w.-]+\."
+    r"(?:pyi?|js|jsx|ts|tsx|rs|go|java|cs|cpp|c|h|hpp|json|toml|ya?ml|md|html?|css|scss|sql|sh|bat|ps1|vue|svelte)\b",
+    re.I,
+)
+_MUTATING_FILE_ACTION = re.compile(
+    r"\b(create|add|write|edit|modify|update|implement|criar|adicionar|escrever|"
+    r"editar|alterar|modificar|implementar)\b",
+    re.I,
+)
+
 
 def classify_step(description: str) -> dict[str, Any]:
     """Classify a step by its primary intent and define what proves completion."""
     text = re.sub(r"\s+", " ", str(description or "")).strip()
-    # File paths are identifiers, not natural-language intent signals. In
-    # particular, Portuguese filenames such as ``teste.py`` must not turn a
-    # creation step into a validation step.
-    intent_text = re.sub(
-        r"(?<![\\w.-])[\\w.-]+\\.(?:pyi?|js|jsx|ts|tsx|rs|go|java|cs|cpp|c|h|hpp|json|toml|ya?ml|md|html?|css|scss|sql|sh|bat|ps1|vue|svelte)\\b",
-        " ", text, flags=re.I,
-    )
+    # A path is an identifier, not an intent signal. When the action creates or
+    # edits a path, strip the whole path (including folders named tests/).
+    # For commands such as "Run tests/test_parser.py", retain the folder signal:
+    # it is useful evidence that the step is validation.
+    intent_text = text
+    if _MUTATING_FILE_ACTION.search(text):
+        intent_text = _FILE_PATH.sub(" ", intent_text)
+    else:
+        # Remove only the filename, preserving meaningful parent folders.
+        intent_text = re.sub(
+            r"(?<![\w.-])[\w.-]+\.(?:pyi?|js|jsx|ts|tsx|rs|go|java|cs|cpp|c|h|hpp|json|toml|ya?ml|md|html?|css|scss|sql|sh|bat|ps1|vue|svelte)\b",
+            " ", intent_text, flags=re.I,
+        )
     matches = [intent for intent in INTENTS if _PATTERNS[intent].search(intent_text)]
     # Validation is intentionally prioritized over generic implementation words
     # (e.g. "implement tests") and inspection over generic "analyze file" phrases.
@@ -83,7 +100,6 @@ def classify_step(description: str) -> dict[str, Any]:
 
 def classify_steps(steps: list[str]) -> list[dict[str, Any]]:
     return [classify_step(step) for step in steps]
-
 
 
 def evaluate_step_evidence(step_number: int, description: str, events: list[Any], evidence: str) -> dict[str, Any]:
