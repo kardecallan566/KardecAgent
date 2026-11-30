@@ -195,7 +195,26 @@ def parse_plan(content: str) -> ExecutionPlan:
         if not isinstance(raw_operation, dict):
             raise PlanError("deterministic_operation has an invalid shape")
         operation_kind = raw_operation.get("kind")
-        if operation_kind == "append_line":
+        if operation_kind == "batch_write_files":
+            expected_keys = {"kind", "files"}
+            files = raw_operation.get("files")
+            valid_payload = (
+                isinstance(files, list) and 2 <= len(files) <= 20
+                and all(
+                    isinstance(item, dict)
+                    and set(item) == {"path", "content", "expected_sha256"}
+                    and isinstance(item.get("path"), str) and bool(item["path"])
+                    and isinstance(item.get("content"), str)
+                    and isinstance(item.get("expected_sha256"), str)
+                    and re.fullmatch(r"[a-f0-9]{64}", item["expected_sha256"])
+                    for item in files
+                )
+                and len({
+                    item["path"] for item in files
+                    if isinstance(item, dict) and isinstance(item.get("path"), str)
+                }) == len(files)
+            )
+        elif operation_kind == "append_line":
             expected_keys = {"kind", "path", "line", "append_text", "expected_sha256"}
             valid_payload = (
                 isinstance(raw_operation.get("append_text"), str)
@@ -255,7 +274,10 @@ def parse_plan(content: str) -> ExecutionPlan:
         else:
             raise PlanError("deterministic_operation contains an unsupported operation kind")
         operation_text = raw_operation.get("line", raw_operation.get("symbol_name"))
-        if (
+        if operation_kind == "batch_write_files":
+            if set(raw_operation) != expected_keys or not valid_payload:
+                raise PlanError("deterministic_operation contains unsupported values")
+        elif (
             set(raw_operation) != expected_keys
             or not isinstance(raw_operation.get("path"), str)
             or not raw_operation["path"]
@@ -263,8 +285,8 @@ def parse_plan(content: str) -> ExecutionPlan:
             or not operation_text
             or not isinstance(raw_operation.get("expected_sha256"), str)
             or not re.fullmatch(r"[a-f0-9]{64}", raw_operation["expected_sha256"])
-            or "\n" in operation_text
-            or "\r" in operation_text
+            or "\\n" in operation_text
+            or "\\r" in operation_text
             or not valid_payload
         ):
             raise PlanError("deterministic_operation contains unsupported values")
