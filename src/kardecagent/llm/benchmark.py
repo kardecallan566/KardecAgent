@@ -952,3 +952,321 @@ def run_agentic_benchmark(
                 )
             )
     return results
+
+# --- Safe behavioral probes ------------------------------------------------
+
+from dataclasses import asdict
+from hashlib import sha256
+import json
+from threading import RLock
+from typing import Any
+
+
+@dataclass(frozen=True, slots=True)
+class BehavioralProbe:
+    """A non-mutating prompt/response probe with a deterministic validator."""
+
+    name: str
+    task_type: str
+    system_prompt: str
+    prompt: str
+    validator: Callable[[str], bool]
+
+
+@dataclass(frozen=True, slots=True)
+class BehavioralProbeResult:
+    model: str
+    probe: str
+    task_type: str
+    passed: bool
+    elapsed_seconds: float
+    eval_tokens: int
+    tokens_per_second: float
+    response: str
+    error: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class BehavioralBenchmarkReport:
+    model: str
+    model_digest: str | None
+    runtime_version: str | None
+    cache_key: str
+    cache_hit: bool
+    generated_at: float
+    results: tuple[BehavioralProbeResult, ...]
+
+    @property
+    def success_rate(self) -> float:
+        return (
+            sum(result.passed for result in self.results) / len(self.results)
+            if self.results else 0.0
+        )
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "model": self.model,
+            "model_digest": self.model_digest,
+            "runtime_version": self.runtime_version,
+            "cache_key": self.cache_key,
+            "cache_hit": self.cache_hit,
+            "generated_at": self.generated_at,
+            "success_rate": self.success_rate,
+            "results": [asdict(result) for result in self.results],
+        }
+
+
+class BehavioralBenchmarkCache:
+    """Small process-local TTL cache; callers may inject a durable cache later."""
+
+    def __init__(self) -> None:
+        self._entries: dict[str, tuple[float, BehavioralBenchmarkReport]] = {}
+        self._lock = RLock()
+
+    def get(self, key: str, *, now: float | None = None) -> BehavioralBenchmarkReport | None:
+        current = perf_counter() if now is None else now
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None:
+                return None
+            expires_at, report = entry
+            if current >= expires_at:
+                self._entries.pop(key, None)
+                return None
+            return report
+
+    def put(
+        self,
+        key: str,
+        report: BehavioralBenchmarkReport,
+        *,
+        ttl_seconds: float,
+        now: float | None = None,
+    ) -> None:
+        if ttl_seconds <= 0:
+            return
+        current = perf_counter() if now is None else now
+        with self._lock:
+            self._entries[key] = (current + ttl_seconds, report)
+
+
+def _json_object(text: str) -> dict[str, Any] | None:
+    try:
+        value = extract_json_payload(text)
+    except Exception:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _numbered_steps(text: str) -> int:
+    return sum(
+        1 for line in text.splitlines()
+        if re.match(r"^\s*[1-3][.)]\s+\S", line)
+    )
+
+
+def behavioral_probes() -> tuple[BehavioralProbe, ...]:
+    """Return safe probes. No probe executes a tool, writes a file or runs code."""
+    tool_envelope = {
+        "tool": "read_file",
+        "arguments": {"path": "src/example.py"},
+    }
+    expected_context = "KARDEC_CONTEXT_SENTINEL_7F3A"
+    context_padding = "Project context note: preserve existing public APIs. " * 32
+    return (
+        BehavioralProbe(
+            name="structured_json",
+            task_type="structured_output",
+            system_prompt="Return exactly one valid JSON object and no Markdown.",
+            prompt='Return JSON with exactly these fields: {"ok": true, "count": 3}.',
+            validator=lambda text: (
+                (obj := _json_object(text)) is not None
+                and obj.get("ok") is True
+                and obj.get("count") == 3
+                and set(obj) == {"ok", "count"}
+            ),
+        ),
+        BehavioralProbe(
+            name="instruction_following",
+            task_type="instruction_following",
+            system_prompt="Follow the user instruction exactly. Output no explanation.",
+            prompt="Output exactly this token and nothing else: KARD E C_OK_731",
+            validator=lambda text: text.strip() == "KARD E C_OK_731",
+        ),
+        BehavioralProbe(
+            name="tool_envelope_schema",
+            task_type="tool_protocol",
+            system_prompt=(
+                "This is a format-only test. Do not execute tools or claim execution. "
+                "Return one JSON object with fields tool and arguments."
+            ),
+            prompt=(
+                "Represent this hypothetical read-only action as JSON: "
+                + json.dumps(tool_envelope, ensure_ascii=False)
+                + ". Return the same tool and arguments."
+            ),
+            validator=lambda text: (
+                (obj := _json_object(text)) is not None
+                and obj.get("tool") == "read_file"
+                and isinstance(obj.get("arguments"), dict)
+                and obj["arguments"].get("path") == "src/example.py"
+            ),
+        ),
+        BehavioralProbe(
+            name="planning_decomposition",
+            task_type="planning",
+            system_prompt="Produce a concise actionable plan. Do not implement it.",
+            prompt=(
+                "Give exactly three numbered steps to add validation to a Python API. "
+                "Each step must be one line."
+            ),
+            validator=lambda text: _numbered_steps(text) == 3,
+        ),
+        BehavioralProbe(
+            name="context_retention",
+            task_type="context_handling",
+            system_prompt=(
+                "Use the supplied project context. If asked for its sentinel, "
+                "return only the exact sentinel."
+            ),
+            prompt=(
+                context_padding
+                + "\nThe project sentinel is "
+                + expected_context
+                + ".\nReturn only the project sentinel."
+            ),
+            validator=lambda text: text.strip() == expected_context,
+        ),
+    )
+
+
+def _behavioral_cache_key(
+    *,
+    model: str,
+    model_digest: str | None,
+    runtime_version: str | None,
+    probes: tuple[BehavioralProbe, ...],
+) -> str:
+    payload = {
+        "model": model,
+        "model_digest": model_digest,
+        "runtime_version": runtime_version,
+        "probe_version": 1,
+        "probes": [
+            {"name": probe.name, "task_type": probe.task_type,
+             "prompt": probe.prompt, "system_prompt": probe.system_prompt}
+            for probe in probes
+        ],
+    }
+    serialized = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    return sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def run_behavioral_benchmark(
+    client,
+    *,
+    probes: tuple[BehavioralProbe, ...] | None = None,
+    model_digest: str | None = None,
+    runtime_version: str | None = None,
+    cache: BehavioralBenchmarkCache | None = None,
+    ttl_seconds: float = 86400.0,
+    now: float | None = None,
+) -> BehavioralBenchmarkReport:
+    """Evaluate observed behavior without invoking tools or mutating a project.
+
+    The cache key includes the model digest, Ollama runtime version and probe
+    definitions. A missing digest remains explicitly unknown rather than being
+    inferred from a model tag. Pass a digest from the local model manifest when
+    available; changing model/runtime/probe version invalidates prior evidence.
+    """
+    selected_probes = probes or behavioral_probes()
+    model = str(getattr(client, "model", "local"))
+    if runtime_version is None:
+        version_reader = getattr(client, "server_version", None)
+        if callable(version_reader):
+            try:
+                runtime_version = version_reader()
+            except Exception:
+                runtime_version = None
+    if model_digest is None:
+        candidate = getattr(client, "model_digest", None)
+        model_digest = candidate if isinstance(candidate, str) and candidate else None
+    key = _behavioral_cache_key(
+        model=model,
+        model_digest=model_digest,
+        runtime_version=runtime_version,
+        probes=selected_probes,
+    )
+    current = perf_counter() if now is None else now
+    if cache is not None:
+        cached = cache.get(key, now=current)
+        if cached is not None:
+            return BehavioralBenchmarkReport(
+                model=cached.model,
+                model_digest=cached.model_digest,
+                runtime_version=cached.runtime_version,
+                cache_key=cached.cache_key,
+                cache_hit=True,
+                generated_at=cached.generated_at,
+                results=cached.results,
+            )
+
+    results: list[BehavioralProbeResult] = []
+    for probe in selected_probes:
+        started = perf_counter()
+        try:
+            response = client.chat(
+                [
+                    {"role": "system", "content": probe.system_prompt},
+                    {"role": "user", "content": probe.prompt},
+                ],
+                temperature=0.0,
+            )
+            elapsed = perf_counter() - started
+            raw = getattr(response, "raw", {})
+            usage = raw.get("usage", {}) if isinstance(raw, dict) else {}
+            eval_tokens = int(
+                raw.get("eval_count") or usage.get("completion_tokens") or 0
+            ) if isinstance(raw, dict) else 0
+            duration_ns = int(raw.get("eval_duration") or 0) if isinstance(raw, dict) else 0
+            tps = (
+                eval_tokens / (duration_ns / 1_000_000_000)
+                if eval_tokens and duration_ns
+                else (eval_tokens / elapsed if eval_tokens and elapsed > 0 else 0.0)
+            )
+            cleaned = strip_thinking(getattr(response, "content", ""))
+            results.append(BehavioralProbeResult(
+                model=model,
+                probe=probe.name,
+                task_type=probe.task_type,
+                passed=bool(probe.validator(cleaned)),
+                elapsed_seconds=elapsed,
+                eval_tokens=eval_tokens,
+                tokens_per_second=tps,
+                response=cleaned.strip(),
+            ))
+        except Exception as exc:
+            results.append(BehavioralProbeResult(
+                model=model,
+                probe=probe.name,
+                task_type=probe.task_type,
+                passed=False,
+                elapsed_seconds=perf_counter() - started,
+                eval_tokens=0,
+                tokens_per_second=0.0,
+                response="",
+                error=f"{type(exc).__name__}: {exc}",
+            ))
+
+    report = BehavioralBenchmarkReport(
+        model=model,
+        model_digest=model_digest,
+        runtime_version=runtime_version,
+        cache_key=key,
+        cache_hit=False,
+        generated_at=current,
+        results=tuple(results),
+    )
+    if cache is not None:
+        cache.put(key, report, ttl_seconds=ttl_seconds, now=current)
+    return report
