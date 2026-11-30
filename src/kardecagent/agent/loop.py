@@ -1331,7 +1331,7 @@ class AgentLoop:
             if not isinstance(operation, dict):
                 raise ValueError("unsupported deterministic file microtask")
             kind = operation.get("kind")
-            if kind not in {"append_line", "remove_line", "remove_python_symbol"}:
+            if kind not in {"append_line", "remove_line", "remove_python_symbol", "replace_python_symbol"}:
                 raise ValueError("unsupported deterministic file microtask")
             path = operation.get("path")
             line = operation.get("line", operation.get("symbol_name"))
@@ -1391,11 +1391,11 @@ class AgentLoop:
                         )
                     del raw_lines[expected_index]
                     expected_after = "".join(raw_lines)
-            else:
+            elif kind in {"remove_python_symbol", "replace_python_symbol"}:
                 import ast
                 if before_fingerprint["sha256"] != expected_sha256:
                     raise RuntimeError(
-                        f"file changed after plan approval; refusing to remove Python symbol from {path}"
+                        f"file changed after plan approval; refusing to edit Python symbol in {path}"
                     )
                 start_line = operation.get("start_line")
                 end_line = operation.get("end_line")
@@ -1411,7 +1411,7 @@ class AgentLoop:
                     raise ValueError("approved Python symbol range is invalid")
                 tree = ast.parse(before, filename=path)
                 candidates = [
-                    node for node in ast.walk(tree)
+                    node for node in tree.body
                     if getattr(node, "name", None) == line
                     and (
                         (symbol_kind == "class" and isinstance(node, ast.ClassDef))
@@ -1419,7 +1419,7 @@ class AgentLoop:
                     )
                 ]
                 if len(candidates) != 1:
-                    raise RuntimeError("the approved Python symbol is no longer uniquely defined")
+                    raise RuntimeError("the approved top-level Python symbol is no longer uniquely defined")
                 node = candidates[0]
                 actual_start = min(
                     [node.lineno] + [
@@ -1433,7 +1433,25 @@ class AgentLoop:
                     or "".join(raw_lines[start_line - 1:end_line]) != original_span
                 ):
                     raise RuntimeError("the approved Python symbol block changed after planning")
-                expected_after = "".join(raw_lines[:start_line - 1] + raw_lines[end_line:])
+                if kind == "remove_python_symbol":
+                    expected_after = "".join(raw_lines[:start_line - 1] + raw_lines[end_line:])
+                else:
+                    replacement_span = operation.get("replacement_span")
+                    if not isinstance(replacement_span, str) or not replacement_span:
+                        raise ValueError("approved Python replacement block is invalid")
+                    replacement_tree = ast.parse(replacement_span, filename=path)
+                    replacement_nodes = [
+                        item for item in replacement_tree.body
+                        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                    ]
+                    if (
+                        len(replacement_tree.body) != 1 or len(replacement_nodes) != 1
+                        or getattr(replacement_nodes[0], "name", None) != line
+                    ):
+                        raise ValueError("replacement block does not define exactly the approved symbol")
+                    expected_after = "".join(
+                        raw_lines[:start_line - 1] + [replacement_span] + raw_lines[end_line:]
+                    )
                 ast.parse(expected_after, filename=path)
 
             if state.status is TaskStatus.RESUMING:
@@ -1486,19 +1504,24 @@ class AgentLoop:
             else:
                 import ast
                 tree_after = ast.parse(after, filename=path)
-                line_state_verified = not any(
-                    getattr(node, "name", None) == line
+                symbol_nodes = [
+                    node for node in tree_after.body
+                    if getattr(node, "name", None) == line
                     and (
                         (operation["symbol_kind"] == "class" and isinstance(node, ast.ClassDef))
                         or (operation["symbol_kind"] == "function" and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
                     )
-                    for node in ast.walk(tree_after)
+                ]
+                line_state_verified = (
+                    not symbol_nodes if kind == "remove_python_symbol"
+                    else len(symbol_nodes) == 1
+                    and operation.get("replacement_span") in after
                 )
             if not line_state_verified:
                 raise IOError(f"requested line state was not verified for {path}")
 
             after_fingerprint = filesystem.file_fingerprint(path)
-            tool_name = ("append_file" if kind == "append_line" else "remove_line" if kind == "remove_line" else "remove_python_symbol")
+            tool_name = ("append_file" if kind == "append_line" else "remove_line" if kind == "remove_line" else "remove_python_symbol" if kind == "remove_python_symbol" else "replace_python_symbol")
             changed = not already_done
             state.record(
                 "tool_result",
