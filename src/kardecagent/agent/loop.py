@@ -1441,7 +1441,7 @@ class AgentLoop:
         self, project_root: Path, task: str, plan: ExecutionPlan, state: TaskState,
         *, persistence_callback=None,
     ) -> TaskState:
-        """Apply one approved literal line insertion/removal without model inference."""
+        """Apply one approved literal or AST-backed structural edit without model inference."""
         operation = plan.deterministic_operation
         try:
             if not isinstance(operation, dict):
