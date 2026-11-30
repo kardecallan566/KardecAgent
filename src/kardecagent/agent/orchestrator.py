@@ -11,7 +11,7 @@ from typing import Callable
 from ..config import Settings
 from ..llm.router import ChatClient, EscalatingLLMClient, ModelSwitchRequest
 from ..llm.cleaner import extract_json_payload
-from ..project import project_snapshot
+from ..project import project_inventory, project_snapshot
 from .diagnostics import diagnose_failure
 from .adaptive_intelligence import AdaptiveIntelligenceEngine
 from .skills import SkillCatalog, SkillError
@@ -32,6 +32,7 @@ Rules:
 - Never expand the approved scope.
 - Every subtask must map to one or more approved plan steps.
 - Every implementation subtask must declare a non-empty project-relative scope.
+- The project_files list is a bounded sample; project_map describes the full workspace inventory. Never assume omitted paths do not exist; use native list/search tools during execution.
 - Dependencies must be explicit.
 - Independent subtasks may run in parallel only when dependencies and file scopes do not overlap.
 - Return ONLY JSON:
@@ -81,19 +82,34 @@ class Orchestrator:
         ]
 
     def should_decompose(
-        self, plan: ExecutionPlan, project_root: Path, *, assessment=None
+        self, plan: ExecutionPlan, project_root: Path, *, assessment=None,
+        project_file_count: int | None = None,
     ) -> bool:
         manager = SubtaskManager(project_root)
+        file_count = (
+            project_file_count if project_file_count is not None
+            else len(project_snapshot(project_root))
+        )
         return bool(
             (assessment is not None and assessment.recommend_decomposition)
-            or manager.should_decompose(plan.steps, len(project_snapshot(project_root)))
+            or manager.should_decompose(plan.steps, file_count)
         )
 
-    def decompose(self, plan: ExecutionPlan, project_root: Path) -> TaskBoard:
+    def decompose(
+        self, plan: ExecutionPlan, project_root: Path, *,
+        inventory: dict | None = None,
+    ) -> TaskBoard:
         manager = SubtaskManager(project_root)
+        inventory = (
+            inventory if inventory is not None
+            else project_inventory(project_root, limit=120)
+        )
         context = {
             "approved_plan": plan.as_dict(),
-            "project_files": project_snapshot(project_root, limit=500),
+            "project_files": inventory["files"],
+            "project_map": {
+                key: value for key, value in inventory.items() if key != "files"
+            },
             "constraints": {"max_subtasks": manager.max_subtasks, "max_depth": manager.max_depth},
         }
         messages = [

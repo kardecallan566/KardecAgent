@@ -222,3 +222,134 @@ def test_unenabled_fast_model_remains_available_for_escalation(monkeypatch):
 
     assert isinstance(client, EscalatingLLMClient)
     assert [item.model for item in client.clients[1:]] == ["qwen-coder:14b"]
+
+
+def test_context_profile_uses_explicit_ollama_metadata(monkeypatch):
+    client = OllamaClient()
+    monkeypatch.setattr(
+        client,
+        "show_model",
+        lambda model=None: {
+            "details": {"parameter_size": "3.09B"},
+            "model_info": {"qwen.context_length": 32768},
+        },
+    )
+
+    profile = client.get_context_profile()
+
+    assert profile == {
+        "context_window": 32768,
+        "context_window_source": "ollama_model_info",
+        "parameter_billions": 3.09,
+        "metadata_available": True,
+    }
+
+
+def test_context_profile_does_not_guess_from_model_name(monkeypatch):
+    client = OllamaClient(model="some-model:3b")
+    monkeypatch.setattr(client, "show_model", lambda model=None: {"details": {}, "model_info": {}})
+
+    profile = client.get_context_profile()
+
+    assert profile["parameter_billions"] is None
+    assert profile["context_window"] is None
+    assert profile["context_window_source"] == "unknown"
+
+
+def test_context_profile_metadata_failure_uses_unknown_model_budget(monkeypatch):
+    client = OllamaClient()
+    monkeypatch.setattr(client, "show_model", lambda model=None: (_ for _ in ()).throw(RuntimeError("offline")))
+
+    profile = client.get_context_profile()
+
+    assert profile["metadata_available"] is False
+    assert profile["parameter_billions"] is None
+    assert profile["context_window"] is None
+
+
+def test_prepare_context_measures_and_trims_only_marked_ephemeral_messages(monkeypatch):
+    client = OllamaClient()
+    monkeypatch.setattr(
+        client,
+        "show_model",
+        lambda model=None: {
+            "details": {"parameter_size": "3B"},
+            "model_info": {"qwen.context_length": 8192},
+        },
+    )
+    messages = [
+        {"role": "system", "content": "Preserve this policy."},
+        {"role": "user", "content": "Current request."},
+        {"role": "assistant", "content": "old optional history " * 100, "kardecagent_ephemeral": True},
+        {"role": "tool", "content": "tool evidence " * 400, "kardecagent_ephemeral": True},
+    ]
+
+    prepared, info = client.prepare_context(messages)
+
+    assert prepared[0] == messages[0]
+    assert prepared[1] == messages[1]
+    assert all("kardecagent_ephemeral" not in item for item in prepared)
+    assert info["count_kind"] == "estimated"
+    assert info["removed_ephemeral_message_indexes"] == [2]
+    assert info["overflow_tokens"] > 0
+
+
+def test_chat_attaches_context_budget_telemetry_without_sending_internal_flags(monkeypatch):
+    calls = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"message": {"role": "assistant", "content": "ok"}}
+
+    client = OllamaClient()
+    monkeypatch.setattr(
+        client,
+        "show_model",
+        lambda model=None: {
+            "details": {"parameter_size": "3B"},
+            "model_info": {"qwen.context_length": 8192},
+        },
+    )
+
+    def fake_post(url, **kwargs):
+        calls["payload"] = kwargs["json"]
+        return FakeResponse()
+
+    monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
+    response = client.chat(
+        [
+            {"role": "user", "content": "hello", "kardecagent_ephemeral": True},
+        ]
+    )
+
+    assert response.content == "ok"
+    assert "kardecagent_ephemeral" not in calls["payload"]["messages"][0]
+    assert response.raw["_kardecagent_context_budget"]["count_kind"] == "estimated"
+    assert calls["payload"]["options"]["num_predict"] == 1024
+    assert calls["payload"]["options"]["num_ctx"] == 4096
+
+
+def test_chat_does_not_override_runtime_context_without_authoritative_metadata(monkeypatch):
+    calls = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"message": {"role": "assistant", "content": "ok"}}
+
+    client = OllamaClient()
+    monkeypatch.setattr(client, "show_model", lambda model=None: {"details": {}, "model_info": {}})
+
+    def fake_post(url, **kwargs):
+        calls["payload"] = kwargs["json"]
+        return FakeResponse()
+
+    monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
+    client.chat([{"role": "user", "content": "hello"}])
+
+    assert "num_ctx" not in calls["payload"]["options"]

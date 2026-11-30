@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..config import Settings
 from ..llm.router import ChatClient
-from ..project import detect_project, project_snapshot
+from ..project import detect_project, project_inventory
 from ..tools import create_checkpoint, git_current_branch, git_has_uncommitted_changes, git_is_repo
 from .executor import AgentExecutor
 from .plan import ExecutionPlan, PlanError, parse_plan, plan_instructions
@@ -37,7 +37,8 @@ SYSTEM_PROMPT = (
     "keep diagnostics in the execution journal and summarize only actionable evidence. "
     "Bound investigation: formulate a testable hypothesis, run the smallest discriminating check, and change strategy after a repeated failure. "
     "Never repeat an identical command/check without a reason; after two unsuccessful attempts at the same hypothesis, stop and report the blocker. "
-    "Do not recursively investigate unrelated warnings or speculative causes. If evidence is insufficient, ask for the missing information instead of guessing."
+    "Do not recursively investigate unrelated warnings or speculative causes. If evidence is insufficient, ask for the missing information instead of guessing. "
+    "The project_files list is a bounded, relevance-ranked sample, not the complete workspace; consult project_map for total size and use list_files/search_files before concluding a path or module is absent."
 )
 
 class AgentLoop:
@@ -50,9 +51,14 @@ class AgentLoop:
         self.recovery = RecoveryManager()
         self.retry_policy = RetryPolicy()
 
-    def _build_context(self, root: Path, task: str, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None) -> dict:
+    def _build_context(self, root: Path, task: str, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None, project_inventory_data: dict | None = None) -> dict:
         profile = detect_project(root)
-        files = project_snapshot(root, limit=500)
+        inventory = (
+            project_inventory_data
+            if project_inventory_data is not None
+            else project_inventory(root, task=task, limit=120)
+        )
+        files = inventory["files"]
         brief = build_project_brief(task, profile, files)
         project_memory = ProjectMemoryStore(root).load()
         return {
@@ -65,6 +71,9 @@ class AgentLoop:
                 "commands": profile.commands,
             },
             "project_files": files,
+            "project_map": {
+                key: value for key, value in inventory.items() if key != "files"
+            },
             "workspace_access": {"root": str(root), "tools": ["list_files", "read_file", "search_files", "write_file", "append_file", "replace_in_file", "create_directory", "apply_patch", "run_command", "git_status", "git_diff", "git_log", "git_branches", "git_remotes", "git_fetch", "git_pull", "git_push", "git_create_branch", "git_checkout", "git_commit", "git_merge", "git_create_pr", "git_pr_status", "git_merge_pr"], "path_rule": "All tool paths are relative to this workspace root; list_files accepts an optional relative directory path."},
             "conversation_history": conversation_history or [],
             "active_editor": active_editor_context or None,
@@ -79,8 +88,11 @@ class AgentLoop:
             # An invalid optional package must not block ordinary project tasks.
             return []
 
-    def _create_plan(self, root: Path, task: str, state: TaskState, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None) -> ExecutionPlan | None:
-        context = self._build_context(root, task, conversation_history, active_editor_context)
+    def _create_plan(self, root: Path, task: str, state: TaskState, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None, project_inventory_data: dict | None = None) -> ExecutionPlan | None:
+        context = self._build_context(
+            root, task, conversation_history, active_editor_context,
+            project_inventory_data=project_inventory_data,
+        )
         base_messages = [
             {"role": "system", "content": compose_system_prompt(
                 SYSTEM_PROMPT, load_registry(root / ".kardecagent" / "harness.json"),
@@ -93,6 +105,15 @@ class AgentLoop:
         messages = list(base_messages)
         for _ in range(min(2, self.settings.max_iterations)):
             response = self.llm.chat(messages)
+            raw_response = getattr(response, "raw", {}) or {}
+            context_budget = raw_response.get("_kardecagent_context_budget") if isinstance(raw_response, dict) else None
+            if isinstance(context_budget, dict):
+                state.record(
+                    "context_budget_measured",
+                    "Context budget measured for the planning request.",
+                    phase="planning",
+                    **context_budget,
+                )
             state.record("plan_response", response.content)
             plan = None
             try:
@@ -153,14 +174,18 @@ class AgentLoop:
         state.record("project_detected", f"Detected project kind: {profile.kind}.",
                      kind=profile.kind, language=profile.language, framework=profile.framework,
                      package_manager=profile.package_manager, commands=profile.commands)
-        brief = build_project_brief(task, profile, project_snapshot(root, limit=500))
+        inventory = project_inventory(root, task=task, limit=120)
+        brief = build_project_brief(task, profile, inventory["files"])
         state.record(
             "project_brief_created",
             "Project delivery scope classified for planning and quality assurance.",
             brief=brief.as_dict(),
         )
 
-        plan = self._create_plan(root, task, state, conversation_history, active_editor_context)
+        plan = self._create_plan(
+            root, task, state, conversation_history, active_editor_context,
+            project_inventory_data=inventory,
+        )
         if plan is None:
             state.transition(TaskStatus.FAILED, reason="Could not produce a valid execution plan.")
             state.record("plan_failed", "Could not produce a valid execution plan.")
@@ -266,7 +291,10 @@ class AgentLoop:
         else:
             state.record("checkpoint_skipped", "Project is not a Git repository.")
 
-        context = self._build_context(root, task, conversation_history, active_editor_context)
+        context = self._build_context(
+            root, task, conversation_history, active_editor_context,
+            project_inventory_data=inventory,
+        )
         if skill_preparation is not None and skill_preparation.prompt_sections:
             context["skill_prompt_sections"] = list(skill_preparation.prompt_sections)
         from .orchestrator import Orchestrator, OrchestrationError
@@ -274,7 +302,7 @@ class AgentLoop:
         adaptive_assessment = AdaptiveIntelligenceEngine().assess(
             task,
             plan_steps=plan.steps,
-            project_file_count=len(project_snapshot(root, limit=500)),
+            project_file_count=inventory["total_files"],
             requested_parallelism=max(1, min(4, self.settings.max_parallel_subtasks)),
         )
         state.record(
@@ -282,11 +310,14 @@ class AgentLoop:
             "Adaptive Intelligence evaluated task complexity after plan approval.",
             assessment=adaptive_assessment.as_dict(),
         )
-        if orchestrator.should_decompose(plan, root, assessment=adaptive_assessment):
+        if orchestrator.should_decompose(
+            plan, root, assessment=adaptive_assessment,
+            project_file_count=inventory["total_files"],
+        ):
             state.record("subtask_decomposition_started",
                          "Approved plan is large enough for logical subtask decomposition.")
             try:
-                board = orchestrator.decompose(plan, root)
+                board = orchestrator.decompose(plan, root, inventory=inventory)
                 store.save(state, plan=plan, board=board, approved=True)
                 state.record("subtask_decomposed", "Approved plan decomposed into logical subtasks.",
                              board=board.as_dict())

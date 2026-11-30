@@ -33,6 +33,11 @@ def test_native_tool_call_normalization_passes_existing_schema_validation():
 def test_ollama_native_tool_call_is_normalized(monkeypatch):
     calls = []
     def fake_post(url, *, json, timeout=None):
+        if url.endswith("/api/show"):
+            return FakeResponse({
+                "details": {"parameter_size": "3B"},
+                "model_info": {"qwen.context_length": 8192},
+            })
         calls.append(json)
         return FakeResponse({"message": {"tool_calls": [{"function": {"name": "write_file", "arguments": {"path": "loucura.py", "content": "print(10)", "plan_step": 1}}}]}})
     monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)

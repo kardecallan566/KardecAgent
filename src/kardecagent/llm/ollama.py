@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
+
+from .context_budget import ContextBudgetManager
 
 
 @dataclass
@@ -20,10 +23,13 @@ class OllamaClient:
         base_url: str = "http://127.0.0.1:11434",
         model: str = "qwen2.5-coder:3b",
         timeout: float = 120.0,
+        context_budget_manager: ContextBudgetManager | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout = timeout
+        self.context_budget_manager = context_budget_manager or ContextBudgetManager()
+        self._context_profile: dict[str, Any] | None = None
 
     def chat(
         self,
@@ -31,11 +37,20 @@ class OllamaClient:
         *,
         temperature: float = 0.2,
     ) -> OllamaResponse:
+        prepared, budget_info = self.prepare_context(messages)
+        options = {
+            "temperature": temperature,
+            "num_predict": budget_info["output_reserve"],
+        }
+        if budget_info["context_window"] is not None:
+            # Apply a bounded runtime context only when /api/show supplies an
+            # authoritative model limit; never increase an unknown model's allocation.
+            options["num_ctx"] = budget_info["working_limit"]
         payload = {
             "model": self.model,
-            "messages": messages,
+            "messages": prepared,
             "stream": False,
-            "options": {"temperature": temperature, "num_predict": 2048},
+            "options": options,
         }
         if any(
             isinstance(message, dict)
@@ -43,7 +58,6 @@ class OllamaClient:
             and "KARDECAGENT_TOOL_JSON" in str(message.get("content", ""))
             for message in messages
         ):
-            # Constrained JSON mode improves tool-call reliability for small local models.
             payload["format"] = "json"
         response = httpx.post(
             f"{self.base_url}/api/chat",
@@ -56,15 +70,35 @@ class OllamaClient:
         content = message.get("content", "")
         if not isinstance(content, str):
             raise RuntimeError("Ollama returned non-text content.")
+        data["_kardecagent_context_budget"] = budget_info
         return OllamaResponse(content=content, raw=data)
 
-
-    def chat_with_tools(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], *, temperature: float = 0.2) -> OllamaResponse:
+    def chat_with_tools(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        temperature: float = 0.2,
+    ) -> OllamaResponse:
         """Use Ollama's native function-calling interface and normalize its first call."""
-        payload = {"model": self.model, "messages": messages, "tools": tools, "stream": False,
-                   "options": {"temperature": temperature, "num_predict": 2048}}
+        prepared, budget_info = self.prepare_context(messages)
+        options = {
+            "temperature": temperature,
+            "num_predict": budget_info["output_reserve"],
+        }
+        if budget_info["context_window"] is not None:
+            options["num_ctx"] = budget_info["working_limit"]
+        payload = {
+            "model": self.model,
+            "messages": prepared,
+            "tools": tools,
+            "stream": False,
+            "options": options,
+        }
         try:
-            response = httpx.post(f"{self.base_url}/api/chat", json=payload, timeout=self.timeout)
+            response = httpx.post(
+                f"{self.base_url}/api/chat", json=payload, timeout=self.timeout
+            )
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
             detail = str(getattr(exc.response, "text", "")).casefold()
@@ -75,7 +109,7 @@ class OllamaClient:
         message = data.get("message") or {}
         calls = message.get("tool_calls") or []
         if calls:
-            function = (calls[0].get("function") or {})
+            function = calls[0].get("function") or {}
             name = function.get("name")
             arguments = function.get("arguments", {})
             if isinstance(arguments, str):
@@ -91,11 +125,109 @@ class OllamaClient:
             if plan_step is not None:
                 normalized["plan_step"] = plan_step
             content = __import__("json").dumps(normalized, ensure_ascii=False)
-            return OllamaResponse(content=content, raw=data)
-        content = message.get("content", "")
-        if not isinstance(content, str):
-            raise RuntimeError("Ollama returned non-text content.")
+        else:
+            content = message.get("content", "")
+            if not isinstance(content, str):
+                raise RuntimeError("Ollama returned non-text content.")
+        data["_kardecagent_context_budget"] = budget_info
         return OllamaResponse(content=content, raw=data)
+
+    def prepare_context(
+        self, messages: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """Measure every Ollama request and trim only explicitly ephemeral turns."""
+        profile = self.get_context_profile()
+        measurement = self.context_budget_manager.measure(
+            messages,
+            context_window=profile.get("context_window"),
+            parameter_billions=profile.get("parameter_billions"),
+        )
+        prepared, removed = self.context_budget_manager.trim_ephemeral(
+            [dict(message) for message in messages],
+            input_limit=measurement.budget.input_limit,
+        )
+        final_measurement = self.context_budget_manager.measure(
+            prepared,
+            context_window=profile.get("context_window"),
+            parameter_billions=profile.get("parameter_billions"),
+        )
+        # Internal retention metadata must never be sent to Ollama.
+        api_messages = []
+        for message in prepared:
+            clean = dict(message)
+            clean.pop("kardecagent_ephemeral", None)
+            api_messages.append(clean)
+        info = {
+            "model": self.model,
+            "context_window": profile.get("context_window"),
+            "context_window_source": profile.get("context_window_source"),
+            "parameter_billions": profile.get("parameter_billions"),
+            "metadata_available": profile.get("metadata_available", False),
+            "prompt_tokens": final_measurement.prompt_tokens,
+            "count_kind": final_measurement.count_kind,
+            "working_limit": final_measurement.budget.working_limit,
+            "runtime_context_window": (
+                final_measurement.budget.working_limit
+                if profile.get("context_window") is not None else None
+            ),
+            "input_limit": final_measurement.budget.input_limit,
+            "output_reserve": final_measurement.budget.output_reserve,
+            "safety_margin": final_measurement.budget.safety_margin,
+            "overflow_tokens": final_measurement.overflow_tokens,
+            "removed_ephemeral_message_indexes": list(removed),
+        }
+        return api_messages, info
+
+    @staticmethod
+    def _parameter_billions(details: Any) -> float | None:
+        if not isinstance(details, dict):
+            return None
+        value = details.get("parameter_size")
+        if not isinstance(value, str):
+            return None
+        match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([BM])\s*", value, re.IGNORECASE)
+        if not match:
+            return None
+        amount = float(match.group(1))
+        return amount if match.group(2).upper() == "B" else amount / 1000.0
+
+    def get_context_profile(self, *, refresh: bool = False) -> dict[str, Any]:
+        """Read model limits from /api/show; never guess capabilities from a tag."""
+        if self._context_profile is not None and not refresh:
+            return dict(self._context_profile)
+        try:
+            data = self.show_model()
+        except Exception:
+            # Metadata is advisory; an unavailable Ollama /api/show must not
+            # prevent local inference. The budget manager then uses its
+            # conservative unknown-model profile.
+            profile = {
+                "context_window": None,
+                "context_window_source": "unknown",
+                "parameter_billions": None,
+                "metadata_available": False,
+            }
+        else:
+            model_info = data.get("model_info")
+            context_values = []
+            if isinstance(model_info, dict):
+                for key, value in model_info.items():
+                    if (
+                        isinstance(key, str)
+                        and (key == "context_length" or key.endswith(".context_length"))
+                        and isinstance(value, int)
+                        and not isinstance(value, bool)
+                        and value > 0
+                    ):
+                        context_values.append(value)
+            profile = {
+                "context_window": min(context_values) if context_values else None,
+                "context_window_source": "ollama_model_info" if context_values else "unknown",
+                "parameter_billions": self._parameter_billions(data.get("details")),
+                "metadata_available": True,
+            }
+        self._context_profile = profile
+        return dict(profile)
 
     def list_models(self) -> list[dict[str, Any]]:
         response = httpx.get(f"{self.base_url}/api/tags", timeout=self.timeout)
@@ -144,6 +276,7 @@ class OllamaClient:
         return {
             "strengths": strengths,
             "context_window": min(context_values) if context_values else None,
+            "parameter_billions": self._parameter_billions(data.get("details")),
             "tool_calling": ("tools" in capabilities) if isinstance(raw_capabilities, list) else None,
             "reasoning_level": "unknown",
             "latency_tier": "unknown",
