@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from kardecagent.agent.loop import AgentLoop, _deterministic_literal_append_operation, _deterministic_literal_remove_operation, _deterministic_simple_file_plan, _validate_specialist_reassignment
+from kardecagent.agent.loop import AgentLoop, _deterministic_literal_append_operation, _deterministic_literal_remove_operation, _deterministic_python_symbol_remove_operation, _deterministic_simple_file_plan, _validate_specialist_reassignment
 from kardecagent.agent.plan import ExecutionPlan, PlanTracker, parse_plan
 from kardecagent.agent.recovery import RecoveryResult
 from kardecagent.agent.state import TaskState, TaskStatus
@@ -1090,3 +1090,98 @@ def test_literal_remove_refuses_concurrent_change_after_approval(tmp_path: Path)
     assert state.status is TaskStatus.FAILED
     assert target.read_text(encoding="utf-8") == 'print("kardec")\n# user change\n'
     assert any(event.event_type == "deterministic_microtask_failed" for event in state.events)
+
+
+def test_python_symbol_removal_prepares_exact_decorated_function_span(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    source = (
+        "def keep():\\n    return 1\\n\\n"
+        "@staticmethod\\ndef apagar():\\n    return 2\\n\\n"
+        "class Other:\\n    pass\\n"
+    )
+    target.write_text(source, encoding="utf-8")
+
+    operation = _deterministic_python_symbol_remove_operation(
+        tmp_path, "remova a função apagar do arquivo loucura.py", "loucura.py"
+    )
+
+    assert operation is not None
+    assert operation["kind"] == "remove_python_symbol"
+    assert operation["symbol_name"] == "apagar"
+    assert operation["symbol_kind"] == "function"
+    assert operation["start_line"] == 4
+    assert operation["end_line"] == 5
+    assert operation["original_span"] == "@staticmethod\\ndef apagar():\\n    return 2\\n"
+
+
+def test_python_symbol_removal_rejects_ambiguous_duplicate_names(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text(
+        "def apagar():\\n    return 1\\n\\nclass A:\\n    def apagar(self):\\n        return 2\\n",
+        encoding="utf-8",
+    )
+    assert _deterministic_python_symbol_remove_operation(
+        tmp_path, "remova a função apagar do arquivo loucura.py", "loucura.py"
+    ) is None
+
+
+def test_python_symbol_removal_plan_and_execution_are_approval_gated(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = "def manter():\\n    return 1\\n\\ndef apagar():\\n    return 2\\n"
+    target.write_text(original, encoding="utf-8")
+
+    class NoModelInference:
+        model = "qwen3.5:4b"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise AssertionError("AST symbol removal must not call the model.")
+
+    loop = AgentLoop(NoModelInference(), Settings(max_iterations=1))
+    task = "remova a função apagar do arquivo loucura.py"
+    rejected = loop.run(
+        tmp_path, task, approval_callback=lambda _plan: False,
+    )
+    assert rejected.status is TaskStatus.FAILED
+    assert target.read_text(encoding="utf-8") == original
+
+    completed = loop.run(
+        tmp_path, task, approval_callback=lambda _plan: True,
+    )
+    assert completed.status is TaskStatus.COMPLETED
+    final = target.read_text(encoding="utf-8")
+    assert "def manter():" in final
+    assert "def apagar():" not in final
+    import ast
+    ast.parse(final)
+    event = next(
+        item for item in completed.events
+        if item.event_type == "deterministic_microtask_completed"
+    )
+    assert event.data["operation"] == "remove_python_symbol"
+    assert event.data["readback_verified"] is True
+    assert event.data["model_inference_used"] is False
+
+
+def test_python_symbol_removal_refuses_concurrent_change_after_approval(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = "def apagar():\\n    return 2\\n"
+    target.write_text(original, encoding="utf-8")
+
+    class NoModelInference:
+        model = "qwen3.5:4b"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise AssertionError("AST symbol removal must not call the model.")
+
+    loop = AgentLoop(NoModelInference(), Settings(max_iterations=1))
+
+    def concurrent_edit(_plan):
+        target.write_text(original + "# alteração do usuário\\n", encoding="utf-8")
+        return True
+
+    state = loop.run(
+        tmp_path, "remova a função apagar do arquivo loucura.py",
+        approval_callback=concurrent_edit,
+    )
+    assert state.status is TaskStatus.FAILED
+    assert target.read_text(encoding="utf-8") == original + "# alteração do usuário\\n"
