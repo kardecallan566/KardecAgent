@@ -12,13 +12,15 @@ from typing import Any
 
 INTENTS = ("inspection", "analysis", "implementation", "validation")
 
-# File names are context, not actions. In Portuguese, a file such as
-# "teste.py" must not make "Create teste.py" look like a validation step.
-# Remove only the filename token (not its parent folder), so "Run tests/test_x.py"
-# still retains the validation signal from the "tests/" directory.
-_FILENAME_TOKEN = re.compile(
-    r"(?<![\w.-])[\w.-]+\.(?:pyi?|js|jsx|ts|tsx|rs|go|java|cs|cpp|c|h|hpp|"
-    r"json|toml|ya?ml|md|html?|css|scss|sql|sh|bat|ps1|vue|svelte)\b",
+# File paths are identifiers, not natural-language intent signals.
+_FILE_PATH = re.compile(
+    r"(?<![\w.-])(?:[\w.-]+/)*[\w.-]+\."
+    r"(?:pyi?|js|jsx|ts|tsx|rs|go|java|cs|cpp|c|h|hpp|json|toml|ya?ml|md|html?|css|scss|sql|sh|bat|ps1|vue|svelte)\b",
+    re.I,
+)
+_MUTATING_FILE_ACTION = re.compile(
+    r"\b(create|add|write|edit|modify|update|implement|criar|adicionar|escrever|"
+    r"editar|alterar|modificar|implementar)\b",
     re.I,
 )
 
@@ -60,7 +62,17 @@ _EXPECTED = {
 def classify_step(description: str) -> dict[str, Any]:
     """Classify a step by its primary intent and define what proves completion."""
     text = re.sub(r"\s+", " ", str(description or "")).strip()
-    intent_text = _FILENAME_TOKEN.sub(" ", text)
+    # When the step mutates a file, ignore its entire path (including a
+    # tests/ folder). For execution/inspection commands, keep parent folders
+    # meaningful while removing only the filename itself.
+    intent_text = text
+    if _MUTATING_FILE_ACTION.search(text):
+        intent_text = _FILE_PATH.sub(" ", intent_text)
+    else:
+        intent_text = re.sub(
+            r"(?<![\w.-])[\w.-]+\.(?:pyi?|js|jsx|ts|tsx|rs|go|java|cs|cpp|c|h|hpp|json|toml|ya?ml|md|html?|css|scss|sql|sh|bat|ps1|vue|svelte)\b",
+            " ", intent_text, flags=re.I,
+        )
     matches = [intent for intent in INTENTS if _PATTERNS[intent].search(intent_text)]
     # Validation is intentionally prioritized over generic implementation words
     # (e.g. "implement tests") and inspection over generic "analyze file" phrases.
