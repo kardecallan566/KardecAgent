@@ -387,3 +387,13 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Preserve system policy, latest user request, approved plan, completion criteria, tool evidence and canonical project context.
 - [x] Strip internal task metadata before sending provider requests and expose compiler decisions in context telemetry.
 - [ ] Calibrate task shares using real local-model benchmark outcomes before using them for adaptive model routing.
+
+## M7 / Safe Behavioral Benchmark Engine
+
+- [x] Add non-mutating probes for JSON structure, instruction following, tool-envelope formatting, planning decomposition and bounded context retention.
+- [x] Record per-probe outcomes, latency, generated tokens, throughput and errors.
+- [x] Keep tool-protocol probes format-only; never execute model-generated tools or code.
+- [x] Add TTL cache keyed by model identity, optional explicit model digest, runtime version and probe definitions.
+- [x] Aggregate behavioral probe outcomes as a separate per-task evaluation suite; retain no-global-score policy.
+- [ ] Persist benchmark evidence across restarts and discover immutable model digests from the local Ollama manifest.
+- [ ] Calibrate and repeat probes against installed Qwen, LFM and DeepSeek models before routing decisions consume the results.
