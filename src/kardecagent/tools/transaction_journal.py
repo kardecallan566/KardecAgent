@@ -40,6 +40,9 @@ class FileTransactionJournal:
         return self.directory / (identifier + ".json")
 
     def _atomic_json(self, path: Path, payload: dict) -> None:
+        metadata = self.root / ".kardecagent"
+        if metadata.is_symlink() or self.directory.is_symlink():
+            raise TransactionJournalError("transaction journal directory cannot be a symbolic link")
         self.directory.mkdir(parents=True, exist_ok=True)
         fd, temporary_name = tempfile.mkstemp(
             prefix=path.name + ".", suffix=".tmp", dir=self.directory
@@ -102,8 +105,13 @@ class FileTransactionJournal:
         payload = self._read(path)
         payload["state"] = "committed"
         self._atomic_json(path, payload)
-        path.unlink()
-        self._fsync_directory(self.directory)
+        try:
+            path.unlink()
+            self._fsync_directory(self.directory)
+        except OSError:
+            # The committed marker is durable. A later startup can safely
+            # finish cleanup without reverting already committed file bytes.
+            pass
 
     def rollback(self, identifier: str) -> None:
         path = self._journal_path(identifier)
@@ -120,6 +128,9 @@ class FileTransactionJournal:
         self._fsync_directory(self.directory)
 
     def recover_pending(self) -> list[dict]:
+        metadata = self.root / ".kardecagent"
+        if metadata.is_symlink() or self.directory.is_symlink():
+            raise TransactionJournalError("transaction journal directory cannot be a symbolic link")
         if not self.directory.exists():
             return []
         if self.directory.is_symlink() or not self.directory.is_dir():
