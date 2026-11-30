@@ -695,7 +695,7 @@ def test_single_file_edit_skips_model_planning_and_preserves_approval_gate(tmp_p
 def test_single_file_execution_uses_minimal_context_after_plan_approval(tmp_path: Path):
     import json
 
-    (tmp_path / "loucura.py").write_text("print('antes')\\n", encoding="utf-8")
+    (tmp_path / "loucura.py").write_text("print('antes')\n", encoding="utf-8")
 
     class ContextInspectingLLM:
         model = "lfm3:latest"
@@ -1332,19 +1332,19 @@ def test_approved_multi_file_transaction_completes_with_exact_readback(tmp_path:
     import hashlib
     from kardecagent.agent.plan import ExecutionPlan
 
-    one = "value = 1\\n"
-    two = "value = 2\\n"
+    one = "value = 1\n"
+    two = "value = 2\n"
     (tmp_path / "one.py").write_text(one, encoding="utf-8")
     (tmp_path / "two.py").write_text(two, encoding="utf-8")
     operation = {
         "kind": "batch_write_files",
         "files": [
             {
-                "path": "one.py", "original_content": one, "content": "value = 10\\n",
+                "path": "one.py", "original_content": one, "content": "value = 10\n",
                 "expected_sha256": hashlib.sha256(one.encode()).hexdigest(),
             },
             {
-                "path": "two.py", "original_content": two, "content": "value = 20\\n",
+                "path": "two.py", "original_content": two, "content": "value = 20\n",
                 "expected_sha256": hashlib.sha256(two.encode()).hexdigest(),
             },
         ],
@@ -1360,8 +1360,8 @@ def test_approved_multi_file_transaction_completes_with_exact_readback(tmp_path:
     result = loop.execute_approved_plan(tmp_path, state.task, plan, state)
 
     assert result.status is TaskStatus.COMPLETED
-    assert (tmp_path / "one.py").read_text(encoding="utf-8") == "value = 10\\n"
-    assert (tmp_path / "two.py").read_text(encoding="utf-8") == "value = 20\\n"
+    assert (tmp_path / "one.py").read_text(encoding="utf-8") == "value = 10\n"
+    assert (tmp_path / "two.py").read_text(encoding="utf-8") == "value = 20\n"
     completed = next(event for event in result.events if event.event_type == "file_transaction_completed")
     assert completed.data["changed_paths"] == ["one.py", "two.py"]
     assert completed.data["readback_verified"] is True
@@ -1371,19 +1371,19 @@ def test_approved_multi_file_transaction_refuses_stale_second_file_without_parti
     import hashlib
     from kardecagent.agent.plan import ExecutionPlan
 
-    one = "value = 1\\n"
-    two = "value = 2\\n"
+    one = "value = 1\n"
+    two = "value = 2\n"
     (tmp_path / "one.py").write_text(one, encoding="utf-8")
-    (tmp_path / "two.py").write_text("user edit\\n", encoding="utf-8")
+    (tmp_path / "two.py").write_text("user edit\n", encoding="utf-8")
     operation = {
         "kind": "batch_write_files",
         "files": [
             {
-                "path": "one.py", "original_content": one, "content": "value = 10\\n",
+                "path": "one.py", "original_content": one, "content": "value = 10\n",
                 "expected_sha256": hashlib.sha256(one.encode()).hexdigest(),
             },
             {
-                "path": "two.py", "original_content": two, "content": "value = 20\\n",
+                "path": "two.py", "original_content": two, "content": "value = 20\n",
                 "expected_sha256": hashlib.sha256(two.encode()).hexdigest(),
             },
         ],
@@ -1400,4 +1400,4 @@ def test_approved_multi_file_transaction_refuses_stale_second_file_without_parti
 
     assert result.status is TaskStatus.FAILED
     assert (tmp_path / "one.py").read_text(encoding="utf-8") == one
-    assert (tmp_path / "two.py").read_text(encoding="utf-8") == "user edit\\n"
+    assert (tmp_path / "two.py").read_text(encoding="utf-8") == "user edit\n"
