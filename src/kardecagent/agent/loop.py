@@ -1448,14 +1448,28 @@ class AgentLoop:
         try:
             if not isinstance(files, list) or not 2 <= len(files) <= 20:
                 raise ValueError("approved file transaction must contain between 2 and 20 files")
-            changes = [
-                {
+            changes = []
+            seen_paths = set()
+            for item in files:
+                if (
+                    not isinstance(item, dict)
+                    or set(item) != {"path", "original_content", "content", "expected_sha256"}
+                    or not isinstance(item.get("path"), str)
+                    or not isinstance(item.get("original_content"), str)
+                    or not isinstance(item.get("content"), str)
+                    or not isinstance(item.get("expected_sha256"), str)
+                    or hashlib.sha256(item["original_content"].encode("utf-8")).hexdigest()
+                    != item["expected_sha256"]
+                ):
+                    raise ValueError("approved transaction contains an invalid file snapshot")
+                if item["path"] in seen_paths:
+                    raise ValueError("approved transaction contains duplicate paths")
+                seen_paths.add(item["path"])
+                changes.append({
                     "path": item["path"],
                     "content": item["content"],
                     "expected_sha256": item["expected_sha256"],
-                }
-                for item in files
-            ]
+                })
             filesystem = ProjectFilesystem(project_root)
             state.record(
                 "file_transaction_started",
