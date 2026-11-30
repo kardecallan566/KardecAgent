@@ -240,6 +240,11 @@ class ProjectFilesystem:
             rollback_errors = []
             for item in reversed(committed):
                 try:
+                    if (
+                        not item["path"].is_file()
+                        or self._digest(item["path"].read_bytes()) != self._digest(item["encoded"])
+                    ):
+                        raise RuntimeError("target changed after commit; preserving the external edit")
                     self._atomic_write(item["path"], item["original"])
                     if item["path"].read_bytes() != item["original"]:
                         raise IOError("rollback read-back mismatch")
