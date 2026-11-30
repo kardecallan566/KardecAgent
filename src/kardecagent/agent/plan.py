@@ -192,8 +192,8 @@ def parse_plan(content: str) -> ExecutionPlan:
             or not raw_operation["line"]
             or not isinstance(raw_operation.get("expected_sha256"), str)
             or not re.fullmatch(r"[a-f0-9]{64}", raw_operation["expected_sha256"])
-            or "\\n" in raw_operation["line"]
-            or "\\r" in raw_operation["line"]
+            or "\n" in raw_operation["line"]
+            or "\r" in raw_operation["line"]
             or not valid_payload
         ):
             raise PlanError("deterministic_operation contains unsupported values")
