@@ -247,3 +247,39 @@ def test_trim_preserves_explicitly_canonical_messages_even_if_marked_ephemeral()
     assert removed == (3,)
     assert trimmed[2] == messages[2]
     assert trimmed[-1] == messages[-1]
+
+
+def test_budget_manager_uses_normalized_model_capability_profile():
+    from types import SimpleNamespace
+
+    manager = ContextBudgetManager()
+    profile = SimpleNamespace(context_window=32768, parameter_billions=3.5)
+    budget = manager.budget_for_profile(profile)
+
+    assert budget.context_window == 32768
+    assert budget.model_parameter_billions == 3.5
+    assert budget.working_limit == 4096
+
+
+def test_profile_measurement_uses_conservative_unknown_metadata():
+    from types import SimpleNamespace
+
+    manager = ContextBudgetManager()
+    profile = SimpleNamespace(context_window=None, parameter_billions=None)
+    measured = manager.measure_for_profile(
+        [{"role": "user", "content": "hello"}],
+        profile,
+    )
+
+    assert measured.budget.working_limit == manager.small_model_working_limit
+    assert measured.count_kind == "estimated"
+    assert measured.overflow_tokens == 0
+
+
+def test_budget_for_profile_rejects_invalid_provider_metadata():
+    from types import SimpleNamespace
+
+    with pytest.raises(ValueError, match="context_window"):
+        ContextBudgetManager().budget_for_profile(
+            SimpleNamespace(context_window=True, parameter_billions=None)
+        )
