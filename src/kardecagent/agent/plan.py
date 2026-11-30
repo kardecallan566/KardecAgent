@@ -182,6 +182,24 @@ def parse_plan(content: str) -> ExecutionPlan:
                 and not isinstance(line_index, bool)
                 and line_index >= 0
             )
+        elif operation_kind == "remove_python_symbol":
+            expected_keys = {
+                "kind", "path", "symbol_name", "symbol_kind",
+                "start_line", "end_line", "original_span", "expected_sha256",
+            }
+            start_line = raw_operation.get("start_line")
+            end_line = raw_operation.get("end_line")
+            valid_payload = (
+                isinstance(raw_operation.get("symbol_name"), str)
+                and bool(raw_operation["symbol_name"].isidentifier())
+                and raw_operation.get("symbol_kind") in {"function", "class"}
+                and isinstance(start_line, int) and not isinstance(start_line, bool)
+                and isinstance(end_line, int) and not isinstance(end_line, bool)
+                and start_line >= 1 and end_line >= start_line
+                and isinstance(raw_operation.get("original_span"), str)
+                and bool(raw_operation["original_span"])
+                and "\\n" not in raw_operation["symbol_name"]
+            )
         else:
             raise PlanError("deterministic_operation contains an unsupported operation kind")
         if (
