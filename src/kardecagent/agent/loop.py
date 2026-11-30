@@ -409,14 +409,14 @@ def _compose_python_symbol_insertion(source: str, insert_at_line: int, block: st
         raise ValueError("insert_at_line must be an integer")
     if insert_at_line < 0 or insert_at_line > len(lines):
         raise ValueError("insert_at_line is outside the source file")
-    newline = "\\r\\n" if "\\r\\n" in source else "\\n"
+    newline = "\r\n" if "\r\n" in source else "\n"
     prefix = "".join(lines[:insert_at_line])
     suffix = "".join(lines[insert_at_line:])
-    if prefix and not prefix.endswith(("\\n", "\\r")):
+    if prefix and not prefix.endswith(("\n", "\r")):
         prefix += newline
     if prefix and not prefix.endswith(newline * 2):
         prefix += newline
-    inserted = block.rstrip("\\r\\n") + newline
+    inserted = block.rstrip("\r\n") + newline
     if suffix and not suffix.startswith(newline):
         inserted += newline
     return prefix + inserted + suffix
@@ -429,12 +429,12 @@ def _deterministic_python_symbol_insert_operation(
     if Path(target).suffix.lower() not in {".py", ".pyi"}:
         return None
     anchor_match = re.search(
-        r"\\b(?:antes\\s+da|depois\\s+da|before|after)\\s+"
-        r"(?:fun[cç][aã]o|classe|function|class)\\s+[`'\"]?([A-Za-z_]\\w*)",
+        r"\b(?:antes\s+da|depois\s+da|before|after)\s+"
+        r"(?:fun[cç][aã]o|classe|function|class)\s+[`'\"]?([A-Za-z_]\w*)",
         task, re.IGNORECASE,
     )
-    position_match = re.search(r"\\b(antes|depois|before|after)\\b", task, re.IGNORECASE)
-    snippets = re.findall(r"```(?:python|py)?[ \\t]*\\r?\\n(.*?)\\r?\\n```", task, re.IGNORECASE | re.DOTALL)
+    position_match = re.search(r"\b(antes|depois|before|after)\b", task, re.IGNORECASE)
+    snippets = re.findall(r"```(?:python|py)?[ \t]*\r?\n(.*?)\r?\n```", task, re.IGNORECASE | re.DOTALL)
     if anchor_match is None or position_match is None or len(snippets) != 1:
         return None
     anchor_name = anchor_match.group(1)
