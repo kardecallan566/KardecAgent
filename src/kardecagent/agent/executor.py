@@ -678,7 +678,7 @@ class AgentExecutor:
         }
         messages = [
             {"role": "system", "content": compose_system_prompt(
-                "You are KardecAgent, a local software engineering agent.",
+                "You are KardecAgent, a local software engineering agent in the implementation phase.",
                 load_registry(root / ".kardecagent" / "harness.json"),
                 phase=tool_instructions() + "\n\n" + "\n\n".join(
                     (context or {}).get("skill_prompt_sections", [])
@@ -753,7 +753,8 @@ class AgentExecutor:
             return approved
 
         def register_no_progress(reason: str, *, tool: str | None = None,
-                                 requested_step: int | None = None) -> bool:
+                                 requested_step: int | None = None,
+                                 allow_escalation: bool = True) -> bool:
             nonlocal no_progress_count
             no_progress_count += 1
             state.record("execution_no_progress",
@@ -761,7 +762,7 @@ class AgentExecutor:
                 reason=reason, tool=tool, active_step=active_step_number(),
                 requested_step=requested_step,
                 consecutive_no_progress=no_progress_count, limit=no_progress_limit)
-            if no_progress_count >= no_progress_limit and request_model_escalation(
+            if allow_escalation and no_progress_count >= no_progress_limit and request_model_escalation(
                 reason, "repeated_no_progress"
             ):
                 no_progress_count = 0
@@ -912,7 +913,7 @@ class AgentExecutor:
                     persistence_callback(state, plan)
                 continue
 
-            if action.tool in {"write_file", "create_directory", "append_file", "replace_in_file", "apply_patch", "run_command", "run_checks", "open_file", "complete_step"} | GIT_MUTATING_TOOLS:
+            if action.tool in {"list_files", "read_file", "search_files", "write_file", "create_directory", "append_file", "replace_in_file", "apply_patch", "run_command", "run_checks", "open_file", "complete_step"} | GIT_MUTATING_TOOLS:
                 if (tracker.completed and not verification_repair_mode) or action.plan_step != tracker.current_step:
                     state.record("plan_scope_violation", "Action rejected: outside active approved plan step.",
                                  tool=action.tool, requested_step=action.plan_step,
@@ -1202,13 +1203,37 @@ class AgentExecutor:
                     )
                 )
                 if previous_match is not None and not mutation_since_previous:
-                    state.record("investigation_blocked", "Repeated investigation action was blocked.",
-                                 tool=action.tool, key=investigation_key)
-                    if register_no_progress("identical read-only investigation was repeated", tool=action.tool):
+                    previous_result = next(
+                        (
+                            event.data.get("result")
+                            for event in state.events[previous_match + 1:]
+                            if event.event_type == "tool_result"
+                            and event.data.get("tool") == action.tool
+                        ),
+                        None,
+                    )
+                    state.record("investigation_blocked", "Repeated investigation action was blocked; cached evidence was reused.",
+                                 tool=action.tool, key=investigation_key,
+                                 plan_step=action.plan_step, cached_result_available=previous_result is not None)
+                    if register_no_progress("identical read-only investigation was repeated", tool=action.tool,
+                                            requested_step=action.plan_step, allow_escalation=False):
                         return stop_stalled_execution("The model repeatedly requested the same investigation without advancing the plan.",
                             tool=action.tool, requested_step=action.plan_step)
-                    messages += [{"role": "assistant", "content": response.content},
-                                 {"role": "user", "content": "This exact investigation was already performed and no workspace mutation occurred since then. Use its recorded result or choose a materially different, justified action."}]
+                    messages += [
+                        {"role": "assistant", "content": response.content},
+                        {"role": "user", "content": json.dumps({
+                            "tool": action.tool,
+                            "cached_result": previous_result,
+                            "active_plan_step": active_step_number(),
+                            "active_plan_step_description": active_step_description(),
+                            "instruction": (
+                                "This exact inspection has already succeeded. Its previous result is supplied as cached_result. "
+                                "Do not call the same read/search again. Use this evidence now. If the active step is an inspection "
+                                "step, call complete_step for its exact number with a concise factual summary. If implementation "
+                                "is also required, continue it using the cached contents."
+                            ),
+                        }, ensure_ascii=False)},
+                    ]
                     continue
                 if len(prior) >= self.settings.max_investigation_actions:
                     state.record("investigation_budget_exhausted", "Investigation action budget exhausted.",
@@ -1249,7 +1274,8 @@ class AgentExecutor:
                 result = self._execute_tool(root, action, allowed_scope, state, (context or {}).get("subtask", {}).get("id"))
                 if action.tool in investigation_tools:
                     state.record("investigation_action", "Read-only investigation action recorded.",
-                                 tool=action.tool, key=investigation_key)
+                                 tool=action.tool, key=investigation_key,
+                                 plan_step=action.plan_step)
                 parsed_result = None
                 try:
                     parsed_result = json.loads(result)
@@ -1259,7 +1285,7 @@ class AgentExecutor:
                     parsed_result.get("changed") is False or parsed_result.get("created") is False
                 )
                 state.record("tool_result", f"{action.tool} executed.", tool=action.tool, result=result,
-                             path=action.arguments.get("path"),
+                             path=action.arguments.get("path"), plan_step=action.plan_step,
                              action_signature=self._action_signature(action), no_op=no_op,
                              duration_seconds=round(time.monotonic() - tool_started_at, 3),
                              output_bytes=len(result.encode("utf-8")) if isinstance(result, str) else None,
@@ -1272,6 +1298,20 @@ class AgentExecutor:
                             tool=action.tool, requested_step=action.plan_step)
                 else:
                     no_progress_count = 0
+                next_instruction = (
+                    "Continue ONLY with the active_step shown here. For every plan action, including "
+                    "list_files, read_file and search_files, plan_step must exactly equal active_step.number. "
+                    "Complete the active step with evidence before starting the next one."
+                )
+                if action.tool in {"read_file", "list_files", "search_files"}:
+                    next_instruction = (
+                        "The inspection succeeded and its actual result is included above. Do not repeat "
+                        "the same inspection. Analyze the returned evidence. If the active step is to read, "
+                        "inspect or understand this file/folder/code, call complete_step NOW for the active "
+                        "step with a concise factual summary of what you observed. If the step also includes "
+                        "an implementation, continue that implementation using the evidence already returned. "
+                        "Do not switch models or restart the inspection."
+                    )
                 messages += [{"role": "assistant", "content": response.content},
                              {"role": "user", "content": json.dumps({
                                  "tool": action.tool, "result": result,
@@ -1280,7 +1320,7 @@ class AgentExecutor:
                                      "number": tracker.current_step,
                                      "description": active_step_description(),
                                  },
-                                 "instruction": "Continue ONLY with the active_step shown here. For every mutating action, plan_step must exactly equal active_step.number. Complete the active step with evidence before starting the next one.",
+                                 "instruction": next_instruction,
                              }, ensure_ascii=False)}]
             except Exception as exc:
                 state.record("tool_error", f"{action.tool} failed: {exc}",

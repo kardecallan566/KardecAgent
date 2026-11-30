@@ -265,3 +265,30 @@ def test_escalation_refresh_drops_models_removed_from_ollama():
     assert request.target_model == "qwen-coder:32b"
     assert client.model == "qwen-coder:32b"
     assert [item.model for item in client.clients] == ["qwen-coder:3b", "qwen-coder:32b"]
+
+
+def test_file_inspection_protocol_uses_primary_model():
+    router = ModelRouter("qwen-coder:9b", "qwen-fast:1b")
+    decision = router.decide([
+        {"role": "system", "content": "KardecAgent implementation phase. Use read_file for inspection."},
+        {"role": "user", "content": '{"task":"read loucura.py"}'},
+    ])
+    assert decision.tier == "primary"
+
+
+def test_escalating_client_allows_only_one_model_switch_per_task():
+    primary = FakeClient("qwen-coder:3b")
+    stronger = FakeClient("qwen-coder:14b")
+    strongest = FakeClient("qwen-coder:32b")
+    requests = []
+    client = EscalatingLLMClient(primary, [stronger, strongest])
+    client.set_approval_callback(lambda request: requests.append(request) or True)
+    approved, request = client.request_escalation("first bounded escalation")
+    assert approved and request is not None
+    approved_again, request_again = client.request_escalation("second failure in same task")
+    assert not approved_again and request_again is None
+    assert client.model == "qwen-coder:14b"
+    assert len(requests) == 1
+    client.set_approval_callback(lambda request: requests.append(request) or True)
+    approved_new_task, _ = client.request_escalation("new task may escalate once")
+    assert approved_new_task

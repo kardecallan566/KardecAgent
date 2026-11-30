@@ -19,7 +19,7 @@ def test_native_tool_definitions_cover_all_registered_actions_and_plan_steps():
     by_name = {item["function"]["name"]: item["function"]["parameters"] for item in definitions}
     for name in STEP_REQUIRED_TOOLS:
         assert "plan_step" in by_name[name]["required"]
-    assert "plan_step" not in by_name["read_file"]["required"]
+    assert "plan_step" in by_name["read_file"]["required"]
 
 
 def test_native_tool_call_normalization_passes_existing_schema_validation():
@@ -46,7 +46,7 @@ def test_openai_compatible_native_tool_call_is_normalized(monkeypatch):
     calls = []
     def fake_post(url, *, json, headers=None, timeout=None):
         calls.append(json)
-        arguments = __import__("json").dumps({"path": "loucura.py"})
+        arguments = __import__("json").dumps({"path": "loucura.py", "plan_step": 1})
         return FakeResponse({"choices": [{"message": {"tool_calls": [{"function": {"name": "read_file", "arguments": arguments}}]}}]})
     monkeypatch.setattr("kardecagent.llm.client.httpx.post", fake_post)
     response = LocalLLMClient("http://localhost:1234", "test-model").chat_with_tools([], tool_definitions())
@@ -62,7 +62,7 @@ def test_escalating_router_delegates_native_tool_calls_to_active_client():
             self.received_tools = None
         def chat_with_tools(self, messages, tools, *, temperature=0.2):
             self.received_tools = tools
-            return LLMResponse('{"tool":"read_file","arguments":{"path":"loucura.py"}}', {})
+            return LLMResponse('{"tool":"read_file","arguments":{"path":"loucura.py"},"plan_step":1}', {})
         def chat(self, messages, *, temperature=0.2):
             raise AssertionError("native method should be selected")
     client = NativeClient()

@@ -677,7 +677,7 @@ def test_write_file_does_not_overwrite_changes_since_agent_read(tmp_path: Path):
     class ConcurrentLLM:
         def __init__(self):
             self.responses = iter([
-                '{"tool":"read_file","arguments":{"path":"shared.txt"}}',
+                '{"tool":"read_file","arguments":{"path":"shared.txt"},"plan_step":1}',
                 '{"tool":"write_file","arguments":{"path":"shared.txt","content":"agent version"},"plan_step":1}',
             ])
             self.calls = 0
@@ -731,9 +731,9 @@ def test_agent_executes_full_existing_file_replacement_and_reads_back(tmp_path: 
     target = tmp_path / "loucura.py"
     target.write_text(original, encoding="utf-8")
     llm = FakeLLM([
-        '{"tool":"read_file","arguments":{"path":"loucura.py"}}',
+        '{"tool":"read_file","arguments":{"path":"loucura.py"},"plan_step":1}',
         '{"tool":"write_file","arguments":{"path":"loucura.py","content":' + __import__("json").dumps(calculator, ensure_ascii=False) + '},"plan_step":1}',
-        '{"tool":"read_file","arguments":{"path":"loucura.py"}}',
+        '{"tool":"read_file","arguments":{"path":"loucura.py"},"plan_step":1}',
         '{"tool":"complete_step","arguments":{"step":1,"evidence":"Read-back exactly matches the requested calculator implementation."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"File replacement completed and verified","criteria_evidence":[{"criterion":"loucura.py contains the calculator implementation","evidence":"The file was re-read from disk and matches the requested content."}]}}',
     ])
@@ -790,9 +790,9 @@ def test_executor_uses_native_tool_calling_for_file_replacement(tmp_path: Path):
     target.write_text("a = 5 + 5\nprint(a)\n", encoding="utf-8")
     calculator = "def calculadora(a, b):\n    return a + b\n"
     actions = [
-        ("read_file", {"path": "loucura.py"}),
+        ("read_file", {"path": "loucura.py", "plan_step": 1}),
         ("write_file", {"path": "loucura.py", "content": calculator, "plan_step": 1}),
-        ("read_file", {"path": "loucura.py"}),
+        ("read_file", {"path": "loucura.py", "plan_step": 1}),
         ("complete_step", {"step": 1, "evidence": "Read-back verified", "plan_step": 1}),
         ("finish", {"reason": "Saved and verified", "criteria_evidence": [{"criterion": "calculator saved", "evidence": "Read-back matched"}]})
     ]
@@ -849,3 +849,39 @@ def test_file_mutation_records_bounded_unified_diff_and_verification_metadata(tm
     assert change["added_lines"] == 1
     assert change["removed_lines"] == 1
     assert change["diff_truncated"] is False
+
+
+def test_read_only_inspection_step_can_complete_and_advance(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("a = 5 + 5\\nprint(a)\\n", encoding="utf-8")
+    llm = FakeLLM([
+        '{"tool":"read_file","arguments":{"path":"loucura.py"},"plan_step":1}',
+        '{"tool":"complete_step","arguments":{"step":1,"evidence":"Read loucura.py from disk; it defines a=5+5 and prints a."},"plan_step":1}',
+        '{"tool":"finish","arguments":{"reason":"Inspection completed","criteria_evidence":[{"criterion":"The file contents were explained","evidence":"The read_file result was inspected and summarized."}]}}',
+    ])
+    loop = AgentLoop(llm, Settings(max_iterations=3))
+    plan = ExecutionPlan(
+        "Inspect loucura.py",
+        ["Read and understand loucura.py"],
+        ["Confirm the actual file contents"],
+        [],
+        ["The file contents were explained"],
+    )
+    result = loop.execute_approved_plan(
+        tmp_path, "Tell me what is inside loucura.py", plan, make_state(tmp_path),
+        context={"subtask": {"id": "read-only-inspection-step"}},
+    )
+    assert result.status is TaskStatus.COMPLETED, [
+        (event.event_type, event.message, event.data) for event in result.events[-12:]
+    ]
+    assert any(
+        event.event_type == "plan_step_completed"
+        and event.data.get("step") == 1
+        for event in result.events
+    )
+    assert any(
+        event.event_type == "tool_result"
+        and event.data.get("tool") == "read_file"
+        and event.data.get("plan_step") == 1
+        for event in result.events
+    )
