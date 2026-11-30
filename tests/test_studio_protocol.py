@@ -881,7 +881,7 @@ def test_workspace_context_classifier_skips_greetings_and_general_conversation()
 def test_simple_chat_does_not_scan_or_attach_workspace_snapshot(monkeypatch, tmp_path):
     command = {
         "type": "chat.message", "schema_version": 1, "command_id": "small-chat",
-        "payload": {"message": "oi"},
+        "payload": {"message": "me explique recursão"},
     }
     monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + chr(10)))
     output = io.StringIO()
