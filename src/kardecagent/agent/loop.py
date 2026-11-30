@@ -717,7 +717,7 @@ class AgentLoop:
                         )
                 else:
                     is_symbol_replace = bool(re.search(
-                        r"\\b(?:substitua|substituir|substitui|replace|redefine|reescreva|reescrever)\\b",
+                        r"\b(?:substitua|substituir|substitui|replace|redefine|reescreva|reescrever)\b",
                         task, re.IGNORECASE,
                     ))
                     if is_symbol_replace:
