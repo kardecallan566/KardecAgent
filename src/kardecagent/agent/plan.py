@@ -206,6 +206,25 @@ def parse_plan(content: str) -> ExecutionPlan:
                     and bool(raw_operation["replacement_span"])
                 )
             )
+        elif operation_kind == "insert_python_symbol":
+            expected_keys = {
+                "kind", "path", "symbol_name", "symbol_kind", "anchor_name",
+                "position", "insert_at_line", "inserted_block", "expected_sha256",
+            }
+            insert_at_line = raw_operation.get("insert_at_line")
+            valid_payload = (
+                isinstance(raw_operation.get("symbol_name"), str)
+                and bool(raw_operation["symbol_name"].isidentifier())
+                and raw_operation.get("symbol_kind") in {"function", "class"}
+                and isinstance(raw_operation.get("anchor_name"), str)
+                and bool(raw_operation["anchor_name"].isidentifier())
+                and raw_operation.get("position") in {"before", "after"}
+                and isinstance(insert_at_line, int)
+                and not isinstance(insert_at_line, bool)
+                and insert_at_line >= 0
+                and isinstance(raw_operation.get("inserted_block"), str)
+                and bool(raw_operation["inserted_block"])
+            )
         else:
             raise PlanError("deterministic_operation contains an unsupported operation kind")
         operation_text = raw_operation.get("line", raw_operation.get("symbol_name"))
