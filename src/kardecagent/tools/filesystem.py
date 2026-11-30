@@ -136,6 +136,117 @@ class ProjectFilesystem:
             raise IOError(f"directory verification failed for {relative_path}")
         return created
 
+    def write_files_transaction(self, changes: list[dict]) -> dict:
+        """Validate, stage, and commit a set of existing-file replacements as one recoverable transaction.
+
+        Every change must contain path, content, and the SHA-256 observed during
+        planning. All inputs are validated before the first replacement. If a
+        later replacement or read-back fails, already replaced files are
+        restored from their original bytes.
+        """
+        if not isinstance(changes, list) or not changes:
+            raise ValueError("transaction requires at least one file change")
+        prepared = []
+        seen = set()
+        for change in changes:
+            if not isinstance(change, dict) or set(change) != {"path", "content", "expected_sha256"}:
+                raise ValueError("transaction change has an invalid shape")
+            relative = change["path"]
+            content = change["content"]
+            expected = change["expected_sha256"]
+            if (
+                not isinstance(relative, str) or not relative
+                or not isinstance(content, str)
+                or not isinstance(expected, str)
+                or len(expected) != 64
+                or any(char not in "0123456789abcdef" for char in expected)
+            ):
+                raise ValueError("transaction change contains invalid values")
+            path = self.safe_path(relative)
+            key = path.as_posix()
+            if key in seen:
+                raise ValueError("transaction contains duplicate file paths")
+            seen.add(key)
+            if not path.is_file():
+                raise FileNotFoundError(relative)
+            original = path.read_bytes()
+            if self._digest(original) != expected:
+                raise RuntimeError(f"file changed concurrently before transaction: {relative}")
+            # Decode the existing file before staging to enforce UTF-8 semantics.
+            original.decode("utf-8")
+            encoded = content.encode("utf-8")
+            prepared.append({
+                "relative": relative, "path": path, "original": original,
+                "expected_sha256": expected, "encoded": encoded,
+                "mode": path.stat().st_mode, "temporary": None,
+            })
+
+        staged = []
+        committed = []
+        try:
+            # Stage every replacement in its destination directory first.
+            for item in prepared:
+                fd, temporary_name = tempfile.mkstemp(
+                    prefix=f".{item['path'].name}.",
+                    suffix=".kardecagent-tmp",
+                    dir=item["path"].parent,
+                )
+                temporary = Path(temporary_name)
+                item["temporary"] = temporary
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(item["encoded"])
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.chmod(temporary, item["mode"])
+                staged.append(temporary)
+
+            # Recheck every source immediately before the first commit.
+            for item in prepared:
+                if not item["path"].is_file() or self._digest(item["path"].read_bytes()) != item["expected_sha256"]:
+                    raise RuntimeError(
+                        f"file changed concurrently before transaction commit: {item['relative']}"
+                    )
+
+            for item in prepared:
+                os.replace(item["temporary"], item["path"])
+                item["temporary"] = None
+                committed.append(item)
+
+            for item in prepared:
+                actual = item["path"].read_bytes()
+                if actual != item["encoded"]:
+                    raise IOError(f"transaction read-back verification failed for {item['relative']}")
+
+            return {
+                "committed": True,
+                "changed_paths": [item["relative"] for item in prepared],
+                "file_count": len(prepared),
+                "sha256": {
+                    item["relative"]: self._digest(item["encoded"])
+                    for item in prepared
+                },
+            }
+        except Exception as exc:
+            rollback_errors = []
+            for item in reversed(committed):
+                try:
+                    self._atomic_write(item["path"], item["original"])
+                    if item["path"].read_bytes() != item["original"]:
+                        raise IOError("rollback read-back mismatch")
+                except Exception as rollback_exc:
+                    rollback_errors.append(f"{item['relative']}: {rollback_exc}")
+            if rollback_errors:
+                raise RuntimeError(
+                    f"file transaction failed ({exc}); rollback incomplete: {'; '.join(rollback_errors)}"
+                ) from exc
+            raise
+        finally:
+            for temporary in staged:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
     def append_file(self, relative_path: str, content: str, *, expected_sha256=_UNSET) -> None:
         if not isinstance(content, str):
             raise TypeError("content must be a string")
