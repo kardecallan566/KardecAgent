@@ -297,8 +297,8 @@ def test_deterministic_python_replacement_review_shows_exact_before_and_after():
             "symbol_kind": "function",
             "start_line": 2,
             "end_line": 3,
-            "original_span": "def greet():\\n    return 'old'\\n",
-            "replacement_span": "def greet():\\n    return 'new'\\n",
+            "original_span": "def greet():\n    return 'old'\n",
+            "replacement_span": "def greet():\n    return 'new'\n",
             "expected_sha256": "a" * 64,
         },
     )
@@ -326,7 +326,7 @@ def test_deterministic_python_insertion_review_shows_anchor_and_inserted_block()
             "anchor_name": "main",
             "position": "before",
             "insert_at_line": 0,
-            "inserted_block": "def helper():\\n    return 1",
+            "inserted_block": "def helper():\n    return 1",
             "expected_sha256": "b" * 64,
         },
     )
@@ -351,7 +351,7 @@ def test_deterministic_removal_review_marks_only_removed_source():
             "symbol_kind": "function",
             "start_line": 4,
             "end_line": 5,
-            "original_span": "def obsolete():\\n    pass\\n",
+            "original_span": "def obsolete():\n    pass\n",
             "expected_sha256": "c" * 64,
         },
     )
