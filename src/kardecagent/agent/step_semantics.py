@@ -49,7 +49,14 @@ _EXPECTED = {
 def classify_step(description: str) -> dict[str, Any]:
     """Classify a step by its primary intent and define what proves completion."""
     text = re.sub(r"\s+", " ", str(description or "")).strip()
-    matches = [intent for intent in INTENTS if _PATTERNS[intent].search(text)]
+    # File paths are identifiers, not natural-language intent signals. In
+    # particular, Portuguese filenames such as ``teste.py`` must not turn a
+    # creation step into a validation step.
+    intent_text = re.sub(
+        r"(?<![\w])(?:[\w.-]+[\\/])*[\w.-]+\.(?:py|pyi|js|jsx|ts|tsx|rs|go|java|kt|c|h|cpp|hpp|cs|rb|php|html|css|json|toml|yaml|yml|md|txt|sh)\b",
+        " ", text, flags=re.I,
+    )
+    matches = [intent for intent in INTENTS if _PATTERNS[intent].search(intent_text)]
     # Validation is intentionally prioritized over generic implementation words
     # (e.g. "implement tests") and inspection over generic "analyze file" phrases.
     if "validation" in matches:
