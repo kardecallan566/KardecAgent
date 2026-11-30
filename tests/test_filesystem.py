@@ -237,8 +237,8 @@ def test_write_files_transaction_rolls_back_prior_replacements_on_commit_failure
     import kardecagent.tools.filesystem as filesystem_module
 
     fs = ProjectFilesystem(tmp_path)
-    fs.write_file("one.py", "one = 1\\n")
-    fs.write_file("two.py", "two = 2\\n")
+    fs.write_file("one.py", "one = 1\n")
+    fs.write_file("two.py", "two = 2\n")
     original_replace = filesystem_module.os.replace
     calls = {"count": 0}
 
@@ -252,15 +252,15 @@ def test_write_files_transaction_rolls_back_prior_replacements_on_commit_failure
     with pytest.raises(OSError, match="simulated"):
         fs.write_files_transaction([
             {
-                "path": "one.py", "content": "one = 10\\n",
-                "expected_sha256": hashlib.sha256(b"one = 1\\n").hexdigest(),
+                "path": "one.py", "content": "one = 10\n",
+                "expected_sha256": hashlib.sha256(b"one = 1\n").hexdigest(),
             },
             {
-                "path": "two.py", "content": "two = 20\\n",
-                "expected_sha256": hashlib.sha256(b"two = 2\\n").hexdigest(),
+                "path": "two.py", "content": "two = 20\n",
+                "expected_sha256": hashlib.sha256(b"two = 2\n").hexdigest(),
             },
         ])
 
-    assert fs.read_file("one.py") == "one = 1\\n"
-    assert fs.read_file("two.py") == "two = 2\\n"
+    assert fs.read_file("one.py") == "one = 1\n"
+    assert fs.read_file("two.py") == "two = 2\n"
     assert not list(tmp_path.rglob("*.kardecagent-tmp"))
