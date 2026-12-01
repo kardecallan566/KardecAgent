@@ -45,6 +45,7 @@ type GitFileChange = { path: string; status: string; staged: boolean; unstaged: 
 type GitStatus = { is_repo: boolean; branch: string; ahead: number; behind: number; files: GitFileChange[]; truncated: boolean };
 type GitDiff = { staged: string; working: string };
 type RuntimeEventItem = { id: string; type: string; message: string; timestamp?: string; taskId?: string; data?: Record<string, unknown> };
+type TransactionRecoveryConflict = { transaction_id: string; paths: string[]; status: string };
 type RuntimeFailureDiagnostic = { category: string; strategy: string; guidance: string };
 const FAILURE_CATEGORY_LABELS: Record<string, string> = {
   model_context_exhausted: "Contexto insuficiente",
@@ -475,11 +476,17 @@ function App() {
   const [restoreBusyPath, setRestoreBusyPath] = useState<string | null>(null);
   const [restoreNotice, setRestoreNotice] = useState<string | null>(null);
   const [restoreUndo, setRestoreUndo] = useState<{ undo_id: string; path: string } | null>(null);
+  const [recoveryConflicts, setRecoveryConflicts] = useState<TransactionRecoveryConflict[]>([]);
+  const [recoveryStatusLoading, setRecoveryStatusLoading] = useState(false);
+  const [recoveryStatusError, setRecoveryStatusError] = useState<string | null>(null);
   useEffect(() => {
     setRestorePreview(null);
     setRestoreUndo(null);
     setRestoreBusyPath(null);
     setRestoreNotice(null);
+    setRecoveryConflicts([]);
+    setRecoveryStatusError(null);
+    setRecoveryStatusLoading(false);
     setMemoryItems([]);
     setMemoryLoaded(false);
     setMemoryError(null);
@@ -562,6 +569,24 @@ function App() {
   const approvalCommandId = useRef<string | null>(null);
   const runtimeListenersReady = useRef<Promise<void>>(Promise.resolve());
 
+
+  useEffect(() => {
+    if (runtimeStatus !== "online" || !projectRoot) return;
+    const commandId = "transaction-recovery-status-" + crypto.randomUUID();
+    setRecoveryStatusLoading(true);
+    setRecoveryStatusError(null);
+    void invoke("send_runtime_command", {
+      message: {
+        type: "files.transaction.recovery.status",
+        schema_version: 1,
+        command_id: commandId,
+        payload: { project_root: projectRoot },
+      },
+    }).catch(error => {
+      setRecoveryStatusLoading(false);
+      setRecoveryStatusError("Falha ao consultar a recuperação de arquivos: " + String(error));
+    });
+  }, [runtimeStatus, projectRoot]);
 
   useEffect(() => {
     if (activeNav !== "skills" || runtimeStatus !== "online" || !projectRoot) return;
@@ -657,6 +682,17 @@ function App() {
           const oldest = seenEventIds.current.values().next().value;
           if (oldest) seenEventIds.current.delete(oldest);
         }
+      }
+      if (message.type === "files.transaction.recovery.status.response") {
+        setRecoveryStatusLoading(false);
+        const result = message.payload as { available?: boolean; conflicts?: TransactionRecoveryConflict[]; message?: string } | undefined;
+        if (!result?.available || !Array.isArray(result.conflicts)) {
+          setRecoveryStatusError(result?.message || "Não foi possível consultar as transações pendentes.");
+          return;
+        }
+        setRecoveryConflicts(result.conflicts);
+        setRecoveryStatusError(null);
+        return;
       }
       if (message.type === "files.restore.preview.response") {
         setRestoreBusyPath(null);
@@ -2260,7 +2296,24 @@ function App() {
             <div className="task-sidebar">{runtimeTasks.length ? runtimeTasks.slice().reverse().map(task => { const removable = !["Em execução", "Validando", "Retomando", "Recebida", "Aguardando aprovação", "Decisão enviada"].includes(task.status); return <div className="task-mini" key={task.executionId}><CircleDot className={task.status === "Em execução" || task.status === "Validando" || task.status === "Retomando" ? "active" : task.status === "Concluída" || task.status === "Verificada" ? "done" : task.status === "Falhou" || task.status === "Recuperável" ? "failed" : "queued"}/><div className="task-mini-content"><strong>{task.title}</strong><small>{task.id.slice(0, 8)} · {task.status}</small>{task.recoverable && <button className="task-resume-button" disabled={runtimeBusy || runtimeStatus !== "online"} onClick={() => resumeTask(task)}><GitBranch size={12}/> Retomar tarefa</button>}</div>{removable && <button className="task-remove-button" disabled={deletingTaskIds.includes(task.id)} title={deletingTaskIds.includes(task.id) ? "Aguardando confirmação do Core" : "Remover do histórico (não apaga arquivos)"} aria-label={"Remover tarefa " + task.title + " do histórico"} onClick={() => void removeTask(task)}>{deletingTaskIds.includes(task.id) ? <RefreshCw size={13} className="spin"/> : <X size={13}/>}</button>}</div>; }) : <div className="empty-state"><ListTodo/><strong>Nenhuma tarefa recebida</strong><small>Envie uma instrução ao gestor na área Agent.</small></div>}</div>
           ) : activeNav === "skills" ? (
             <div className="skill-sidebar"><button className="project-sidebar-action" onClick={openNewSkillForm}><Plus size={14}/> Nova Skill</button><div className="project-sidebar-heading">Catálogo · {skillItems.length}</div>{skillItems.map(skill => <button key={skill.id} className="skill-sidebar-item" onClick={() => openEditSkillForm(skill)}><WandSparkles size={14}/><span><strong>{skill.name}</strong><small>{skill.source === "builtin" ? "Nativa · " : ""}{skill.id}</small></span><i className={skillApprovedIds.includes(skill.id) ? "enabled" : ""}/></button>)}</div>
-          ) : activeNav === "approvals" ? (<>{pendingApproval ? <div className="approval-sidebar-card"><ShieldCheck/><strong>Aprovação pendente</strong><small>{pendingApproval.kind === "high_risk" ? "Confirmação adicional de alto risco" : pendingApproval.kind === "model_switch" ? "Troca de modelo aguardando sua decisão" : "Plano aguardando sua decisão"}</small><span>Risco: {pendingApproval.risk}</span></div> : null}{approvalHistory.length ? <div className="approval-history"><strong>Histórico de aprovações</strong>{approvalHistory.slice().reverse().map(item => <article key={item.approvalId}><span>{item.kind === "high_risk" ? "Alto risco" : item.kind === "model_switch" ? "Troca de modelo" : "Plano"}</span><small>{item.status} · risco {item.risk}</small><p>{item.summary}</p></article>)}</div> : !pendingApproval ? <div className="empty-state"><ShieldCheck/><strong>Nenhuma aprovação registrada</strong><small>Solicitações do gestor aparecerão aqui.</small></div> : null}</>) :
+          ) : activeNav === "approvals" ? (<>
+            <section className={"transaction-recovery-card" + (recoveryConflicts.length ? " has-conflicts" : "")}>
+              <div className="transaction-recovery-heading"><ShieldCheck size={15}/><strong>Integridade das transações</strong><span>{recoveryStatusLoading ? "Verificando" : recoveryStatusError ? "Indisponível" : recoveryConflicts.length ? recoveryConflicts.length + " conflito(s)" : "Sem conflitos"}</span></div>
+              {recoveryStatusError
+                ? <p>{recoveryStatusError}</p>
+                : recoveryStatusLoading
+                  ? <p>Verificando se alguma edição multi-arquivo precisa de recuperação.</p>
+                  : recoveryConflicts.length
+                    ? <>
+                        <p>Alguns arquivos foram alterados externamente durante uma transação interrompida. O KardecAgent preservou essas alterações e manteve os dados de recuperação para inspeção.</p>
+                        {recoveryConflicts.map(conflict => <article key={conflict.transaction_id}>
+                          <small>Transação {conflict.transaction_id.slice(0, 12)} · conflito preservado</small>
+                          {conflict.paths.map(path => <code key={path}>{path}</code>)}
+                        </article>)}
+                      </>
+                    : <p>Nenhuma transação interrompida ou conflito de recuperação foi encontrado neste workspace.</p>}
+            </section>
+            {pendingApproval ? <div className="approval-sidebar-card"><ShieldCheck/><strong>Aprovação pendente</strong><small>{pendingApproval.kind === "high_risk" ? "Confirmação adicional de alto risco" : pendingApproval.kind === "model_switch" ? "Troca de modelo aguardando sua decisão" : "Plano aguardando sua decisão"}</small><span>Risco: {pendingApproval.risk}</span></div> : null}{approvalHistory.length ? <div className="approval-history"><strong>Histórico de aprovações</strong>{approvalHistory.slice().reverse().map(item => <article key={item.approvalId}><span>{item.kind === "high_risk" ? "Alto risco" : item.kind === "model_switch" ? "Troca de modelo" : "Plano"}</span><small>{item.status} · risco {item.risk}</small><p>{item.summary}</p></article>)}</div> : !pendingApproval ? <div className="empty-state"><ShieldCheck/><strong>Nenhuma aprovação registrada</strong><small>Solicitações do gestor aparecerão aqui.</small></div> : null}</>) :
           <div className="empty-state"><Bot/><strong>Agent Workspace</strong><small>Conecte o core para iniciar tarefas.</small></div>}
         </aside>}
 
