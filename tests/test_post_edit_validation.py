@@ -63,3 +63,11 @@ def test_empty_change_list_is_not_verified(tmp_path: Path):
     assert not result["available"]
     assert not result["verified"]
     assert result["files"] == []
+
+
+def test_missing_file_is_skipped_for_separate_deletion_integrity_check(tmp_path: Path):
+    result = validate_changed_files(tmp_path, ["removed.py"])
+
+    assert result["summary"]["skipped"] == 1
+    assert result["summary"]["failed"] == 0
+    assert result["files"][0]["check"] == "missing_at_verification"
