@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from kardecagent.project.post_edit_validation import validate_changed_files
 
 
@@ -43,7 +45,10 @@ def test_unsupported_languages_are_skipped_not_reported_as_passed(tmp_path: Path
 def test_rejects_workspace_traversal_and_symlink_paths(tmp_path: Path):
     outside = tmp_path.parent / "outside.py"
     outside.write_text("secret = True\n", encoding="utf-8")
-    (tmp_path / "link.py").symlink_to(outside)
+    try:
+        (tmp_path / "link.py").symlink_to(outside)
+    except OSError as exc:
+        pytest.skip(f"symlink creation is unavailable: {exc}")
 
     traversal = validate_changed_files(tmp_path, ["../outside.py"])
     symlink = validate_changed_files(tmp_path, ["link.py"])
