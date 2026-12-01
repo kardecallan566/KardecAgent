@@ -1216,18 +1216,18 @@ def test_studio_reports_pending_transaction_recovery_conflicts(monkeypatch, tmp_
     from kardecagent.tools.transaction_journal import FileTransactionJournal
 
     target = tmp_path / "shared.py"
-    target.write_bytes(b"value = 1\\n")
+    target.write_bytes(b"value = 1\n")
     staged = tmp_path / ".shared.py.pending.kardecagent-tmp"
     journal = FileTransactionJournal(tmp_path)
     transaction_id = journal.prepare([{
         "path": target,
         "temporary": staged,
-        "original": b"value = 1\\n",
-        "replacement": b"value = 2\\n",
+        "original": b"value = 1\n",
+        "replacement": b"value = 2\n",
         "mode": target.stat().st_mode,
     }])
     # The destination no longer matches either journal snapshot: preserve it.
-    target.write_bytes(b"# external user edit\\n")
+    target.write_bytes(b"# external user edit\n")
 
     command = {
         "type": "files.transaction.recovery.status",
@@ -1235,7 +1235,7 @@ def test_studio_reports_pending_transaction_recovery_conflicts(monkeypatch, tmp_
         "command_id": "transaction-recovery-status",
         "payload": {"project_root": str(tmp_path)},
     }
-    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\\n"))
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
     output = io.StringIO()
     monkeypatch.setattr(studio_protocol.sys, "stdout", output)
 
@@ -1253,5 +1253,5 @@ def test_studio_reports_pending_transaction_recovery_conflicts(monkeypatch, tmp_
         "paths": ["shared.py"],
         "status": "conflict",
     }]
-    assert target.read_bytes() == b"# external user edit\\n"
+    assert target.read_bytes() == b"# external user edit\n"
     assert journal._journal_path(transaction_id).is_file()
