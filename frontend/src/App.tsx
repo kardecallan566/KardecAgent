@@ -45,6 +45,46 @@ type GitFileChange = { path: string; status: string; staged: boolean; unstaged: 
 type GitStatus = { is_repo: boolean; branch: string; ahead: number; behind: number; files: GitFileChange[]; truncated: boolean };
 type GitDiff = { staged: string; working: string };
 type RuntimeEventItem = { id: string; type: string; message: string; timestamp?: string; taskId?: string; data?: Record<string, unknown> };
+type RuntimeValidationFile = { path: string; language?: string; check?: string; status: string; message?: string };
+type RuntimeValidationCheck = { kind: string; status: string; available?: boolean; passed?: boolean | null; summary?: string; command?: string; duration_seconds?: number; returncode?: number; files: RuntimeValidationFile[] };
+type RuntimeValidationReport = { verified?: boolean; summary?: Record<string, unknown>; checks: RuntimeValidationCheck[] };
+
+function runtimeValidationReport(event: RuntimeEventItem | null): RuntimeValidationReport | null {
+  const raw = event?.data?.verification;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const report = raw as Record<string, unknown>;
+  if (!Array.isArray(report.checks)) return null;
+  const checks = report.checks.filter((entry): entry is Record<string, unknown> =>
+    Boolean(entry) && typeof entry === "object" && !Array.isArray(entry)
+  ).map(entry => {
+    const files = Array.isArray(entry.files) ? entry.files.filter((file): file is Record<string, unknown> =>
+      Boolean(file) && typeof file === "object" && !Array.isArray(file)
+    ).map(file => ({
+      path: typeof file.path === "string" ? file.path : "Caminho não informado",
+      language: typeof file.language === "string" ? file.language : undefined,
+      check: typeof file.check === "string" ? file.check : undefined,
+      status: typeof file.status === "string" ? file.status : "unknown",
+      message: typeof file.message === "string" ? file.message : undefined,
+    })) : [];
+    return {
+      kind: typeof entry.kind === "string" ? entry.kind : "validation",
+      status: typeof entry.status === "string" ? entry.status : entry.passed === true ? "passed" : entry.passed === false ? "failed" : "skipped",
+      available: typeof entry.available === "boolean" ? entry.available : undefined,
+      passed: typeof entry.passed === "boolean" ? entry.passed : null,
+      summary: typeof entry.summary === "string" ? entry.summary : undefined,
+      command: typeof entry.command === "string" ? entry.command : undefined,
+      duration_seconds: typeof entry.duration_seconds === "number" && Number.isFinite(entry.duration_seconds) ? entry.duration_seconds : undefined,
+      returncode: typeof entry.returncode === "number" ? entry.returncode : undefined,
+      files,
+    };
+  });
+  return {
+    verified: typeof report.verified === "boolean" ? report.verified : undefined,
+    summary: report.summary && typeof report.summary === "object" && !Array.isArray(report.summary) ? report.summary as Record<string, unknown> : undefined,
+    checks,
+  };
+}
+
 type TransactionRecoveryConflict = { transaction_id: string; paths: string[]; status: string };
 type RuntimeFailureDiagnostic = { category: string; strategy: string; guidance: string };
 const FAILURE_CATEGORY_LABELS: Record<string, string> = {
@@ -515,6 +555,8 @@ function App() {
     return matchesSearch && (activityFilter === "all" || activityCategory(event.type) === activityFilter);
   });
   const activityFailureCount = runtimeEvents.filter(event => activityCategory(event.type) === "alerts").length;
+  const latestValidationEvent = [...runtimeEvents].reverse().find(event => event.type === "verification" && event.data?.verification && typeof event.data.verification === "object") || null;
+  const latestValidationReport = runtimeValidationReport(latestValidationEvent);
   const activityFileCount = runtimeEvents.filter(event => activityCategory(event.type) === "files").length;
   const activityApprovalCount = runtimeEvents.filter(event => event.type.includes("approval")).length;
   const modelResponseEvents = runtimeEvents.filter(event => event.type === "model_response_received");
@@ -2492,6 +2534,46 @@ function App() {
                   <strong>Uso por modelo</strong>
                   {modelTelemetry.map(item => <div key={item.model}><span>{item.model}</span><small>{item.calls} chamadas · entrada {item.knownInput ? item.inputTokens.toLocaleString("pt-BR") : "—"} · saída {item.knownOutput ? item.outputTokens.toLocaleString("pt-BR") : "—"} · latência {item.knownLatency ? formatTelemetryDuration(item.latencySeconds) : "—"} · provedor {item.knownProviderLatency ? formatTelemetryDuration(item.providerLatencySeconds) : "—"}</small></div>)}
                 </div>}
+              </section>
+              <section className="validation-evidence-panel">
+                <div className="process-section-title">
+                  <strong><ShieldCheck size={15}/> Evidências de validação</strong>
+                  <span>{latestValidationEvent?.timestamp ? new Date(latestValidationEvent.timestamp).toLocaleString("pt-BR") : "Aguardando verificação"}</span>
+                </div>
+                {!latestValidationReport ? (
+                  <div className="validation-evidence-empty"><Activity size={18}/><span><strong>Nenhuma verificação registrada nesta sessão</strong><small>Os resultados aparecerão aqui quando o Core concluir uma etapa de validação.</small></span></div>
+                ) : <>
+                  <div className="validation-evidence-summary">
+                    <span className={latestValidationReport.verified === true ? "validation-state passed" : latestValidationReport.verified === false ? "validation-state failed" : "validation-state unknown"}>
+                      {latestValidationReport.verified === true ? "Verificação aprovada" : latestValidationReport.verified === false ? "Verificação reprovada" : "Resultado não informado"}
+                    </span>
+                    {latestValidationReport.summary && <small>
+                      {["passed", "failed", "skipped", "available", "total"].filter(key => typeof latestValidationReport.summary?.[key] === "number").map(key => key + ": " + String(latestValidationReport.summary?.[key])).join(" · ")}
+                    </small>}
+                  </div>
+                  <div className="validation-check-list">
+                    {latestValidationReport.checks.map((check, index) => <article className="validation-check" key={check.kind + index}>
+                      <div className="validation-check-heading">
+                        <strong>{check.kind.replaceAll("_", " ")}</strong>
+                        <span className={"validation-state " + (check.status === "passed" ? "passed" : check.status === "failed" ? "failed" : "skipped")}>{check.status === "passed" ? "Aprovado" : check.status === "failed" ? "Falhou" : "Indisponível / ignorado"}</span>
+                      </div>
+                      {check.summary && <p>{check.summary}</p>}
+                      {(check.command || check.duration_seconds !== undefined || check.returncode !== undefined) && <small className="validation-check-meta">
+                        {check.command ? "Comando: " + check.command : ""}
+                        {check.duration_seconds !== undefined ? (check.command ? " · " : "") + check.duration_seconds.toFixed(2) + " s" : ""}
+                        {check.returncode !== undefined ? " · exit " + check.returncode : ""}
+                      </small>}
+                      {check.files.length > 0 && <div className="validation-file-list">
+                        {check.files.map((file, fileIndex) => <div key={file.path + fileIndex}>
+                          <span className={"validation-file-dot " + (file.status === "passed" ? "passed" : file.status === "failed" ? "failed" : "skipped")}/>
+                          <code>{file.path}</code>
+                          <small>{[file.language, file.check, file.status].filter(Boolean).join(" · ")}</small>
+                          {file.message && <p>{file.message}</p>}
+                        </div>)}
+                      </div>}
+                    </article>)}
+                  </div>
+                </>}
               </section>
               {runtimePlanSteps.length > 0 && <section className="runtime-progress-overview">
                 <div className="runtime-progress-heading"><strong>Progresso do plano aprovado</strong><span>{runtimeCompletedSteps}/{runtimePlanSteps.length} etapas · {runtimeProgressPercent}%</span></div>
