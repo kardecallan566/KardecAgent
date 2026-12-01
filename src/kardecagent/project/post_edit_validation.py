@@ -82,6 +82,10 @@ def validate_changed_files(root: Path, paths: list[str]) -> dict[str, Any]:
                 results.append({"path": key, "language": "unknown", "status": "skipped",
                                 "check": "unsupported",
                                 "message": "No post-edit validator is registered for this file type."})
+        except FileNotFoundError:
+            results.append({"path": str(relative), "language": Path(str(relative)).suffix.lstrip("."),
+                            "status": "skipped", "check": "missing_at_verification",
+                            "message": "File is no longer present; deletion/integrity evidence must be checked separately."})
         except (OSError, UnicodeError, SyntaxError, ValueError, json.JSONDecodeError,
                 tomllib.TOMLDecodeError) as exc:
             results.append({"path": str(relative), "language": Path(str(relative)).suffix.lstrip("."),
