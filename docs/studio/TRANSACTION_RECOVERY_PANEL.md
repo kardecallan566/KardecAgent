@@ -21,3 +21,23 @@ future inspection and resolution tooling.
 A status-query error is displayed separately from a clean result. The Studio
 must not interpret an unavailable status as proof that the workspace has no
 pending recovery.
+
+## Multi-file change review
+
+The task execution view provides a searchable review list for recorded file
+changes. It summarizes the number of change records, verified records, and
+records whose diff is unavailable. Users can search by relative path,
+operation, or change kind and filter by verification state or diff
+availability.
+
+Each matching record retains its event timestamp, change kind, line counts,
+operation, plan/subtask metadata, bounded diff preview, and SHA-256
+fingerprints. The diff is evidence for inspection only: opening or filtering
+it does not approve a plan, write a file, restore a snapshot, or resolve a
+transaction conflict. Restore remains a separate preview action and still
+requires the existing approval and fingerprint checks.
+
+The list is bounded to the most recent 50 matching event groups. A no-results
+message is shown when the current search and filters exclude all recorded
+changes; this must not be interpreted as proof that no other changes exist
+outside the retained runtime event history.
