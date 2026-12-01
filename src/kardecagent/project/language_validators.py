@@ -25,6 +25,8 @@ def discover_language_commands(root: Path) -> list[dict[str, str]]:
         except (OSError, UnicodeError, ValueError):
             package = {}
         scripts = package.get("scripts", {}) if isinstance(package, dict) else {}
+        if not isinstance(scripts, dict):
+            scripts = {}
         if (
             "typecheck" not in configured
             and "typecheck" not in scripts
