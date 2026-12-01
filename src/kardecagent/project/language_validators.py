@@ -59,14 +59,14 @@ def discover_language_commands(root: Path) -> list[dict[str, str]]:
         ruff_config = any((root / name).exists() for name in (
             "ruff.toml", ".ruff.toml",
         )) or "[tool.ruff" in pyproject
-        if ruff_config and shutil.which("ruff"):
+        if "lint" not in configured and ruff_config and shutil.which("ruff"):
             commands.append({
                 "language": "python", "kind": "lint", "command": "ruff check .",
             })
         mypy_config = any((root / name).exists() for name in (
             "mypy.ini", ".mypy.ini",
         )) or "[tool.mypy" in pyproject
-        if mypy_config and shutil.which("mypy"):
+        if "typecheck" not in configured and mypy_config and shutil.which("mypy"):
             commands.append({
                 "language": "python", "kind": "typecheck", "command": "mypy .",
             })
