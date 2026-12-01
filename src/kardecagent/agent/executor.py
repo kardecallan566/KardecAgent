@@ -14,6 +14,7 @@ from ..harness import load_registry
 from ..harness.registry import compose_system_prompt
 from ..project import detect_project, discover_command, project_inventory, scan_project, validate_project
 from ..project.post_edit_validation import validate_changed_files
+from ..project.language_validators import discover_language_commands
 from ..project.dependencies import discover_audit_command, summarize_audit
 from ..project.test_results import format_for_model, parse_test_result
 from ..tools import (
@@ -147,11 +148,34 @@ class AgentExecutor:
         return {"kind": kind, "available": parsed.available, "command": command,
                 **format_for_model(parsed)}
 
+    def _run_language_checks(self, root: Path) -> list[dict]:
+        """Run only installed, statically discovered language validators."""
+        checks = []
+        for item in discover_language_commands(root):
+            kind = item["kind"]
+            command = item["command"]
+            result = run_command(
+                root, command,
+                timeout=self.settings.command_timeout_seconds,
+                max_output_chars=self.settings.max_command_output_chars,
+            )
+            parsed = parse_test_result(
+                kind, result.stdout, result.stderr, result.returncode, result.timed_out
+            )
+            checks.append({
+                **format_for_model(parsed),
+                "kind": f"{item['language']}_{kind}",
+                "language": item["language"],
+                "command": command,
+            })
+        return checks
+
     def verify(self, root: Path, *, security_required: bool = False, changed_paths: list[str] | None = None) -> dict:
         checks = [self._run_check(root, kind) for kind in CHECK_KINDS]
         if security_required:
             checks += [self._run_check(root, "security"),
                        self._run_check(root, "dependency_audit")]
+        checks.extend(self._run_language_checks(root))
         summary = summarize_check_results(checks)
         result = {
             "verified": summary["verified"],
