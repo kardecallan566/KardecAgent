@@ -2532,6 +2532,12 @@ function App() {
                     <option value="all">Todos os estados</option><option value="verified">Verificados</option><option value="pending">Não verificados</option><option value="unavailable">Diff indisponível</option>
                   </select>
                 </div>
+                {!runtimeEvents.some(event => runtimeFileChanges(event).some(change => {
+                  const query = fileChangeSearch.trim().toLowerCase();
+                  const matchesSearch = !query || (change.path + " " + change.operation + " " + change.change_kind).toLowerCase().includes(query);
+                  const matchesFilter = fileChangeFilter === "all" || (fileChangeFilter === "verified" ? change.status === "verified" : fileChangeFilter === "pending" ? change.status !== "verified" : !change.diff_available);
+                  return matchesSearch && matchesFilter;
+                })) && <div className="file-change-empty"><Search size={16}/><strong>Nenhum arquivo corresponde ao filtro</strong><span>Altere a pesquisa ou selecione outro estado de verificação.</span></div>}
                 {runtimeEvents.slice().reverse().filter(event => runtimeFileChanges(event).some(change => {
                   const query = fileChangeSearch.trim().toLowerCase();
                   const matchesSearch = !query || (change.path + " " + change.operation + " " + change.change_kind).toLowerCase().includes(query);
