@@ -479,6 +479,8 @@ function App() {
   const [recoveryConflicts, setRecoveryConflicts] = useState<TransactionRecoveryConflict[]>([]);
   const [recoveryStatusLoading, setRecoveryStatusLoading] = useState(false);
   const [recoveryStatusError, setRecoveryStatusError] = useState<string | null>(null);
+  const [fileChangeSearch, setFileChangeSearch] = useState("");
+  const [fileChangeFilter, setFileChangeFilter] = useState<"all" | "verified" | "pending" | "unavailable">("all");
   useEffect(() => {
     setRestorePreview(null);
     setRestoreUndo(null);
@@ -2517,11 +2519,32 @@ function App() {
                 </div> : <div className="runtime-graph-empty"><Workflow size={22}/><strong>Aguardando o plano do gestor</strong><p>Assim que o core gerar o plano aprovado, as etapas aparecerão aqui. Se houver decomposição, o mapa muda para o grafo real de subtarefas e dependências.</p></div>}
               </section>
               {runtimeEvents.some(event => runtimeFileChanges(event).length > 0) && <section className="task-file-changes">
-                <div className="process-section-title"><strong><FileCode2 size={15}/> Alterações nos arquivos</strong><span>{runtimeEvents.reduce((total, event) => total + runtimeFileChanges(event).length, 0)} arquivo(s) registrado(s)</span></div>
-                <p className="task-file-changes-intro">Mudanças realizadas pelo agente, com status de verificação e comparação antes/depois. Abra cada item para revisar o diff.</p>
-                {runtimeEvents.slice().reverse().filter(event => runtimeFileChanges(event).length > 0).slice(0, 30).map(event => <div className="task-file-change-group" key={event.id}>
+                <div className="process-section-title"><strong><FileCode2 size={15}/> Revisão de alterações</strong><span>{runtimeEvents.reduce((total, event) => total + runtimeFileChanges(event).length, 0)} registro(s) de arquivo</span></div>
+                <p className="task-file-changes-intro">Pesquise arquivos, filtre o estado da verificação e abra o diff de cada alteração. Os dados exibidos são evidências do runtime; revisar o diff não aprova nem restaura arquivos.</p>
+                <div className="file-change-summary">
+                  <div><small>REGISTROS</small><strong>{runtimeEvents.reduce((total, event) => total + runtimeFileChanges(event).length, 0)}</strong></div>
+                  <div><small>VERIFICADOS</small><strong>{runtimeEvents.reduce((total, event) => total + runtimeFileChanges(event).filter(change => change.status === "verified").length, 0)}</strong></div>
+                  <div><small>DIFF INDISPONÍVEL</small><strong>{runtimeEvents.reduce((total, event) => total + runtimeFileChanges(event).filter(change => !change.diff_available).length, 0)}</strong></div>
+                </div>
+                <div className="file-change-toolbar">
+                  <label className="file-change-search"><Search size={14}/><input aria-label="Pesquisar arquivos alterados" value={fileChangeSearch} onChange={event => setFileChangeSearch(event.target.value)} placeholder="Pesquisar caminho ou operação..."/>{fileChangeSearch && <button type="button" onClick={() => setFileChangeSearch("")} aria-label="Limpar pesquisa"><X size={13}/></button>}</label>
+                  <select aria-label="Filtrar alterações" value={fileChangeFilter} onChange={event => setFileChangeFilter(event.target.value as "all" | "verified" | "pending" | "unavailable")}>
+                    <option value="all">Todos os estados</option><option value="verified">Verificados</option><option value="pending">Não verificados</option><option value="unavailable">Diff indisponível</option>
+                  </select>
+                </div>
+                {runtimeEvents.slice().reverse().filter(event => runtimeFileChanges(event).some(change => {
+                  const query = fileChangeSearch.trim().toLowerCase();
+                  const matchesSearch = !query || (change.path + " " + change.operation + " " + change.change_kind).toLowerCase().includes(query);
+                  const matchesFilter = fileChangeFilter === "all" || (fileChangeFilter === "verified" ? change.status === "verified" : fileChangeFilter === "pending" ? change.status !== "verified" : !change.diff_available);
+                  return matchesSearch && matchesFilter;
+                })).slice(0, 50).map(event => <div className="task-file-change-group" key={event.id}>
                   <div className="task-file-change-event-meta"><span>{event.timestamp ? new Date(event.timestamp).toLocaleString("pt-BR") : "Evento recente"}</span><span>{event.message}</span></div>
-                  {runtimeFileChanges(event).map((change, index) => <article className="task-file-change-card" key={change.path + index}>
+                  {runtimeFileChanges(event).filter(change => {
+                    const query = fileChangeSearch.trim().toLowerCase();
+                    const matchesSearch = !query || (change.path + " " + change.operation + " " + change.change_kind).toLowerCase().includes(query);
+                    const matchesFilter = fileChangeFilter === "all" || (fileChangeFilter === "verified" ? change.status === "verified" : fileChangeFilter === "pending" ? change.status !== "verified" : !change.diff_available);
+                    return matchesSearch && matchesFilter;
+                  }).map((change, index) => <article className="task-file-change-card" key={event.id + change.path + index}>
                     <div className="task-file-change-heading">
                       <FileCode2 size={15}/>
                       <strong title={change.path}>{change.path}</strong>
