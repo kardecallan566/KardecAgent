@@ -1659,10 +1659,14 @@ class AgentExecutor:
             impact_analysis_report = self._analyze_impact_for_action(root, action)
             if impact_analysis_report is not None:
                 report_for_state = dict(impact_analysis_report)
-                report_for_state["impacted_files"] = impact_analysis_report.get("impacted_files", [])[:100]
-                report_for_state["impacted_files_truncated"] = (
-                    len(impact_analysis_report.get("impacted_files", [])) > 100
-                )
+                for field in ("impacted_files", "diagnostics", "changed_files", "analyzed_changed_files"):
+                    values = impact_analysis_report.get(field, [])
+                    if isinstance(values, list):
+                        report_for_state[field] = values[:100]
+                        report_for_state[f"{field}_truncated"] = len(values) > 100
+                # Keep both the journal and model context bounded; retain exact
+                # aggregate counts and explicit truncation metadata.
+                impact_analysis_report = report_for_state
                 state.record(
                     "impact_analysis",
                     "Static dependency impact was analyzed before the file mutation.",
