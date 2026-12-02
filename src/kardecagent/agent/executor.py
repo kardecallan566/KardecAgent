@@ -603,7 +603,10 @@ class AgentExecutor:
                 continue
 
         if action.tool == "apply_patch":
-            raw_targets = AgentExecutor._patch_paths(action.arguments.get("patch", ""))
+            try:
+                raw_targets = AgentExecutor._patch_paths(action.arguments.get("patch", ""))
+            except ValueError:
+                return ["<patch sem caminhos válidos>"]
         else:
             raw_targets = [action.arguments.get("path", "")]
 
