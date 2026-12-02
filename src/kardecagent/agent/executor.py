@@ -15,6 +15,7 @@ from ..harness import load_registry
 from ..harness.registry import compose_system_prompt
 from ..project import detect_project, discover_command, project_inventory, scan_project, validate_project
 from ..project.post_edit_validation import validate_changed_files
+from ..llm.file_context_optimizer import FileContextOptimizer
 from ..project.impact_analysis import analyze_project_impact
 from ..project.planning_impact import analyze_plan_impact
 from ..project.language_validators import discover_language_commands
@@ -663,7 +664,15 @@ class AgentExecutor:
         if action.tool == "list_files":
             return json.dumps(fs.list_files(args.get("limit", 500), args.get("path", ".")), ensure_ascii=False)
         if action.tool == "read_file":
-            return fs.read_file(args["path"])
+            relative = fs.safe_path(args["path"]).relative_to(root).as_posix()
+            content = fs.read_file(relative)
+            return FileContextOptimizer.read(
+                relative,
+                content,
+                start_line=args.get("start_line"),
+                end_line=args.get("end_line"),
+                symbol=args.get("symbol"),
+            )
         if action.tool == "open_file":
             relative = fs.safe_path(args["path"]).relative_to(root).as_posix()
             if state is not None:
