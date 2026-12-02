@@ -22,7 +22,7 @@ from ..project.language_validators import discover_language_commands
 from ..project.dependencies import discover_audit_command, summarize_audit
 from ..project.test_results import format_for_model, parse_test_result
 from ..tools import (
-    ProjectFilesystem, apply_unified_patch, git_diff, git_has_uncommitted_changes,
+    ProjectFilesystem, apply_unified_patch, git_diff, git_has_uncommitted_changes, search_code,
     git_is_repo, git_log, git_status, git_changed_paths, git_changed_fingerprints, run_command, search_text, search_web,
     fetch_web_page,
     WorkspaceSnapshot, git_has_rename_or_copy, rollback_file_changes, verify_recorded_changes,
@@ -681,6 +681,13 @@ class AgentExecutor:
         if action.tool == "search_files":
             return json.dumps(search_text(root, args["query"], args.get("max_results", 50)),
                               ensure_ascii=False)
+        if action.tool == "search_code":
+            return json.dumps(search_code(
+                root,
+                args["query"],
+                max_results=args.get("max_results", 12),
+                paths=args.get("paths"),
+            ), ensure_ascii=False)
         if action.tool == "search_web":
             return json.dumps(search_web(args["query"], max_results=args.get("max_results", 5),
                 allow_domains=self.settings.web_allow_domains, deny_domains=self.settings.web_deny_domains),
