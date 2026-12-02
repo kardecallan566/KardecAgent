@@ -96,3 +96,30 @@ def test_symlink_mutation_target_is_rejected(tmp_path):
     action = SimpleNamespace(tool="write_file", arguments={"path": "src/alias.py"})
 
     assert AgentExecutor._plan_mutation_scope_violations(tmp_path, action, plan) == ["src/alias.py"]
+
+
+def test_directory_creation_is_allowed_only_as_parent_of_an_approved_file(tmp_path):
+    _write(tmp_path, "src/core.py")
+    plan = _plan("src/core.py")
+    plan = ExecutionPlan(
+        summary=plan.summary, steps=plan.steps, validation=plan.validation,
+        impact_analysis=analyze_plan_impact(tmp_path, plan),
+    )
+    allowed = SimpleNamespace(tool="create_directory", arguments={"path": "src"})
+    unrelated = SimpleNamespace(tool="create_directory", arguments={"path": "docs"})
+
+    assert AgentExecutor._plan_mutation_scope_violations(tmp_path, allowed, plan) == []
+    assert AgentExecutor._plan_mutation_scope_violations(tmp_path, unrelated, plan) == ["docs"]
+
+
+def test_windows_style_plan_paths_are_normalized(tmp_path):
+    _write(tmp_path, "src/core.py")
+    plan = ExecutionPlan(
+        summary="Update src\\\\core.py",
+        steps=["Modify src\\\\core.py"],
+        validation=[],
+    )
+
+    report = analyze_plan_impact(tmp_path, plan)
+
+    assert report["planned_paths"] == ["src/core.py"]
