@@ -30,3 +30,9 @@ This initial registry discovers root-level manifests and configuration files.
 Nested package workspaces and per-directory monorepo orchestration remain a
 future extension; this pass does not claim that every nested language project
 has been checked.
+
+## Monorepos e workspaces aninhados
+
+A descoberta percorre o workspace principal e projetos aninhados com manifests `package.json`, `pyproject.toml`, `requirements.txt` ou `Cargo.toml`. Cada validador é executado com o diretório de trabalho do projeto correspondente, e o relatório inclui `working_directory` para identificar a origem do check.
+
+A varredura é limitada a cinco níveis e 2.000 diretórios, não segue symlinks e ignora diretórios gerados ou de dependências (por exemplo `node_modules`, `.venv`, `target`, `dist` e `build`). O diretório raiz continua sendo considerado mesmo sem manifest. Scripts existentes do projeto têm prioridade para evitar duplicação de validações. Não há instalação de dependências nem acesso à rede; checks Cargo permanecem em modo offline.
