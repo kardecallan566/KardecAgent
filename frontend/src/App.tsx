@@ -49,6 +49,60 @@ type RuntimeValidationFile = { path: string; language?: string; check?: string; 
 type RuntimeValidationCheck = { kind: string; status: string; available?: boolean; passed?: boolean | null; summary?: string; command?: string; duration_seconds?: number; returncode?: number; files: RuntimeValidationFile[] };
 type RuntimeValidationReport = { verified?: boolean; summary?: Record<string, unknown>; checks: RuntimeValidationCheck[] };
 
+type RuntimeImpactFile = { path: string; depth: number; chain?: string[]; confidence?: string; evidence?: string[]; languages?: string[] };
+type RuntimeImpactReport = {
+  available: boolean; complete: boolean; analysis?: string; read_only?: boolean;
+  executed_project_code?: boolean; files_scanned?: number; file_scan_truncated?: boolean;
+  impacted_files: RuntimeImpactFile[]; changed_files: string[];
+  summary: { direct: number; transitive: number; total: number; diagnostics: number; skipped_changed_files?: number };
+  diagnostics: Array<{ path?: string; reason?: string; language?: string }>;
+  limitations: string[];
+};
+function runtimeImpactReport(event: RuntimeEventItem): RuntimeImpactReport | null {
+  if (event.type !== "impact_analysis") return null;
+  const raw = event.data?.report;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const value = raw as Record<string, unknown>;
+  const summary = value.summary && typeof value.summary === "object" ? value.summary as Record<string, unknown> : {};
+  const impacted = Array.isArray(value.impacted_files) ? value.impacted_files.filter((item): item is Record<string, unknown> =>
+    Boolean(item) && typeof item === "object" && !Array.isArray(item)
+  ).map(item => ({
+    path: typeof item.path === "string" ? item.path : "Caminho não informado",
+    depth: typeof item.depth === "number" && Number.isFinite(item.depth) ? item.depth : 0,
+    chain: Array.isArray(item.chain) ? item.chain.filter((part): part is string => typeof part === "string") : [],
+    confidence: typeof item.confidence === "string" ? item.confidence : undefined,
+    evidence: Array.isArray(item.evidence) ? item.evidence.filter((part): part is string => typeof part === "string") : [],
+    languages: Array.isArray(item.languages) ? item.languages.filter((part): part is string => typeof part === "string") : [],
+  })) : [];
+  const diagnostics = Array.isArray(value.diagnostics) ? value.diagnostics.filter((item): item is Record<string, unknown> =>
+    Boolean(item) && typeof item === "object" && !Array.isArray(item)
+  ).map(item => ({
+    path: typeof item.path === "string" ? item.path : undefined,
+    reason: typeof item.reason === "string" ? item.reason : undefined,
+    language: typeof item.language === "string" ? item.language : undefined,
+  })) : [];
+  return {
+    available: value.available === true,
+    complete: value.complete === true,
+    analysis: typeof value.analysis === "string" ? value.analysis : undefined,
+    read_only: value.read_only === true,
+    executed_project_code: value.executed_project_code === true,
+    files_scanned: typeof value.files_scanned === "number" ? value.files_scanned : undefined,
+    file_scan_truncated: value.file_scan_truncated === true,
+    impacted_files: impacted,
+    changed_files: Array.isArray(value.changed_files) ? value.changed_files.filter((item): item is string => typeof item === "string") : [],
+    summary: {
+      direct: typeof summary.direct === "number" ? summary.direct : 0,
+      transitive: typeof summary.transitive === "number" ? summary.transitive : 0,
+      total: typeof summary.total === "number" ? summary.total : impacted.length,
+      diagnostics: typeof summary.diagnostics === "number" ? summary.diagnostics : diagnostics.length,
+      skipped_changed_files: typeof summary.skipped_changed_files === "number" ? summary.skipped_changed_files : 0,
+    },
+    diagnostics,
+    limitations: Array.isArray(value.limitations) ? value.limitations.filter((item): item is string => typeof item === "string") : [],
+  };
+}
+
 function runtimeValidationReport(event: RuntimeEventItem | null): RuntimeValidationReport | null {
   const raw = event?.data?.verification;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -557,6 +611,9 @@ function App() {
   const activityFailureCount = runtimeEvents.filter(event => activityCategory(event.type) === "alerts").length;
   const latestValidationEvent = [...runtimeEvents].reverse().find(event => event.type === "verification" && event.data?.verification && typeof event.data.verification === "object") || null;
   const latestValidationReport = runtimeValidationReport(latestValidationEvent);
+  const impactAnalysisEvents = runtimeEvents.filter(event => event.type === "impact_analysis" && runtimeImpactReport(event) !== null);
+  const latestImpactEvent = impactAnalysisEvents[impactAnalysisEvents.length - 1] || null;
+  const latestImpactReport = latestImpactEvent ? runtimeImpactReport(latestImpactEvent) : null;
   const activityFileCount = runtimeEvents.filter(event => activityCategory(event.type) === "files").length;
   const activityApprovalCount = runtimeEvents.filter(event => event.type.includes("approval")).length;
   const modelResponseEvents = runtimeEvents.filter(event => event.type === "model_response_received");
@@ -2535,6 +2592,46 @@ function App() {
                   {modelTelemetry.map(item => <div key={item.model}><span>{item.model}</span><small>{item.calls} chamadas · entrada {item.knownInput ? item.inputTokens.toLocaleString("pt-BR") : "—"} · saída {item.knownOutput ? item.outputTokens.toLocaleString("pt-BR") : "—"} · latência {item.knownLatency ? formatTelemetryDuration(item.latencySeconds) : "—"} · provedor {item.knownProviderLatency ? formatTelemetryDuration(item.providerLatencySeconds) : "—"}</small></div>)}
                 </div>}
               </section>
+
+              {impactAnalysisEvents.length > 0 && <section className="impact-analysis-panel">
+                <div className="process-section-title">
+                  <strong><GitFork size={15}/> Análise de impacto</strong>
+                  <span>{impactAnalysisEvents.length} análise(s) · pré-alteração</span>
+                </div>
+                {!latestImpactReport ? <div className="impact-analysis-empty">A análise de impacto ainda não produziu um relatório utilizável.</div> : <>
+                  <div className="impact-analysis-summary">
+                    <article><small>DEPENDENTES DIRETOS</small><strong>{latestImpactReport.summary.direct}</strong></article>
+                    <article><small>TRANSITIVOS</small><strong>{latestImpactReport.summary.transitive}</strong></article>
+                    <article><small>TOTAL AFETADO</small><strong>{latestImpactReport.summary.total}</strong></article>
+                    <article><small>ARQUIVOS VARRIDOS</small><strong>{latestImpactReport.files_scanned ?? "—"}</strong></article>
+                  </div>
+                  <div className="impact-analysis-status">
+                    <span className={"validation-state " + (latestImpactReport.complete ? "passed" : "skipped")}>{latestImpactReport.complete ? "Análise completa" : latestImpactReport.available ? "Análise parcial" : "Análise indisponível"}</span>
+                    <small>{latestImpactReport.read_only ? "Somente leitura" : "Modo de análise não confirmado"} · {latestImpactReport.executed_project_code === false ? "nenhum código do projeto executado" : "execução não confirmada"}</small>
+                  </div>
+                  <div className="impact-analysis-files">
+                    <strong>Arquivos potencialmente afetados</strong>
+                    {latestImpactReport.impacted_files.length === 0 ? <p>Nenhum dependente foi identificado nesta análise.</p> : latestImpactReport.impacted_files.map(item => <article key={item.path}>
+                      <div><code>{item.path}</code><small>{item.depth === 1 ? "Direto" : item.depth > 1 ? "Transitivo · nível " + item.depth : "Impacto"}</small></div>
+                      {item.chain && item.chain.length > 0 && <p>Cadeia: {item.chain.join(" → ")}</p>}
+                      <div className="impact-analysis-file-meta">
+                        {item.confidence && <span>Confiança: {item.confidence}</span>}
+                        {item.languages && item.languages.length > 0 && <span>{item.languages.join(" / ")}</span>}
+                        <button type="button" onClick={() => void openEntry({name: item.path.split(/[\\/]/).pop() || item.path,path: item.path,is_dir: false})}>Abrir no editor</button>
+                      </div>
+                    </article>)}
+                  </div>
+                  {latestImpactReport.diagnostics.length > 0 && <details className="impact-analysis-diagnostics">
+                    <summary>Limitações e diagnósticos ({latestImpactReport.diagnostics.length})</summary>
+                    <ul>{latestImpactReport.diagnostics.slice(0, 30).map((item, index) => <li key={item.path + String(index)}>{item.path ? item.path + ": " : ""}{item.reason || "Diagnóstico"}{item.language ? " · " + item.language : ""}</li>)}</ul>
+                  </details>}
+                  {latestImpactReport.limitations.length > 0 && <details className="impact-analysis-diagnostics">
+                    <summary>Limitações conhecidas ({latestImpactReport.limitations.length})</summary>
+                    <ul>{latestImpactReport.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+                  </details>}
+                  {latestImpactReport.file_scan_truncated && <small className="impact-analysis-warning">A varredura atingiu o limite configurado; o grafo pode estar incompleto.</small>}
+                </>}
+              </section>}
               <section className="validation-evidence-panel">
                 <div className="process-section-title">
                   <strong><ShieldCheck size={15}/> Evidências de validação</strong>
