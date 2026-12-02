@@ -93,4 +93,11 @@ def analyze_plan_impact(project_root: str | Path, plan: Any) -> dict[str, Any] |
         "adding any dependent file requires a revised plan and a new explicit user approval."
     )
     report["candidate_files_truncated"] = len(candidates) >= MAX_PLAN_FILES
+    # Keep approval payloads and task journals compact while preserving exact
+    # aggregate counts and an explicit indication that displayed evidence is capped.
+    for field in ("impacted_files", "diagnostics"):
+        values = report.get(field, [])
+        if isinstance(values, list):
+            report[field] = values[:100]
+            report[f"{field}_truncated"] = len(values) > 100
     return report
