@@ -129,3 +129,27 @@ def test_incomplete_journal_entry_without_result_is_not_replayed():
 
     assert repeated is False
     assert result is None
+
+
+def test_legacy_persisted_investigation_key_remains_replay_protected():
+    import hashlib
+    import json
+
+    payload = {"tool": "search_code", "arguments": {"query": "target"}}
+    legacy_key = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    signature = hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    events = [
+        event("investigation_action", key=legacy_key),
+        event("tool_result", tool="search_code", action_signature=signature, result="legacy cached result"),
+    ]
+
+    repeated, result = find_reusable_investigation_result(
+        events,
+        action_signature=signature,
+        mutation_tools={"write_file"},
+    )
+
+    assert repeated is True
+    assert result == "legacy cached result"
