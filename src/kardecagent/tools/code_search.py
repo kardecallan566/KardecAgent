@@ -126,12 +126,14 @@ def search_code(
         path_overlap = query_set & set(file_terms)
         path_boost = 2.5 * len(path_overlap)
         line_hits: list[tuple[float, int]] = []
+        matched_terms: set[str] = set()
         for number, line in enumerate(lines, 1):
             lowered = line.casefold()
             line_terms = Counter(_terms(line))
             overlap = query_set & set(line_terms)
             if not overlap:
                 continue
+            matched_terms.update(overlap)
             matched_weight = sum(
                 min(line_terms[term], 3) * (1.0 + math.log1p(file_counts[term]))
                 for term in overlap
@@ -150,7 +152,7 @@ def search_code(
         candidates.append({
             "path": relative,
             "score": round(best_score, 3),
-            "matched_terms": sorted(query_set & (set(file_counts) | query_set)),
+            "matched_terms": sorted(matched_terms),
             "match_count": len(line_hits),
             "snippet": _snippet(lines, best_line),
         })
