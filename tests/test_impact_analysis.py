@@ -157,8 +157,8 @@ def test_javascript_analyzer_supports_literal_dynamic_imports(tmp_path):
 def test_project_dispatcher_combines_python_and_javascript(tmp_path):
     from kardecagent.project.impact_analysis import analyze_project_impact
 
-    _write(tmp_path, "pkg/core.py", "VALUE = 1\\n")
-    _write(tmp_path, "pkg/service.py", "from pkg.core import VALUE\\n")
+    _write(tmp_path, "pkg/core.py", "VALUE = 1\n")
+    _write(tmp_path, "pkg/service.py", "from pkg.core import VALUE\n")
     _write(tmp_path, "web/core.ts", "export const value = 1;")
     _write(tmp_path, "web/view.ts", "import { value } from './core';")
 
@@ -178,7 +178,7 @@ def test_project_dispatcher_combines_python_and_javascript(tmp_path):
 def test_project_dispatcher_reports_new_and_unsupported_files(tmp_path):
     from kardecagent.project.impact_analysis import analyze_project_impact
 
-    _write(tmp_path, "existing.py", "VALUE = 1\\n")
+    _write(tmp_path, "existing.py", "VALUE = 1\n")
     result = analyze_project_impact(
         tmp_path, ["existing.py", "new_file.ts", "notes.md"]
     )
@@ -195,7 +195,7 @@ def test_project_dispatcher_rejects_symlink_and_outside_paths(tmp_path):
     from kardecagent.project.impact_analysis import analyze_project_impact
 
     outside = tmp_path.parent / "outside.py"
-    outside.write_text("VALUE = 1\\n", encoding="utf-8")
+    outside.write_text("VALUE = 1\n", encoding="utf-8")
     (tmp_path / "linked.py").symlink_to(outside)
 
     with pytest.raises(ValueError, match="outside"):
@@ -209,12 +209,12 @@ def test_executor_records_pre_edit_impact_evidence(tmp_path):
 
     from kardecagent.agent.executor import AgentExecutor
 
-    _write(tmp_path, "core.py", "VALUE = 1\\n")
-    _write(tmp_path, "consumer.py", "import core\\n")
+    _write(tmp_path, "core.py", "VALUE = 1\n")
+    _write(tmp_path, "consumer.py", "import core\n")
     executor = AgentExecutor.__new__(AgentExecutor)
     action = SimpleNamespace(
         tool="write_file",
-        arguments={"path": "core.py", "content": "VALUE = 2\\n"},
+        arguments={"path": "core.py", "content": "VALUE = 2\n"},
     )
 
     report = executor._analyze_impact_for_action(tmp_path, action)
