@@ -39,7 +39,7 @@ def find_reusable_investigation_result(
     if mutation_since_previous:
         return False, None
 
-    result = next(
+    matching_result = next(
         (
             event.data.get("result")
             for event in following
@@ -48,4 +48,8 @@ def find_reusable_investigation_result(
         ),
         None,
     )
-    return True, result
+    if matching_result is None:
+        # A journal may end between recording the investigation and its result.
+        # Without durable evidence there is nothing safe to replay or cache.
+        return False, None
+    return True, matching_result
