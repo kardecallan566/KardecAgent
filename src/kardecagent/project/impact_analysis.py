@@ -197,3 +197,164 @@ def analyze_python_impact(
             "The supplied project root is the analysis boundary.",
         ],
     }
+
+
+JS_EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs")
+MAX_JS_FILES = 5000
+_IMPORT_PATTERNS = (
+    re.compile(r"""\bimport\s+(?:[^;]*?\s+from\s+)?['"]([^'"]+)['"]"""),
+    re.compile(r"""\bexport\s+(?:\*|\{[^}]*\})\s+from\s+['"]([^'"]+)['"]"""),
+    re.compile(r"""\brequire\(\s*['"]([^'"]+)['"]\s*\)"""),
+    re.compile(r"""\bimport\(\s*['"]([^'"]+)['"]\s*\)"""),
+)
+
+
+def _safe_js_files(root: Path) -> list[Path]:
+    found: list[Path] = []
+    for current, directories, filenames in os.walk(root, followlinks=False):
+        current_path = Path(current)
+        directories[:] = sorted(
+            name for name in directories
+            if name not in IGNORED_DIRS and not (current_path / name).is_symlink()
+        )
+        for filename in sorted(filenames):
+            path = current_path / filename
+            if path.suffix.lower() in JS_EXTENSIONS and not path.is_symlink():
+                try:
+                    if path.is_file() and path.stat().st_size <= MAX_SOURCE_BYTES:
+                        found.append(path)
+                except OSError:
+                    continue
+                if len(found) >= MAX_JS_FILES:
+                    return found
+    return sorted(found)
+
+
+def _resolve_js_specifier(source: Path, specifier: str, root: Path, index: dict[str, str]) -> str | None:
+    # Bare package imports and URL-like specifiers are deliberately outside
+    # the local workspace dependency graph.
+    if not specifier.startswith("."):
+        return None
+    base = (source.parent / specifier)
+    candidates = [base]
+    if not base.suffix:
+        candidates.extend(base.with_suffix(ext) for ext in JS_EXTENSIONS)
+        candidates.extend(base / ("index" + ext) for ext in JS_EXTENSIONS)
+    for candidate in candidates:
+        try:
+            if candidate.is_symlink():
+                continue
+            resolved = candidate.resolve(strict=True)
+            relative = resolved.relative_to(root).as_posix()
+        except (OSError, ValueError):
+            continue
+        if relative in index:
+            return relative
+    return None
+
+
+def _js_imports_for(path: Path, root: Path, index: dict[str, str]) -> tuple[set[str], str | None]:
+    try:
+        source = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        return set(), f"source_unavailable: {type(exc).__name__}"
+    dependencies: set[str] = set()
+    for pattern in _IMPORT_PATTERNS:
+        for match in pattern.finditer(source):
+            dependency = _resolve_js_specifier(path, match.group(1), root, index)
+            if dependency:
+                dependencies.add(dependency)
+    return dependencies, None
+
+
+def analyze_javascript_impact(
+    project_root: str | Path,
+    changed_paths: list[str],
+) -> dict[str, Any]:
+    """Analyze local JS/TS import dependents without executing project code."""
+    root = Path(project_root).expanduser().resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("project_root must be a directory.")
+    if not isinstance(changed_paths, list) or not changed_paths:
+        raise ValueError("changed_paths must contain at least one workspace-relative path.")
+
+    normalized: list[Path] = []
+    for raw in changed_paths:
+        if not isinstance(raw, str) or not raw.strip():
+            raise ValueError("Every changed path must be a non-empty string.")
+        relative = Path(raw)
+        if relative.is_absolute() or ".." in relative.parts:
+            raise ValueError(f"Changed path is outside the project root: {raw}")
+        candidate = root / relative
+        current = root
+        for part in relative.parts:
+            current = current / part
+            if current.is_symlink():
+                raise ValueError(f"Symlink paths are not supported: {raw}")
+        try:
+            resolved = candidate.resolve(strict=True)
+            resolved.relative_to(root)
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"Changed file is unavailable inside the project root: {raw}") from exc
+        if not resolved.is_file() or resolved.suffix.lower() not in JS_EXTENSIONS:
+            raise ValueError(f"Impact analysis currently supports JS/TS files only: {raw}")
+        normalized.append(resolved)
+
+    files = _safe_js_files(root)
+    index = {path.relative_to(root).as_posix(): path for path in files}
+    reverse_graph: dict[str, set[str]] = {key: set() for key in index}
+    diagnostics: list[dict[str, str]] = []
+    for path in files:
+        relative = path.relative_to(root).as_posix()
+        dependencies, diagnostic = _js_imports_for(path, root, index)
+        if diagnostic:
+            diagnostics.append({"path": relative, "reason": diagnostic})
+        for dependency in dependencies:
+            if dependency != relative:
+                reverse_graph.setdefault(dependency, set()).add(relative)
+
+    seeds = sorted({path.relative_to(root).as_posix() for path in normalized})
+    queue = deque((seed, 0, [seed]) for seed in seeds)
+    visited = set(seeds)
+    impacted: list[dict[str, Any]] = []
+    while queue:
+        dependency, depth, chain = queue.popleft()
+        for dependent in sorted(reverse_graph.get(dependency, set())):
+            if dependent in visited:
+                continue
+            visited.add(dependent)
+            next_chain = [*chain, dependent]
+            impacted.append({
+                "path": dependent,
+                "depth": depth + 1,
+                "reason": f"imports {' -> '.join(chain)}",
+                "dependency_chain": next_chain,
+                "confidence": "high",
+                "evidence": "static_javascript_import",
+            })
+            queue.append((dependent, depth + 1, next_chain))
+
+    impacted.sort(key=lambda item: (item["depth"], item["path"]))
+    return {
+        "available": True,
+        "analysis": "javascript_static_import_graph",
+        "read_only": True,
+        "executed_project_code": False,
+        "root": ".",
+        "changed_files": seeds,
+        "files_scanned": len(files),
+        "file_scan_truncated": len(files) >= MAX_JS_FILES,
+        "impacted_files": impacted,
+        "summary": {
+            "direct": sum(1 for item in impacted if item["depth"] == 1),
+            "transitive": sum(1 for item in impacted if item["depth"] > 1),
+            "total": len(impacted),
+            "diagnostics": len(diagnostics),
+        },
+        "diagnostics": diagnostics,
+        "limitations": [
+            "Only statically resolvable relative imports, re-exports, require() and literal import() are included.",
+            "Bare package imports, tsconfig path aliases, computed imports and runtime-generated references are not resolved.",
+            "The supplied project root is the analysis boundary.",
+        ],
+    }
