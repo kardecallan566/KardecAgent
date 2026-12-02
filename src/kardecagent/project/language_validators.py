@@ -7,7 +7,7 @@ from pathlib import Path
 from .detector import detect_project
 
 
-def discover_language_commands(root: Path) -> list[dict[str, str]]:
+def _discover_language_commands_for_root(root: Path) -> list[dict[str, str]]:
     """Discover optional, installed validators using static project metadata.
 
     Only fixed command templates are returned. No project script is evaluated
@@ -95,3 +95,21 @@ def discover_language_commands(root: Path) -> list[dict[str, str]]:
         seen.add(identity)
         unique.append(item)
     return unique
+
+
+
+def discover_language_commands(root: Path) -> list[dict[str, str]]:
+    """Discover validators in root and nested projects with explicit working dirs."""
+    from .workspaces import discover_project_workspaces
+
+    root = root.resolve()
+    commands: list[dict[str, str]] = []
+    for workspace in discover_project_workspaces(root):
+        relative = workspace["path"]
+        workspace_root = root / relative if relative else root
+        for item in _discover_language_commands_for_root(workspace_root):
+            entry = dict(item)
+            if relative:
+                entry["working_directory"] = relative
+            commands.append(entry)
+    return commands
