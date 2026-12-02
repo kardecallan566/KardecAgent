@@ -22,9 +22,10 @@ class ExecutionPlan:
     security_level: str = "normal"
     security_requirements: list[str] = field(default_factory=list)
     deterministic_operation: dict[str, Any] | None = None
+    impact_analysis: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {"summary": self.summary, "steps": self.steps, "step_semantics": classify_steps(self.steps), "validation": self.validation, "risks": self.risks, "completion_criteria": self.completion_criteria, "security_level": self.security_level, "security_requirements": self.security_requirements, "deterministic_operation": self.deterministic_operation}
+        return {"summary": self.summary, "steps": self.steps, "step_semantics": classify_steps(self.steps), "validation": self.validation, "risks": self.risks, "completion_criteria": self.completion_criteria, "security_level": self.security_level, "security_requirements": self.security_requirements, "deterministic_operation": self.deterministic_operation, "impact_analysis": self.impact_analysis}
 
     def format_for_review(self) -> str:
         lines = ["PLANO DE EXECUÇÃO", "", self.summary, "", "Etapas:"]
@@ -40,6 +41,30 @@ class ExecutionPlan:
         lines.append("")
         lines.append("Critérios de conclusão:")
         lines.extend(f"- {item}" for item in self.completion_criteria)
+        if self.impact_analysis:
+            report = self.impact_analysis
+            summary = report.get("summary", {})
+            lines.extend(["", "ANÁLISE DE IMPACTO ANTES DA APROVAÇÃO"])
+            lines.append(
+                f"Arquivos candidatos: {len(report.get('proposed_files', []))} · "
+                f"dependentes diretos: {summary.get('direct', 0)} · "
+                f"transitivos: {summary.get('transitive', 0)}"
+            )
+            lines.append("A análise é somente leitura; dependentes NÃO estão autorizados para edição.")
+            for item in report.get("impacted_files", [])[:30]:
+                chain = " → ".join(item.get("dependency_chain", []))
+                lines.append(
+                    f"- {item.get('path')} (nível {item.get('depth', 0)}, "
+                    f"confiança {item.get('confidence', 'não informada')})"
+                    + (f" · cadeia: {chain}" if chain else "")
+                )
+            if report.get("diagnostics"):
+                lines.append(f"Diagnósticos: {len(report['diagnostics'])}; cobertura possivelmente parcial.")
+            if report.get("file_scan_truncated") or report.get("candidate_files_truncated"):
+                lines.append("Aviso: limite de análise atingido; o grafo pode estar incompleto.")
+            lines.append(
+                "Para incluir qualquer dependente no plano, revise o escopo e solicite uma NOVA aprovação explícita."
+            )
         if self.deterministic_operation:
             operation = self.deterministic_operation
             lines.extend(["", "Microtarefa determinística aprovada:"])
