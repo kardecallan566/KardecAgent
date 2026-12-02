@@ -46,6 +46,7 @@ from .tools_schema import GIT_MUTATING_TOOLS, ToolCallError, parse_tool_call, to
 from .verification import evaluate_completion_evidence, summarize_check_results
 from .quality_intelligence import assess_validation_quality
 from .investigation_guard import find_reusable_investigation_result
+from .tool_failure_guard import count_unrecovered_tool_failures
 
 CHECK_KINDS = ("test", "typecheck", "lint", "build", "validate")
 RISK_RANK = {"normal": 0, "low_risk": 1, "sensitive": 2, "high_risk": 3}
@@ -1759,6 +1760,26 @@ class AgentExecutor:
                 ]
                 continue
 
+            action_signature = self._action_signature(action)
+            prior_failures = count_unrecovered_tool_failures(
+                state.events,
+                action_signature=action_signature,
+            )
+            if prior_failures >= 2:
+                state.record(
+                    "tool_retry_blocked",
+                    "The same tool action was blocked after two unsuccessful attempts without a successful retry.",
+                    tool=action.tool,
+                    action_signature=action_signature,
+                    failed_attempts=prior_failures,
+                    plan_step=action.plan_step,
+                )
+                return stop_stalled_execution(
+                    "The identical tool action failed twice. Execution stopped instead of repeating unchanged arguments; a different strategy or user input is required.",
+                    tool=action.tool,
+                    requested_step=action.plan_step,
+                )
+
             impact_analysis_report = self._analyze_impact_for_action(root, action)
             if impact_analysis_report is not None:
                 report_for_state = dict(impact_analysis_report)
@@ -1856,6 +1877,7 @@ class AgentExecutor:
             except Exception as exc:
                 state.record("tool_error", f"{action.tool} failed: {exc}",
                              tool=action.tool, error=str(exc),
+                             action_signature=action_signature,
                              duration_seconds=round(time.monotonic() - tool_started_at, 3),
                              tool_cpu_seconds=round(max(0.0, time.process_time() - tool_cpu_started), 3),
                              **process_metrics(task_cpu_started))
