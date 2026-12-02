@@ -1,6 +1,26 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Iterable
+
+
+def _event_action_signature(event) -> str | None:
+    signature = event.data.get("action_signature")
+    if isinstance(signature, str):
+        return signature
+    # Older persisted tasks stored the canonical action payload as a JSON key.
+    legacy_key = event.data.get("key")
+    if not isinstance(legacy_key, str):
+        return None
+    try:
+        payload = json.loads(legacy_key)
+    except (TypeError, ValueError):
+        return None
+    canonical = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def find_reusable_investigation_result(
@@ -22,7 +42,7 @@ def find_reusable_investigation_result(
             index
             for index in range(len(event_list) - 1, -1, -1)
             if event_list[index].event_type == "investigation_action"
-            and event_list[index].data.get("action_signature") == action_signature
+            and _event_action_signature(event_list[index]) == action_signature
         ),
         None,
     )
