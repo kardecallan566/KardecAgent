@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from dataclasses import replace
 import hashlib
 import json
 import re
@@ -9,6 +10,7 @@ from pathlib import Path
 from ..config import Settings
 from ..llm.router import ChatClient
 from ..project import build_symbol_index, detect_project, project_inventory
+from ..project.planning_impact import analyze_plan_impact
 from ..tools import ProjectFilesystem, create_checkpoint, git_current_branch, git_has_uncommitted_changes, git_is_repo
 from .executor import AgentExecutor
 from .plan import ExecutionPlan, PlanError, parse_plan, plan_instructions
@@ -1096,6 +1098,48 @@ class AgentLoop:
             state.transition(TaskStatus.FAILED, reason="Could not produce a valid execution plan.")
             state.record("plan_failed", "Could not produce a valid execution plan.")
             return state
+        # Analyze only existing workspace files explicitly named by the proposed
+        # plan. This is advisory evidence shown BEFORE approval, never scope
+        # expansion or permission to edit discovered dependents.
+        try:
+            planning_impact = analyze_plan_impact(root, plan)
+            if planning_impact is not None:
+                plan = replace(plan, impact_analysis=planning_impact)
+                state.record(
+                    "planning_impact_analysis",
+                    "Static dependency impact was analyzed before plan approval; dependent files remain outside the approved scope.",
+                    report=planning_impact,
+                    approval_scope_expanded=False,
+                )
+            else:
+                state.record(
+                    "planning_impact_analysis",
+                    "No existing supported source-file paths could be safely extracted from the proposed plan; impact coverage is unavailable.",
+                    available=False,
+                    approval_scope_expanded=False,
+                    reason="no_existing_supported_plan_paths",
+                )
+        except Exception as exc:
+            planning_impact = {
+                "available": False,
+                "complete": False,
+                "read_only": True,
+                "executed_project_code": False,
+                "impacted_files": [],
+                "changed_files": [],
+                "proposed_files": [],
+                "summary": {"direct": 0, "transitive": 0, "total": 0, "diagnostics": 1},
+                "diagnostics": [{"reason": type(exc).__name__ + ": " + str(exc)[:300]}],
+                "limitations": ["Pre-approval impact analysis failed; dependency coverage is unknown."],
+                "approval_scope_expanded": False,
+            }
+            plan = replace(plan, impact_analysis=planning_impact)
+            state.record(
+                "planning_impact_analysis",
+                "Pre-approval impact analysis failed; continuing with the original plan scope and explicit warning.",
+                report=planning_impact,
+                approval_scope_expanded=False,
+            )
         state.record("plan_created", "Execution plan created.", plan=plan.as_dict())
 
         if approval_callback is None:
