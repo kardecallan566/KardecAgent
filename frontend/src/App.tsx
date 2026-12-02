@@ -49,7 +49,7 @@ type RuntimeValidationFile = { path: string; language?: string; check?: string; 
 type RuntimeValidationCheck = { kind: string; status: string; available?: boolean; passed?: boolean | null; summary?: string; command?: string; duration_seconds?: number; returncode?: number; files: RuntimeValidationFile[] };
 type RuntimeValidationReport = { verified?: boolean; summary?: Record<string, unknown>; checks: RuntimeValidationCheck[] };
 
-type RuntimeImpactFile = { path: string; depth: number; chain?: string[]; confidence?: string; evidence?: string[]; languages?: string[] };
+type RuntimeImpactFile = { path: string; depth: number; chain?: string[]; confidence?: string; evidence?: string[]; languages?: string[]; reason?: string };
 type RuntimeImpactReport = {
   available: boolean; complete: boolean; analysis?: string; read_only?: boolean;
   executed_project_code?: boolean; files_scanned?: number; file_scan_truncated?: boolean;
@@ -69,10 +69,11 @@ function runtimeImpactReport(event: RuntimeEventItem): RuntimeImpactReport | nul
   ).map(item => ({
     path: typeof item.path === "string" ? item.path : "Caminho não informado",
     depth: typeof item.depth === "number" && Number.isFinite(item.depth) ? item.depth : 0,
-    chain: Array.isArray(item.chain) ? item.chain.filter((part): part is string => typeof part === "string") : [],
+    chain: Array.isArray(item.dependency_chain) ? item.dependency_chain.filter((part): part is string => typeof part === "string") : Array.isArray(item.chain) ? item.chain.filter((part): part is string => typeof part === "string") : [],
     confidence: typeof item.confidence === "string" ? item.confidence : undefined,
-    evidence: Array.isArray(item.evidence) ? item.evidence.filter((part): part is string => typeof part === "string") : [],
+    evidence: typeof item.evidence === "string" ? [item.evidence] : Array.isArray(item.evidence) ? item.evidence.filter((part): part is string => typeof part === "string") : [],
     languages: Array.isArray(item.languages) ? item.languages.filter((part): part is string => typeof part === "string") : [],
+    reason: typeof item.reason === "string" ? item.reason : undefined,
   })) : [];
   const diagnostics = Array.isArray(value.diagnostics) ? value.diagnostics.filter((item): item is Record<string, unknown> =>
     Boolean(item) && typeof item === "object" && !Array.isArray(item)
@@ -2613,7 +2614,7 @@ function App() {
                     <strong>Arquivos potencialmente afetados</strong>
                     {latestImpactReport.impacted_files.length === 0 ? <p>Nenhum dependente foi identificado nesta análise.</p> : latestImpactReport.impacted_files.map(item => <article key={item.path}>
                       <div><code>{item.path}</code><small>{item.depth === 1 ? "Direto" : item.depth > 1 ? "Transitivo · nível " + item.depth : "Impacto"}</small></div>
-                      {item.chain && item.chain.length > 0 && <p>Cadeia: {item.chain.join(" → ")}</p>}
+                      {item.chain && item.chain.length > 0 && <p>Cadeia: {item.chain.join(" → ")}</p>}{item.reason && <p>{item.reason}</p>}{item.evidence && item.evidence.length > 0 && <p>Evidência: {item.evidence.join(", ")}</p>}
                       <div className="impact-analysis-file-meta">
                         {item.confidence && <span>Confiança: {item.confidence}</span>}
                         {item.languages && item.languages.length > 0 && <span>{item.languages.join(" / ")}</span>}
