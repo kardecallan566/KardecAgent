@@ -54,9 +54,11 @@ class ContextBudgetManager:
     def estimate_tokens(text: str) -> int:
         if not text:
             return 0
-        # UTF-8 byte length is a deliberately high fallback bound when tokenizer
-        # identity is unknown; it is still labelled estimated, never exact.
-        return max(1, len(text.encode("utf-8")))
+        # A byte-for-token estimate wastes most of a small model's prompt budget,
+        # especially for Portuguese prose. 2.5 UTF-8 bytes/token is a conservative
+        # multilingual/code heuristic; it remains explicitly labelled estimated.
+        byte_length = len(text.encode("utf-8"))
+        return max(1, (byte_length * 2 + 4) // 5)
 
     def count_text(self, text: str) -> tuple[int, str]:
         if self.tokenizer is None:
