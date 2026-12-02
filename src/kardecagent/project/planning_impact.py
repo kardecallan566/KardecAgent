@@ -31,11 +31,12 @@ def analyze_plan_impact(project_root: str | Path, plan: Any) -> dict[str, Any] |
                 text_parts.append(item.get("path", ""))
 
     candidates: list[str] = []
+    planned_paths: list[str] = []
     for value in text_parts:
         if not isinstance(value, str):
             continue
         for match in _PLAN_PATH.finditer(value):
-            raw = match.group(1).replace("\\", "/")
+            raw = match.group(1).replace("\\\\", "/")
             relative = Path(raw)
             if relative.is_absolute() or any(part in {"", ".", ".."} for part in relative.parts):
                 continue
@@ -51,19 +52,39 @@ def analyze_plan_impact(project_root: str | Path, plan: Any) -> dict[str, Any] |
             if unsafe:
                 continue
             try:
-                resolved = (root / relative).resolve(strict=True)
+                resolved = (root / relative).resolve(strict=False)
                 resolved.relative_to(root)
             except (OSError, ValueError):
                 continue
-            if not resolved.is_file():
-                continue
             normalized = resolved.relative_to(root).as_posix()
-            if normalized not in candidates:
+            if normalized not in planned_paths:
+                planned_paths.append(normalized)
+            if resolved.is_file() and normalized not in candidates:
                 candidates.append(normalized)
-            if len(candidates) >= MAX_PLAN_FILES:
+            if len(planned_paths) >= MAX_PLAN_FILES:
                 break
-        if len(candidates) >= MAX_PLAN_FILES:
+        if len(planned_paths) >= MAX_PLAN_FILES:
             break
+
+    if not planned_paths:
+        return {
+            "available": False,
+            "complete": False,
+            "analysis": "plan_path_extraction",
+            "read_only": True,
+            "executed_project_code": False,
+            "planned_paths": [],
+            "proposed_files": [],
+            "changed_files": [],
+            "impacted_files": [],
+            "summary": {"direct": 0, "transitive": 0, "total": 0, "diagnostics": 1},
+            "diagnostics": [{
+                "reason": "no_safe_plan_paths",
+                "detail": "No safe workspace-relative source-file paths could be extracted from the proposed plan.",
+            }],
+            "limitations": ["File mutations are blocked until a revised plan explicitly names their target paths."],
+            "approval_scope_expanded": False,
+        }
 
     if not candidates:
         return {
@@ -72,15 +93,16 @@ def analyze_plan_impact(project_root: str | Path, plan: Any) -> dict[str, Any] |
             "analysis": "plan_path_extraction",
             "read_only": True,
             "executed_project_code": False,
+            "planned_paths": planned_paths,
             "proposed_files": [],
             "changed_files": [],
             "impacted_files": [],
             "summary": {"direct": 0, "transitive": 0, "total": 0, "diagnostics": 1},
             "diagnostics": [{
-                "reason": "no_existing_supported_plan_paths",
-                "detail": "No existing regular Python or JavaScript/TypeScript file could be safely extracted from the proposed plan.",
+                "reason": "no_existing_plan_targets",
+                "detail": "The plan names source files, but none currently exist for dependency analysis.",
             }],
-            "limitations": ["Dependency coverage is unavailable; the original approval scope remains unchanged."],
+            "limitations": ["New-file targets are included in the approved mutation scope; dependency coverage is unavailable."],
             "approval_scope_expanded": False,
         }
 
@@ -88,6 +110,7 @@ def analyze_plan_impact(project_root: str | Path, plan: Any) -> dict[str, Any] |
     report["planning_phase"] = True
     report["approval_scope_expanded"] = False
     report["proposed_files"] = candidates
+    report["planned_paths"] = planned_paths
     report["scope_policy"] = (
         "Impacted dependents are recommendations only. They are not approved targets; "
         "adding any dependent file requires a revised plan and a new explicit user approval."
