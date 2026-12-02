@@ -66,7 +66,23 @@ def analyze_plan_impact(project_root: str | Path, plan: Any) -> dict[str, Any] |
             break
 
     if not candidates:
-        return None
+        return {
+            "available": False,
+            "complete": False,
+            "analysis": "plan_path_extraction",
+            "read_only": True,
+            "executed_project_code": False,
+            "proposed_files": [],
+            "changed_files": [],
+            "impacted_files": [],
+            "summary": {"direct": 0, "transitive": 0, "total": 0, "diagnostics": 1},
+            "diagnostics": [{
+                "reason": "no_existing_supported_plan_paths",
+                "detail": "No existing regular Python or JavaScript/TypeScript file could be safely extracted from the proposed plan.",
+            }],
+            "limitations": ["Dependency coverage is unavailable; the original approval scope remains unchanged."],
+            "approval_scope_expanded": False,
+        }
 
     report = analyze_project_impact(root, candidates)
     report["planning_phase"] = True
