@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 
-DEFAULT_INLINE_CHAR_LIMIT = 12_000
+DEFAULT_INLINE_CHAR_LIMIT = 6_000
 DEFAULT_EXCERPT_LINES = 5
 
 
@@ -16,9 +16,11 @@ class FileContextOptimizer:
 
     @staticmethod
     def _python_outline(source: str) -> tuple[list[str], list[dict[str, Any]]]:
+        if len(source) > 2_000_000:
+            return FileContextOptimizer._generic_outline(source)
         try:
             tree = ast.parse(source)
-        except SyntaxError:
+        except (SyntaxError, MemoryError, RecursionError):
             return [], []
         imports: list[str] = []
         symbols: list[dict[str, Any]] = []
