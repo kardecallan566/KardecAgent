@@ -72,3 +72,12 @@ def test_checks_are_compared_by_workspace_and_command():
     assert result["regressions"] == []
     assert len(result["new_failures"]) == 1
     assert len(result["removed_checks"]) == 1
+
+
+def test_removed_validation_check_is_reported_as_coverage_risk():
+    previous = [_event([_check(passed=True)])]
+    result = assess_validation_quality(previous, {"checks": []})
+
+    assert len(result["removed_checks"]) == 1
+    assert result["risk_level"] == "medium"
+    assert "coverage" in result["recommendation"]
