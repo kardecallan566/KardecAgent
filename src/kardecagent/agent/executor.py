@@ -40,6 +40,7 @@ from .role_context import build_shared_task_context, build_role_handoff
 from .telemetry import extract_model_usage, process_metrics
 from .tools_schema import GIT_MUTATING_TOOLS, ToolCallError, parse_tool_call, tool_definitions, tool_instructions
 from .verification import evaluate_completion_evidence, summarize_check_results
+from .quality_intelligence import assess_validation_quality
 
 CHECK_KINDS = ("test", "typecheck", "lint", "build", "validate")
 RISK_RANK = {"normal": 0, "low_risk": 1, "sensitive": 2, "high_risk": 3}
@@ -1444,6 +1445,9 @@ class AgentExecutor:
                 verification = self.verify(
                     root, security_required=security_required,
                     changed_paths=changed_paths,
+                )
+                verification["quality_intelligence"] = assess_validation_quality(
+                    state.events, verification
                 )
                 state.record("verification", "Completion verification executed.", verification=verification)
                 if not verification["verified"]:
