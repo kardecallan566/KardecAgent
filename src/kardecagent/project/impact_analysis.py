@@ -359,3 +359,117 @@ def analyze_javascript_impact(
             "The supplied project root is the analysis boundary.",
         ],
     }
+
+
+
+def analyze_project_impact(
+    project_root: str | Path,
+    changed_paths: list[str],
+) -> dict[str, Any]:
+    """Dispatch bounded impact analysis for existing Python and JS/TS files.
+
+    New/deleted/unsupported files are reported as skipped evidence. Existing
+    symlinks and paths outside the workspace are rejected rather than followed.
+    """
+    root = Path(project_root).expanduser().resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("project_root must be a directory.")
+    if not isinstance(changed_paths, list) or not changed_paths:
+        raise ValueError("changed_paths must contain at least one workspace-relative path.")
+
+    groups: dict[str, list[str]] = {"python": [], "javascript": []}
+    diagnostics: list[dict[str, str]] = []
+    normalized: list[str] = []
+    for raw in changed_paths:
+        if not isinstance(raw, str) or not raw.strip():
+            raise ValueError("Every changed path must be a non-empty string.")
+        relative = Path(raw)
+        if relative.is_absolute() or ".." in relative.parts:
+            raise ValueError(f"Changed path is outside the project root: {raw}")
+        candidate = root / relative
+        current = root
+        for part in relative.parts:
+            current = current / part
+            if current.is_symlink():
+                raise ValueError(f"Symlink paths are not supported: {raw}")
+        try:
+            resolved = candidate.resolve(strict=False)
+            resolved.relative_to(root)
+        except ValueError as exc:
+            raise ValueError(f"Changed path is outside the project root: {raw}") from exc
+        rel = resolved.relative_to(root).as_posix()
+        normalized.append(rel)
+        if not resolved.exists():
+            diagnostics.append({"path": rel, "reason": "not_present_before_edit"})
+            continue
+        if not resolved.is_file():
+            diagnostics.append({"path": rel, "reason": "not_a_regular_file"})
+            continue
+        suffix = resolved.suffix.lower()
+        if suffix == ".py":
+            groups["python"].append(rel)
+        elif suffix in JS_EXTENSIONS:
+            groups["javascript"].append(rel)
+        else:
+            diagnostics.append({"path": rel, "reason": "unsupported_language"})
+
+    reports = []
+    if groups["python"]:
+        reports.append(analyze_python_impact(root, sorted(set(groups["python"]))))
+    if groups["javascript"]:
+        reports.append(analyze_javascript_impact(root, sorted(set(groups["javascript"]))))
+
+    impacted_by_path: dict[str, dict[str, Any]] = {}
+    for report in reports:
+        language = "python" if report["analysis"] == "python_ast_import_graph" else "javascript"
+        for item in report["impacted_files"]:
+            current = impacted_by_path.setdefault(item["path"], {
+                **item, "languages": [],
+            })
+            if language not in current["languages"]:
+                current["languages"].append(language)
+    impacted = sorted(
+        impacted_by_path.values(),
+        key=lambda item: (item["depth"], item["path"]),
+    )
+    analyzer_diagnostics = [
+        {**item, "language": (
+            "python" if report["analysis"] == "python_ast_import_graph" else "javascript"
+        )}
+        for report in reports for item in report["diagnostics"]
+    ]
+    all_diagnostics = diagnostics + analyzer_diagnostics
+    scanned = sum(report["files_scanned"] for report in reports)
+    truncated = any(report["file_scan_truncated"] for report in reports)
+    return {
+        "available": bool(reports),
+        "complete": bool(reports) and not all_diagnostics and not truncated,
+        "analysis": "multi_language_static_import_graph",
+        "read_only": True,
+        "executed_project_code": False,
+        "root": ".",
+        "changed_files": sorted(set(normalized)),
+        "analyzed_changed_files": sorted(
+            path for paths in groups.values() for path in set(paths)
+        ),
+        "files_scanned": scanned,
+        "file_scan_truncated": truncated,
+        "impacted_files": impacted,
+        "summary": {
+            "direct": sum(1 for item in impacted if item["depth"] == 1),
+            "transitive": sum(1 for item in impacted if item["depth"] > 1),
+            "total": len(impacted),
+            "diagnostics": len(all_diagnostics),
+            "skipped_changed_files": len(diagnostics),
+        },
+        "diagnostics": all_diagnostics,
+        "languages": sorted(
+            language for language, paths in groups.items() if paths
+        ),
+        "limitations": [
+            "Only existing Python and JS/TS files are analyzed; newly created files have no pre-edit dependency graph.",
+            "Cross-language imports, dynamic runtime references, reflection and generated references are not inferred.",
+            "JavaScript/TypeScript analysis is lexical and may be incomplete for complex syntax.",
+            "Incomplete analysis is evidence only and does not block an otherwise authorized edit.",
+        ],
+    }
