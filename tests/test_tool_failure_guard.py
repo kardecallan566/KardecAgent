@@ -53,3 +53,27 @@ def test_actions_with_different_arguments_have_independent_retry_budgets():
     assert count_unrecovered_tool_failures(
         events, action_signature="read-file-b"
     ) == 0
+
+
+def test_successful_workspace_mutation_resets_failure_budget():
+    events = [
+        event("tool_error", action_signature="read-a"),
+        event("tool_error", action_signature="read-a"),
+        event("tool_result", tool="write_file", action_signature="write-b", result="created"),
+    ]
+
+    assert count_unrecovered_tool_failures(
+        events, action_signature="read-a"
+    ) == 0
+
+
+def test_unrelated_read_does_not_reset_failure_budget():
+    events = [
+        event("tool_error", action_signature="read-a"),
+        event("tool_error", action_signature="read-a"),
+        event("tool_result", tool="search_code", action_signature="search-b", result="matches"),
+    ]
+
+    assert count_unrecovered_tool_failures(
+        events, action_signature="read-a"
+    ) == 2
