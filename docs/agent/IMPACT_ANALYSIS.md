@@ -49,3 +49,12 @@ runtime-generated references are intentionally not guessed. This lightweight
 parser is lexical rather than a full JavaScript/TypeScript compiler, so complex
 syntax should be treated as potentially incomplete evidence. As with Python,
 the analyzer is read-only, bounded, and restricted to the supplied root.
+
+
+## Multi-language dispatch and execution evidence
+
+`analyze_project_impact(project_root, changed_paths)` dispatches existing Python and JavaScript/TypeScript files to their respective static analyzers. It aggregates direct/transitive dependents and keeps language-specific evidence. New files, deleted/unavailable files and unsupported file types are reported as skipped diagnostics; they are not treated as successfully analyzed. Existing symlinks and paths outside the root remain rejected.
+
+The executor now runs this read-only analysis immediately before explicit `write_file`, `append_file`, `replace_in_file` and `apply_patch` actions. The bounded report is persisted as an `impact_analysis` task event and supplied to the model alongside the mutation result, so it can consider affected dependents when continuing the approved plan.
+
+This is advisory evidence, not an approval mechanism: it does not expand the approved scope, authorize additional edits, or block an otherwise authorized mutation when analysis is unavailable or incomplete. Shell commands and directory creation are not inferred as file edits by this integration. The report is capped to 100 impacted paths in the task journal; summary counts and truncation metadata remain available.
