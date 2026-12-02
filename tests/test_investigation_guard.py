@@ -114,3 +114,18 @@ def test_code_search_cannot_execute_outside_the_active_approved_step(tmp_path):
         event.event_type == "tool_result" and event.data.get("tool") == "search_code"
         for event in result.events
     )
+
+
+def test_incomplete_journal_entry_without_result_is_not_replayed():
+    events = [
+        event("investigation_action", action_signature="search-a"),
+    ]
+
+    repeated, result = find_reusable_investigation_result(
+        events,
+        action_signature="search-a",
+        mutation_tools={"write_file"},
+    )
+
+    assert repeated is False
+    assert result is None
