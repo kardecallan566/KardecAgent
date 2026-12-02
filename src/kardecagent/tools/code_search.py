@@ -32,18 +32,18 @@ def _terms(value: str) -> list[str]:
     return result
 
 
-def _snippet(lines: list[str], line_number: int, radius: int = 2) -> dict[str, Any]:
+def _snippet(lines: list[str], line_number: int, radius: int = 1) -> dict[str, Any]:
     first = max(1, line_number - radius)
     last = min(len(lines), line_number + radius)
     text = "\n".join(
-        f"{index}: {lines[index - 1][:500]}"
+        f"{index}: {lines[index - 1][:350]}"
         for index in range(first, last + 1)
     )
     return {
         "start_line": first,
         "end_line": last,
         "match_line": line_number,
-        "text": text[:1_800],
+        "text": text[:1_100],
     }
 
 
@@ -51,7 +51,7 @@ def search_code(
     root: Path,
     query: str,
     *,
-    max_results: int = 12,
+    max_results: int = 5,
     paths: list[str] | None = None,
     max_files: int = _DEFAULT_MAX_FILES,
     max_total_bytes: int = _DEFAULT_MAX_TOTAL_BYTES,
@@ -63,8 +63,8 @@ def search_code(
     """
     if not isinstance(query, str) or not query.strip():
         raise ValueError("query must be a non-empty string")
-    if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= 50:
-        raise ValueError("max_results must be between 1 and 50")
+    if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= 30:
+        raise ValueError("max_results must be between 1 and 30")
     if paths is not None and (
         not isinstance(paths, list)
         or any(not isinstance(item, str) or not item.strip() for item in paths)
