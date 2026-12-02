@@ -92,7 +92,7 @@ class FileContextOptimizer:
 
         if start_line is not None or end_line is not None:
             first = 1 if start_line is None else start_line
-            last = total_lines if end_line is None else end_line
+            last = min(total_lines, first + 119) if end_line is None else end_line
             if (isinstance(first, bool) or isinstance(last, bool)
                     or not isinstance(first, int) or not isinstance(last, int)
                     or first < 1 or last < first):
@@ -120,8 +120,8 @@ class FileContextOptimizer:
             else:
                 first = max(1, target["start_line"] - 2)
                 last = min(total_lines, (target.get("end_line") or target["start_line"] + 80) + 2)
-                if last - first > 240:
-                    last = first + 239
+                if last - first > 120:
+                    last = first + 119
             return (
                 f"[{path}: símbolo {symbol}, linhas {first}-{last} de {total_lines}]\n"
                 + "\n".join(lines[first - 1:last])
