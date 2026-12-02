@@ -154,8 +154,14 @@ class AgentExecutor:
         for item in discover_language_commands(root):
             kind = item["kind"]
             command = item["command"]
+            working_directory = item.get("working_directory", "")
+            command_root = (root / working_directory).resolve() if working_directory else root
+            try:
+                command_root.relative_to(root.resolve())
+            except ValueError:
+                continue
             result = run_command(
-                root, command,
+                command_root, command,
                 timeout=self.settings.command_timeout_seconds,
                 max_output_chars=self.settings.max_command_output_chars,
             )
@@ -167,6 +173,7 @@ class AgentExecutor:
                 "kind": f"{item['language']}_{kind}",
                 "language": item["language"],
                 "command": command,
+                "working_directory": working_directory or ".",
             })
         return checks
 
