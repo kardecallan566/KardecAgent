@@ -6,10 +6,8 @@ from typing import Any
 
 from .impact_analysis import JS_EXTENSIONS, analyze_project_impact
 
-# Paths are extracted only from the already-generated plan, then independently
-# constrained to existing regular files inside the workspace.
 _PLAN_PATH = re.compile(
-    r"(?<![\\w])((?:[\\w.-]+[/\\\\])*[\\w.-]+\\.(?:py|pyi|ts|tsx|js|jsx|mts|cts|mjs|cjs))(?![\\w])",
+    r"(?<![\w])((?:[\w.-]+[/\\])*[\w.-]+\.(?:py|pyi|ts|tsx|js|jsx|mts|cts|mjs|cjs))(?![\w])",
     re.IGNORECASE,
 )
 _SUPPORTED = {".py", *JS_EXTENSIONS}
@@ -17,11 +15,7 @@ MAX_PLAN_FILES = 20
 
 
 def analyze_plan_impact(project_root: str | Path, plan: Any) -> dict[str, Any] | None:
-    """Analyze existing files named in a proposed plan before user approval.
-
-    The result is advisory evidence only. It never modifies the plan's allowed
-    scope and never authorizes edits to dependent files.
-    """
+    """Analyze existing plan targets before approval without granting edit scope."""
     root = Path(project_root).expanduser().resolve(strict=True)
     if not root.is_dir():
         raise ValueError("project_root must be a directory.")
@@ -31,7 +25,8 @@ def analyze_plan_impact(project_root: str | Path, plan: Any) -> dict[str, Any] |
     operation = getattr(plan, "deterministic_operation", None)
     if isinstance(operation, dict):
         text_parts.append(operation.get("path", ""))
-        for item in operation.get("files", []) if isinstance(operation.get("files"), list) else []:
+        files = operation.get("files", [])
+        for item in files if isinstance(files, list) else []:
             if isinstance(item, dict):
                 text_parts.append(item.get("path", ""))
 
@@ -40,7 +35,7 @@ def analyze_plan_impact(project_root: str | Path, plan: Any) -> dict[str, Any] |
         if not isinstance(value, str):
             continue
         for match in _PLAN_PATH.finditer(value):
-            raw = match.group(1).replace("\\\\", "/")
+            raw = match.group(1).replace("\\", "/")
             relative = Path(raw)
             if relative.is_absolute() or any(part in {"", ".", ".."} for part in relative.parts):
                 continue
