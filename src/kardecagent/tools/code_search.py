@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..project.context import iter_project_files
@@ -75,29 +75,30 @@ def search_code(
     query_terms = _terms(query)[:_MAX_QUERY_TERMS]
     if not query_terms:
         raise ValueError("query must contain at least one searchable term")
-    query_counts = Counter(query_terms)
     query_set = set(query_terms)
     phrase = " ".join(query.casefold().split())
-    allowed_prefixes = [Path(item.replace(chr(92), "/")) for item in (paths or [])]
-    if any(item.is_absolute() or ".." in item.parts for item in allowed_prefixes):
+    allowed_prefixes = [PurePosixPath(item.replace(chr(92), "/")) for item in (paths or [])]
+    if any(item.is_absolute() or ".." in item.parts or (item.parts and ":" in item.parts[0]) for item in allowed_prefixes):
         raise ValueError("search paths must stay inside the workspace")
 
     candidates: list[dict[str, Any]] = []
     scanned_files = 0
+    visited_files = 0
     scanned_bytes = 0
     skipped_large = 0
     skipped_binary = 0
     truncated_scan = False
 
     for file_path in iter_project_files(root):
-        if scanned_files >= max_files or scanned_bytes >= max_total_bytes:
+        if visited_files >= max_files or scanned_bytes >= max_total_bytes:
             truncated_scan = True
             break
+        visited_files += 1
         if file_path.is_symlink() or file_path.suffix.casefold() not in _CODE_EXTENSIONS:
             continue
         relative = file_path.relative_to(root).as_posix()
         if allowed_prefixes and not any(
-            Path(relative) == prefix or prefix in Path(relative).parents
+            PurePosixPath(relative) == prefix or prefix in PurePosixPath(relative).parents
             for prefix in allowed_prefixes
         ):
             continue
@@ -166,6 +167,7 @@ def search_code(
             "result_count": len(results),
             "files_with_matches": len(candidates),
             "files_scanned": scanned_files,
+            "workspace_files_visited": visited_files,
             "bytes_scanned": scanned_bytes,
             "skipped_large_files": skipped_large,
             "skipped_non_utf8_files": skipped_binary,
