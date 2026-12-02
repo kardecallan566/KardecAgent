@@ -56,6 +56,14 @@ class ExecutionPlan:
                     "parcial" if report.get("available") else "indisponível"
                 )
             )
+            approved_paths = report.get("planned_paths", [])
+            lines.append("ARQUIVOS AUTORIZADOS PARA ALTERAÇÃO:")
+            if approved_paths:
+                lines.extend(f"- {path}" for path in approved_paths[:30])
+                if len(approved_paths) > 30:
+                    lines.append(f"- … e mais {len(approved_paths) - 30} caminho(s)")
+            else:
+                lines.append("- Nenhum caminho de arquivo pôde ser extraído; alterações ficam bloqueadas até revisão do plano.")
             lines.append("A análise é somente leitura; dependentes NÃO estão autorizados para edição.")
             for item in report.get("impacted_files", [])[:30]:
                 chain = " → ".join(item.get("dependency_chain", []))
