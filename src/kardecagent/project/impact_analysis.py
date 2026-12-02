@@ -330,7 +330,7 @@ def analyze_javascript_impact(
                 "depth": depth + 1,
                 "reason": f"imports {' -> '.join(chain)}",
                 "dependency_chain": next_chain,
-                "confidence": "high",
+                "confidence": "medium",
                 "evidence": "static_javascript_import",
             })
             queue.append((dependent, depth + 1, next_chain))
