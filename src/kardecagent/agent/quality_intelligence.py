@@ -112,6 +112,9 @@ def assess_validation_quality(
     elif new_failures:
         risk = "medium"
         recommendation = "Investigate newly failing checks; no previous passing baseline exists for them."
+    elif removed:
+        risk = "medium"
+        recommendation = "Review removed checks to confirm validation coverage was not unintentionally reduced."
     elif any(_status(item) == "failed" for item in current.values()):
         risk = "medium"
         recommendation = "Review current failed checks; the previous run does not prove these are regressions."
