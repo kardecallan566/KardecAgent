@@ -61,3 +61,54 @@ def test_does_not_duplicate_project_package_scripts(tmp_path: Path, monkeypatch)
     monkeypatch.setattr(language_validators.shutil, "which", lambda name: f"/tools/{name}")
 
     assert language_validators.discover_language_commands(tmp_path) == []
+
+
+def test_discovers_nested_python_and_node_validators_with_working_directories(tmp_path: Path, monkeypatch):
+    (tmp_path / "package.json").write_text('{"scripts": {}}', encoding="utf-8")
+    (tmp_path / "tsconfig.json").write_text("{}", encoding="utf-8")
+    nested_python = tmp_path / "services" / "api"
+    nested_python.mkdir(parents=True)
+    (nested_python / "pyproject.toml").write_text(
+        '[project]\\nname = "api"\\n[tool.ruff]\\nline-length = 88\\n',
+        encoding="utf-8",
+    )
+    nested_node = tmp_path / "apps" / "dashboard"
+    nested_node.mkdir(parents=True)
+    (nested_node / "package.json").write_text('{"scripts": {}}', encoding="utf-8")
+    (nested_node / "tsconfig.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(
+        language_validators.shutil, "which",
+        lambda name: f"/tools/{name}" if name in {"tsc", "ruff"} else None,
+    )
+
+    checks = language_validators.discover_language_commands(tmp_path)
+
+    assert checks == [
+        {"language": "typescript", "kind": "typecheck", "command": "tsc --noEmit"},
+        {"language": "typescript", "kind": "typecheck", "command": "tsc --noEmit", "working_directory": "apps/dashboard"},
+        {"language": "python", "kind": "lint", "command": "ruff check .", "working_directory": "services/api"},
+    ]
+
+
+def test_nested_workspace_discovery_skips_generated_and_symlink_directories(tmp_path: Path):
+    from kardecagent.project.workspaces import discover_project_workspaces
+
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    generated = tmp_path / "node_modules" / "fake"
+    generated.mkdir(parents=True)
+    (generated / "package.json").write_text("{}", encoding="utf-8")
+    real = tmp_path / "packages" / "real"
+    real.mkdir(parents=True)
+    (real / "Cargo.toml").write_text('[package]\\nname="real"\\n', encoding="utf-8")
+    outside = tmp_path.parent / (tmp_path.name + "-outside")
+    outside.mkdir()
+    (outside / "pyproject.toml").write_text('[project]\\nname="outside"\\n', encoding="utf-8")
+    link = tmp_path / "linked"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pass
+
+    workspaces = discover_project_workspaces(tmp_path)
+
+    assert [item["path"] for item in workspaces] == ["", "packages/real"]
