@@ -45,6 +45,7 @@ from .telemetry import extract_model_usage, process_metrics
 from .tools_schema import GIT_MUTATING_TOOLS, ToolCallError, parse_tool_call, tool_definitions, tool_instructions
 from .verification import evaluate_completion_evidence, summarize_check_results
 from .quality_intelligence import assess_validation_quality
+from .investigation_guard import find_reusable_investigation_result
 
 CHECK_KINDS = ("test", "typecheck", "lint", "build", "validate")
 RISK_RANK = {"normal": 0, "low_risk": 1, "sensitive": 2, "high_risk": 3}
@@ -1662,44 +1663,27 @@ class AgentExecutor:
                 state.transition(TaskStatus.COMPLETED, reason="Approved plan completed and verified.")
                 return state
 
-            investigation_tools = {"list_files", "read_file", "search_files", "search_web", "fetch_web_page", "git_status", "git_diff", "git_log", "run_checks"}
-            investigation_key = json.dumps(
-                {"tool": action.tool, "arguments": action.arguments},
-                sort_keys=True, ensure_ascii=False,
-            )
+            investigation_tools = {
+                "list_files", "read_file", "search_files", "search_code",
+                "search_web", "fetch_web_page", "git_status", "git_diff",
+                "git_log", "git_branches", "git_remotes", "run_checks",
+            }
+            investigation_key = self._action_signature(action)
             if action.tool in investigation_tools:
-                prior = [
-                    event for event in state.events
-                    if event.event_type == "investigation_action"
-                ]
-                previous_match = next(
-                    (index for index, event in enumerate(state.events)
-                     if event.event_type == "investigation_action"
-                     and event.data.get("key") == investigation_key),
-                    None,
+                prior_count = sum(
+                    event.event_type == "investigation_action"
+                    for event in state.events
                 )
                 mutation_tools = {
                     "write_file", "create_directory", "append_file",
                     "replace_in_file", "apply_patch", "run_command",
-                }
-                mutation_since_previous = (
-                    previous_match is not None
-                    and any(
-                        event.event_type == "tool_result"
-                        and event.data.get("tool") in mutation_tools
-                        for event in state.events[previous_match + 1:]
-                    )
+                } | GIT_MUTATING_TOOLS
+                repeated, previous_result = find_reusable_investigation_result(
+                    state.events,
+                    action_signature=investigation_key,
+                    mutation_tools=mutation_tools,
                 )
-                if previous_match is not None and not mutation_since_previous:
-                    previous_result = next(
-                        (
-                            event.data.get("result")
-                            for event in state.events[previous_match + 1:]
-                            if event.event_type == "tool_result"
-                            and event.data.get("tool") == action.tool
-                        ),
-                        None,
-                    )
+                if repeated:
                     state.record("investigation_blocked", "Repeated investigation action was blocked; cached evidence was reused.",
                                  tool=action.tool, key=investigation_key,
                                  plan_step=action.plan_step, cached_result_available=previous_result is not None)
@@ -1723,7 +1707,7 @@ class AgentExecutor:
                         }, ensure_ascii=False)},
                     ]
                     continue
-                if len(prior) >= self.settings.max_investigation_actions:
+                if prior_count >= self.settings.max_investigation_actions:
                     state.record("investigation_budget_exhausted", "Investigation action budget exhausted.",
                                  limit=self.settings.max_investigation_actions)
                     messages += [{"role": "assistant", "content": response.content},
@@ -1820,6 +1804,7 @@ class AgentExecutor:
                 if action.tool in investigation_tools:
                     state.record("investigation_action", "Read-only investigation action recorded.",
                                  tool=action.tool, key=investigation_key,
+                                 action_signature=investigation_key,
                                  plan_step=action.plan_step)
                 parsed_result = None
                 try:
