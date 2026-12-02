@@ -16,7 +16,7 @@ class ToolCall:
 
 TOOL_SCHEMAS = {
     "list_files": {"required": [], "types": {}, "optional": {"path": str, "limit": int}},
-    "read_file": {"required": ["path"], "types": {"path": str}, "optional": {}},
+    "read_file": {"required": ["path"], "types": {"path": str}, "optional": {"start_line": int, "end_line": int, "symbol": str}},
     "open_file": {"required": ["path"], "types": {"path": str}, "optional": {}},
     "search_files": {"required": ["query"], "types": {"query": str}, "optional": {"max_results": int}},
     "search_web": {"required": ["query"], "types": {"query": str}, "optional": {"max_results": int}},
