@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from dataclasses import replace
 import difflib
 import hashlib
 import json
@@ -15,6 +16,7 @@ from ..harness.registry import compose_system_prompt
 from ..project import detect_project, discover_command, project_inventory, scan_project, validate_project
 from ..project.post_edit_validation import validate_changed_files
 from ..project.impact_analysis import analyze_project_impact
+from ..project.planning_impact import analyze_plan_impact
 from ..project.language_validators import discover_language_commands
 from ..project.dependencies import discover_audit_command, summarize_audit
 from ..project.test_results import format_for_model, parse_test_result
@@ -575,6 +577,46 @@ class AgentExecutor:
             r"\b(?:apt|apt-get|dnf|yum)\s+install\b",
         )
         return any(re.search(pattern, command, re.IGNORECASE) for pattern in patterns)
+
+    @staticmethod
+    def _plan_mutation_scope_violations(root: Path, action, plan: ExecutionPlan) -> list[str]:
+        """Return file mutation targets not explicitly covered by the approved plan."""
+        file_mutations = {"write_file", "append_file", "replace_in_file", "apply_patch"}
+        if action.tool not in file_mutations:
+            return []
+        report = plan.impact_analysis or {}
+        approved = report.get("planned_paths", [])
+        if not isinstance(approved, list) or not approved:
+            return [
+                action.arguments.get("path", "<patch sem escopo explícito>")
+                if action.tool != "apply_patch" else "<patch sem escopo explícito>"
+            ]
+
+        fs = ProjectFilesystem(root)
+        approved_paths: set[str] = set()
+        for raw in approved:
+            if not isinstance(raw, str):
+                continue
+            try:
+                approved_paths.add(fs.safe_path(raw).relative_to(fs.root).as_posix())
+            except (OSError, ValueError):
+                continue
+
+        if action.tool == "apply_patch":
+            raw_targets = AgentExecutor._patch_paths(action.arguments.get("patch", ""))
+        else:
+            raw_targets = [action.arguments.get("path", "")]
+
+        violations: list[str] = []
+        for raw in raw_targets:
+            try:
+                normalized = fs.safe_path(raw).relative_to(fs.root).as_posix()
+            except (OSError, ValueError):
+                violations.append(str(raw))
+                continue
+            if normalized not in approved_paths and normalized not in violations:
+                violations.append(normalized)
+        return violations
 
     def _analyze_impact_for_action(self, root: Path, action) -> dict | None:
         """Collect pre-edit dependency evidence for explicit file mutations."""
@@ -1180,6 +1222,13 @@ class AgentExecutor:
                     continue
                 try:
                     proposed = parse_plan(json.dumps(action.arguments["plan"], ensure_ascii=False))
+                    proposed_impact = analyze_plan_impact(root, proposed)
+                    proposed = replace(proposed, impact_analysis=proposed_impact or {
+                        "available": False, "complete": False, "planned_paths": [],
+                        "proposed_files": [], "impacted_files": [],
+                        "diagnostics": [{"reason": "no_safe_plan_paths"}],
+                        "approval_scope_expanded": False,
+                    })
                     required = assess_security(task).level
                     if RISK_RANK[proposed.security_level] < RISK_RANK[required]:
                         raise PlanError("replacement plan security level cannot be lower than task-required level")
@@ -1652,6 +1701,32 @@ class AgentExecutor:
                         "error": "repeated_side_effect_blocked",
                         "tool": action.tool,
                         "instruction": "Do not repeat this identical side effect. Use the recorded result, inspect the outcome, or make a justified change before trying again.",
+                    }, ensure_ascii=False)},
+                ]
+                continue
+
+            scope_violations = self._plan_mutation_scope_violations(root, action, plan)
+            if scope_violations:
+                state.record(
+                    "plan_scope_expansion_required",
+                    "File mutation blocked because its target is not covered by the currently approved plan.",
+                    tool=action.tool,
+                    requested_paths=scope_violations[:20],
+                    approved_paths=(plan.impact_analysis or {}).get("planned_paths", [])[:20],
+                    approval_required=True,
+                )
+                messages += [
+                    {"role": "assistant", "content": response.content},
+                    {"role": "user", "content": json.dumps({
+                        "error": "plan_scope_expansion_required",
+                        "blocked_paths": scope_violations,
+                        "approved_paths": (plan.impact_analysis or {}).get("planned_paths", []),
+                        "instruction": (
+                            "Do not retry this mutation. The target is outside the explicitly approved file scope. "
+                            "Prepare a complete revised execution plan that names every intended file path in its summary "
+                            "or steps, then call request_plan_change. The revised plan will be shown to the user and "
+                            "requires a fresh explicit approval. Never add dependent files automatically."
+                        ),
                     }, ensure_ascii=False)},
                 ]
                 continue
