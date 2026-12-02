@@ -87,3 +87,30 @@ def test_missing_matching_investigation_is_not_blocked():
 
     assert repeated is False
     assert result is None
+
+
+def test_code_search_cannot_execute_outside_the_active_approved_step(tmp_path):
+    from kardecagent.agent.loop import AgentLoop
+    from kardecagent.agent.plan import ExecutionPlan
+    from kardecagent.agent.state import TaskState
+    from kardecagent.config import Settings
+    from kardecagent.llm.client import LLMResponse
+
+    class ScriptedLLM:
+        def chat(self, messages):
+            return LLMResponse(
+                '{"tool":"search_code","arguments":{"query":"target"},"plan_step":2}',
+                {},
+            )
+
+    loop = AgentLoop(ScriptedLLM(), Settings(max_iterations=1))
+    plan = ExecutionPlan("Search", ["Search for target code"], [], [], ["Relevant code identified"])
+    state = TaskState("search", str(tmp_path))
+
+    result = loop.execute_approved_plan(tmp_path, "search for target", plan, state)
+
+    assert any(event.event_type == "plan_scope_violation" for event in result.events)
+    assert not any(
+        event.event_type == "tool_result" and event.data.get("tool") == "search_code"
+        for event in result.events
+    )
