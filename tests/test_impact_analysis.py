@@ -152,3 +152,83 @@ def test_javascript_analyzer_supports_literal_dynamic_imports(tmp_path):
     result = analyze_javascript_impact(tmp_path, ["feature.ts"])
 
     assert result["impacted_files"][0]["path"] == "loader.ts"
+
+
+def test_project_dispatcher_combines_python_and_javascript(tmp_path):
+    from kardecagent.project.impact_analysis import analyze_project_impact
+
+    _write(tmp_path, "pkg/core.py", "VALUE = 1\\n")
+    _write(tmp_path, "pkg/service.py", "from pkg.core import VALUE\\n")
+    _write(tmp_path, "web/core.ts", "export const value = 1;")
+    _write(tmp_path, "web/view.ts", "import { value } from './core';")
+
+    result = analyze_project_impact(
+        tmp_path, ["pkg/core.py", "web/core.ts"]
+    )
+
+    assert result["available"] is True
+    assert result["complete"] is True
+    assert result["languages"] == ["javascript", "python"]
+    assert {item["path"] for item in result["impacted_files"]} == {
+        "pkg/service.py", "web/view.ts"
+    }
+    assert result["executed_project_code"] is False
+
+
+def test_project_dispatcher_reports_new_and_unsupported_files(tmp_path):
+    from kardecagent.project.impact_analysis import analyze_project_impact
+
+    _write(tmp_path, "existing.py", "VALUE = 1\\n")
+    result = analyze_project_impact(
+        tmp_path, ["existing.py", "new_file.ts", "notes.md"]
+    )
+
+    assert result["available"] is True
+    assert result["complete"] is False
+    assert result["summary"]["skipped_changed_files"] == 2
+    assert {item["reason"] for item in result["diagnostics"]} == {
+        "not_present_before_edit", "unsupported_language"
+    }
+
+
+def test_project_dispatcher_rejects_symlink_and_outside_paths(tmp_path):
+    from kardecagent.project.impact_analysis import analyze_project_impact
+
+    outside = tmp_path.parent / "outside.py"
+    outside.write_text("VALUE = 1\\n", encoding="utf-8")
+    (tmp_path / "linked.py").symlink_to(outside)
+
+    with pytest.raises(ValueError, match="outside"):
+        analyze_project_impact(tmp_path, ["../outside.py"])
+    with pytest.raises(ValueError, match="Symlink"):
+        analyze_project_impact(tmp_path, ["linked.py"])
+
+
+def test_executor_records_pre_edit_impact_evidence(tmp_path):
+    from types import SimpleNamespace
+
+    from kardecagent.agent.executor import AgentExecutor
+
+    _write(tmp_path, "core.py", "VALUE = 1\\n")
+    _write(tmp_path, "consumer.py", "import core\\n")
+    executor = AgentExecutor.__new__(AgentExecutor)
+    action = SimpleNamespace(
+        tool="write_file",
+        arguments={"path": "core.py", "content": "VALUE = 2\\n"},
+    )
+
+    report = executor._analyze_impact_for_action(tmp_path, action)
+
+    assert report["available"] is True
+    assert report["impacted_files"][0]["path"] == "consumer.py"
+    assert report["executed_project_code"] is False
+
+
+def test_executor_skips_non_file_mutations_for_impact_analysis(tmp_path):
+    from types import SimpleNamespace
+
+    from kardecagent.agent.executor import AgentExecutor
+
+    executor = AgentExecutor.__new__(AgentExecutor)
+    action = SimpleNamespace(tool="create_directory", arguments={"path": "new"})
+    assert executor._analyze_impact_for_action(tmp_path, action) is None
