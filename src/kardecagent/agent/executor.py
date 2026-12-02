@@ -935,6 +935,27 @@ class AgentExecutor:
         persistence_callback: Callable[[TaskState, ExecutionPlan], None] | None = None,
         resume_step: int = 1,
     ) -> TaskState:
+        # Persisted plans created before explicit file-scope metadata are
+        # re-evaluated from their approved text; missing/unsafe targets remain
+        # fail-closed at the mutation boundary.
+        if not isinstance(plan.impact_analysis, dict) or "planned_paths" not in plan.impact_analysis:
+            try:
+                plan = replace(plan, impact_analysis=analyze_plan_impact(root, plan))
+            except Exception as exc:
+                plan = replace(plan, impact_analysis={
+                    "available": False,
+                    "complete": False,
+                    "planned_paths": [],
+                    "proposed_files": [],
+                    "impacted_files": [],
+                    "diagnostics": [{"reason": type(exc).__name__}],
+                    "approval_scope_expanded": False,
+                })
+            state.record(
+                "plan_file_scope_initialized",
+                "Explicit file mutation scope was derived from the approved plan before execution.",
+                planned_paths=(plan.impact_analysis or {}).get("planned_paths", []),
+            )
         tracker = PlanTracker.resume_from(plan, resume_step)
 
         def active_step_number() -> int | None:
