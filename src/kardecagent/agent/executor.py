@@ -581,7 +581,7 @@ class AgentExecutor:
     @staticmethod
     def _plan_mutation_scope_violations(root: Path, action, plan: ExecutionPlan) -> list[str]:
         """Return file mutation targets not explicitly covered by the approved plan."""
-        file_mutations = {"write_file", "append_file", "replace_in_file", "apply_patch"}
+        file_mutations = {"write_file", "append_file", "replace_in_file", "apply_patch", "create_directory"}
         if action.tool not in file_mutations:
             return []
         report = plan.impact_analysis or {}
@@ -614,7 +614,11 @@ class AgentExecutor:
             except (OSError, ValueError):
                 violations.append(str(raw))
                 continue
-            if normalized not in approved_paths and normalized not in violations:
+            is_approved_directory = (
+                action.tool == "create_directory"
+                and any(path.startswith(normalized.rstrip("/") + "/") for path in approved_paths)
+            )
+            if normalized not in approved_paths and not is_approved_directory and normalized not in violations:
                 violations.append(normalized)
         return violations
 
@@ -1781,7 +1785,19 @@ class AgentExecutor:
             state.record("tool_started", f"Starting {action.tool}.", tool=action.tool,
                          plan_step=action.plan_step, details=safe_action_details)
             try:
-                result = self._execute_tool(root, action, allowed_scope, state, (context or {}).get("subtask", {}).get("id"))
+                execution_scope = allowed_scope
+                if action.tool == "run_command":
+                    approved_paths = (plan.impact_analysis or {}).get("planned_paths", [])
+                    approved_paths = [
+                        path for path in approved_paths
+                        if isinstance(path, str)
+                        and (allowed_scope is None or self._scope_allows(root, path, allowed_scope))
+                    ]
+                    # An explicit sentinel makes run_command's workspace snapshot
+                    # reject and roll back every tracked mutation when the plan
+                    # contains no writable file targets.
+                    execution_scope = tuple(approved_paths) or ("__no_file_mutations_allowed__",)
+                result = self._execute_tool(root, action, execution_scope, state, (context or {}).get("subtask", {}).get("id"))
                 if action.tool in investigation_tools:
                     state.record("investigation_action", "Read-only investigation action recorded.",
                                  tool=action.tool, key=investigation_key,
