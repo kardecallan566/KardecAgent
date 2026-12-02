@@ -685,7 +685,7 @@ class AgentExecutor:
             return json.dumps(search_code(
                 root,
                 args["query"],
-                max_results=args.get("max_results", 12),
+                max_results=args.get("max_results", 5),
                 paths=args.get("paths"),
             ), ensure_ascii=False)
         if action.tool == "search_web":
