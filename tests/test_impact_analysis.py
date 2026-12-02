@@ -87,3 +87,68 @@ def test_does_not_follow_symlink_directories(tmp_path):
 
     assert all(not item["path"].startswith("linked/") for item in result["impacted_files"])
     assert result["files_scanned"] == 2
+
+
+def test_javascript_analyzer_finds_direct_and_transitive_imports(tmp_path):
+    from kardecagent.project.impact_analysis import analyze_javascript_impact
+
+    _write(tmp_path, "src/core.ts", "export const value = 1;")
+    _write(tmp_path, "src/service.ts", "import { value } from './core';")
+    _write(tmp_path, "src/view.tsx", "export { value } from './service';")
+    _write(tmp_path, "src/unused.ts", "export const unused = true;")
+
+    result = analyze_javascript_impact(tmp_path, ["src/core.ts"])
+
+    assert [(item["path"], item["depth"]) for item in result["impacted_files"]] == [
+        ("src/service.ts", 1), ("src/view.tsx", 2)
+    ]
+    assert result["summary"]["total"] == 2
+
+
+def test_javascript_analyzer_resolves_index_and_commonjs_imports(tmp_path):
+    from kardecagent.project.impact_analysis import analyze_javascript_impact
+
+    _write(tmp_path, "lib/index.js", "module.exports = {};")
+    _write(tmp_path, "app.cjs", "const lib = require('./lib');")
+
+    result = analyze_javascript_impact(tmp_path, ["lib/index.js"])
+
+    assert result["impacted_files"][0]["path"] == "app.cjs"
+
+
+def test_javascript_analyzer_handles_cycles_and_ignores_external_packages(tmp_path):
+    from kardecagent.project.impact_analysis import analyze_javascript_impact
+
+    _write(tmp_path, "a.js", "import './b.js'; import 'react';")
+    _write(tmp_path, "b.js", "import './a.js';")
+    _write(tmp_path, "c.js", "import './b.js';")
+
+    result = analyze_javascript_impact(tmp_path, ["a.js"])
+
+    assert [item["path"] for item in result["impacted_files"]] == ["b.js", "c.js"]
+    assert result["executed_project_code"] is False
+
+
+def test_javascript_analyzer_rejects_symlinks_and_outside_paths(tmp_path):
+    from kardecagent.project.impact_analysis import analyze_javascript_impact
+
+    _write(tmp_path, "inside.ts")
+    outside = tmp_path.parent / "outside.ts"
+    outside.write_text("", encoding="utf-8")
+    (tmp_path / "linked.ts").symlink_to(outside)
+
+    with pytest.raises(ValueError, match="outside"):
+        analyze_javascript_impact(tmp_path, ["../outside.ts"])
+    with pytest.raises(ValueError, match="Symlink"):
+        analyze_javascript_impact(tmp_path, ["linked.ts"])
+
+
+def test_javascript_analyzer_supports_literal_dynamic_imports(tmp_path):
+    from kardecagent.project.impact_analysis import analyze_javascript_impact
+
+    _write(tmp_path, "feature.ts", "export const enabled = true;")
+    _write(tmp_path, "loader.ts", "const feature = import('./feature');")
+
+    result = analyze_javascript_impact(tmp_path, ["feature.ts"])
+
+    assert result["impacted_files"][0]["path"] == "loader.ts"
