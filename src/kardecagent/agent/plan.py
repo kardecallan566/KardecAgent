@@ -50,6 +50,12 @@ class ExecutionPlan:
                 f"dependentes diretos: {summary.get('direct', 0)} · "
                 f"transitivos: {summary.get('transitive', 0)}"
             )
+            lines.append(
+                "Cobertura: " + (
+                    "completa" if report.get("complete") else
+                    "parcial" if report.get("available") else "indisponível"
+                )
+            )
             lines.append("A análise é somente leitura; dependentes NÃO estão autorizados para edição.")
             for item in report.get("impacted_files", [])[:30]:
                 chain = " → ".join(item.get("dependency_chain", []))
@@ -59,7 +65,9 @@ class ExecutionPlan:
                     + (f" · cadeia: {chain}" if chain else "")
                 )
             if report.get("diagnostics"):
-                lines.append(f"Diagnósticos: {len(report['diagnostics'])}; cobertura possivelmente parcial.")
+                lines.append(f"Diagnósticos exibidos: {len(report['diagnostics'])}; cobertura possivelmente parcial.")
+            if report.get("impacted_files_truncated") or report.get("diagnostics_truncated"):
+                lines.append("A lista de evidências foi limitada para manter a aprovação compacta.")
             if report.get("file_scan_truncated") or report.get("candidate_files_truncated"):
                 lines.append("Aviso: limite de análise atingido; o grafo pode estar incompleto.")
             lines.append(
