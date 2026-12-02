@@ -14,6 +14,7 @@ from ..harness import load_registry
 from ..harness.registry import compose_system_prompt
 from ..project import detect_project, discover_command, project_inventory, scan_project, validate_project
 from ..project.post_edit_validation import validate_changed_files
+from ..project.impact_analysis import analyze_project_impact
 from ..project.language_validators import discover_language_commands
 from ..project.dependencies import discover_audit_command, summarize_audit
 from ..project.test_results import format_for_model, parse_test_result
@@ -574,6 +575,36 @@ class AgentExecutor:
             r"\b(?:apt|apt-get|dnf|yum)\s+install\b",
         )
         return any(re.search(pattern, command, re.IGNORECASE) for pattern in patterns)
+
+    def _analyze_impact_for_action(self, root: Path, action) -> dict | None:
+        """Collect pre-edit dependency evidence for explicit file mutations."""
+        if action.tool not in {"write_file", "append_file", "replace_in_file", "apply_patch"}:
+            return None
+        try:
+            if action.tool == "apply_patch":
+                paths = self._patch_paths(action.arguments["patch"])
+            else:
+                paths = [action.arguments["path"]]
+            if not paths:
+                return None
+            return analyze_project_impact(root, paths)
+        except Exception as exc:
+            # Impact analysis is advisory. A malformed/incomplete report must
+            # never silently grant permissions or prevent an approved edit.
+            return {
+                "available": False,
+                "complete": False,
+                "read_only": True,
+                "executed_project_code": False,
+                "changed_files": [],
+                "impacted_files": [],
+                "summary": {"direct": 0, "transitive": 0, "total": 0, "diagnostics": 1},
+                "diagnostics": [{
+                    "reason": "analysis_failed",
+                    "error_type": type(exc).__name__,
+                }],
+                "limitations": ["Impact analysis failed; the authorized mutation was not blocked."],
+            }
 
     def _execute_tool(self, root: Path, action, scope: tuple[str, ...] | None, state: TaskState | None = None, subtask_id: str | None = None) -> str:
         args = action.arguments
@@ -1625,6 +1656,21 @@ class AgentExecutor:
                 ]
                 continue
 
+            impact_analysis_report = self._analyze_impact_for_action(root, action)
+            if impact_analysis_report is not None:
+                report_for_state = dict(impact_analysis_report)
+                report_for_state["impacted_files"] = impact_analysis_report.get("impacted_files", [])[:100]
+                report_for_state["impacted_files_truncated"] = (
+                    len(impact_analysis_report.get("impacted_files", [])) > 100
+                )
+                state.record(
+                    "impact_analysis",
+                    "Static dependency impact was analyzed before the file mutation.",
+                    tool=action.tool,
+                    plan_step=action.plan_step,
+                    report=report_for_state,
+                )
+
             safe_action_details = {
                 key: action.arguments[key]
                 for key in ("path", "branch", "base", "remote", "number", "title", "kind", "message", "paths", "prune", "set_upstream", "draft", "method")
@@ -1684,6 +1730,7 @@ class AgentExecutor:
                                      "number": tracker.current_step,
                                      "description": active_step_description(),
                                  },
+                                 "impact_analysis": impact_analysis_report,
                                  "instruction": next_instruction,
                              }, ensure_ascii=False)}]
             except Exception as exc:
