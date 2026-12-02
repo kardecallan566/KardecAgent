@@ -33,3 +33,19 @@ import relationships, not a guarantee that every runtime impact has been found.
 The primitive is not yet wired to automatic edit approval or the Studio UI. A
 subsequent integration should display the report before coordinated edits and
 preserve explicit user approval for high-impact operations.
+
+
+## JavaScript and TypeScript
+
+The analyzer also exposes
+`kardecagent.project.impact_analysis.analyze_javascript_impact(project_root, changed_paths)`.
+It scans `.js`, `.jsx`, `.ts`, `.tsx`, `.mjs`, `.cjs`, `.mts` and
+`.cts` files and recognizes static relative imports, re-exports, CommonJS
+`require()` and literal dynamic `import()`. Extensionless imports and common
+`index.*` resolution are supported.
+
+Bare package imports, TypeScript path aliases, computed dynamic imports and
+runtime-generated references are intentionally not guessed. This lightweight
+parser is lexical rather than a full JavaScript/TypeScript compiler, so complex
+syntax should be treated as potentially incomplete evidence. As with Python,
+the analyzer is read-only, bounded, and restricted to the supplied root.
