@@ -1309,7 +1309,7 @@ class AgentExecutor:
                     persistence_callback(state, plan)
                 continue
 
-            if action.tool in {"list_files", "read_file", "search_files", "write_file", "create_directory", "append_file", "replace_in_file", "apply_patch", "run_command", "run_checks", "open_file", "complete_step"} | GIT_MUTATING_TOOLS:
+            if action.tool in {"list_files", "read_file", "search_files", "search_code", "write_file", "create_directory", "append_file", "replace_in_file", "apply_patch", "run_command", "run_checks", "open_file", "complete_step"} | GIT_MUTATING_TOOLS:
                 if (tracker.completed and not verification_repair_mode) or action.plan_step != tracker.current_step:
                     state.record("plan_scope_violation", "Action rejected: outside active approved plan step.",
                                  tool=action.tool, requested_step=action.plan_step,
@@ -1830,10 +1830,10 @@ class AgentExecutor:
                     no_progress_count = 0
                 next_instruction = (
                     "Continue ONLY with the active_step shown here. For every plan action, including "
-                    "list_files, read_file and search_files, plan_step must exactly equal active_step.number. "
+                    "list_files, read_file, search_files and search_code, plan_step must exactly equal active_step.number. "
                     "Complete the active step with evidence before starting the next one."
                 )
-                if action.tool in {"read_file", "list_files", "search_files"}:
+                if action.tool in {"read_file", "list_files", "search_files", "search_code"}:
                     next_instruction = (
                         "The inspection succeeded and its actual result is included above. Do not repeat "
                         "the same inspection. Analyze the returned evidence. If the active step is to read, "
