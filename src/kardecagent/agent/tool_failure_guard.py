@@ -17,6 +17,8 @@ _MUTATION_TOOLS = frozenset({
     "git_checkout",
     "git_commit",
     "git_merge",
+    "git_create_pr",
+    "git_merge_pr",
 })
 
 
