@@ -134,3 +134,92 @@ def test_capability_escalation_does_not_switch_without_approval():
     assert switched is False
     assert request is not None
     assert client.model == "primary"
+
+
+
+def test_ollama_adapter_satisfies_normalized_chat_contract(monkeypatch):
+    from kardecagent.llm.ollama import OllamaClient
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"message": {"role": "assistant", "content": "ollama-ok"}}
+
+    client = OllamaClient(model="fixture-model")
+    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+        "effective_output_reserve": 128,
+        "output_reserve": 128,
+        "context_window": None,
+        "prompt_tokens": 12,
+        "working_limit": 512,
+        "safety_margin": 10,
+    }))
+    monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", lambda *args, **kwargs: FakeResponse())
+
+    response = client.chat([{"role": "user", "content": "hello"}])
+
+    assert response.content == "ollama-ok"
+    assert validate_chat_response(response, provider="ollama", model=client.model) is response
+
+
+def test_openai_compatible_adapter_satisfies_normalized_chat_contract(monkeypatch):
+    from kardecagent.llm.client import LocalLLMClient
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"role": "assistant", "content": "compatible-ok"}}]}
+
+    client = LocalLLMClient("http://localhost:1234/v1", "fixture-model")
+    monkeypatch.setattr("kardecagent.llm.client.httpx.post", lambda *args, **kwargs: FakeResponse())
+
+    response = client.chat([{"role": "user", "content": "hello"}])
+
+    assert response.content == "compatible-ok"
+    assert validate_chat_response(
+        response, provider="openai-compatible", model=client.model
+    ) is response
+
+
+def test_openai_compatible_native_tool_call_is_normalized_to_contract_json(monkeypatch):
+    import json
+
+    from kardecagent.llm.client import LocalLLMClient
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{
+                "message": {
+                    "tool_calls": [{
+                        "function": {
+                            "name": "read_file",
+                            "arguments": '{"path":"README.md","plan_step":2}',
+                        }
+                    }]
+                }
+            }]}
+
+    client = LocalLLMClient("http://localhost:1234/v1", "fixture-model")
+    monkeypatch.setattr("kardecagent.llm.client.httpx.post", lambda *args, **kwargs: FakeResponse())
+
+    response = client.chat_with_tools(
+        [{"role": "user", "content": "read README"}],
+        [{"type": "function", "function": {"name": "read_file"}}],
+    )
+    payload = json.loads(response.content)
+
+    assert payload == {
+        "tool": "read_file",
+        "arguments": {"path": "README.md"},
+        "plan_step": 2,
+    }
+    assert validate_chat_response(
+        response, provider="openai-compatible", model=client.model
+    ) is response
