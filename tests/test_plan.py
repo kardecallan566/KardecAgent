@@ -419,3 +419,60 @@ def test_batch_write_files_plan_rejects_duplicate_paths():
     }
     with pytest.raises(PlanError, match="unsupported values"):
         parse_plan(json.dumps(payload))
+
+
+
+def test_batch_write_files_plan_accepts_one_approval_gated_replacement():
+    import hashlib
+    import json
+
+    original = 'a = 5+5\nprint(a)\n'
+    replacement = 'def calcular(a, b):\n    return a + b\n'
+    payload = {
+        "summary": "Replace loucura.py with a calculator",
+        "steps": ["Inspect loucura.py", "Replace the complete file and read it back"],
+        "validation": ["Compile loucura.py", "Read back exact content"],
+        "completion_criteria": ["The file contains the approved calculator"],
+        "deterministic_operation": {
+            "kind": "batch_write_files",
+            "files": [{
+                "path": "loucura.py",
+                "original_content": original,
+                "content": replacement,
+                "expected_sha256": hashlib.sha256(original.encode("utf-8")).hexdigest(),
+            }],
+        },
+    }
+
+    plan = parse_plan(json.dumps(payload, ensure_ascii=False))
+
+    assert plan.deterministic_operation["kind"] == "batch_write_files"
+    assert len(plan.deterministic_operation["files"]) == 1
+    preview = plan.format_for_review()
+    assert "-a = 5+5" in preview
+    assert "+def calcular(a, b):" in preview
+
+
+def test_batch_write_files_plan_rejects_one_file_with_incorrect_fingerprint():
+    import json
+
+    payload = {
+        "summary": "Replace one file",
+        "steps": ["Inspect", "Replace"],
+        "validation": ["Read back"],
+        "completion_criteria": ["File is replaced"],
+        "deterministic_operation": {
+            "kind": "batch_write_files",
+            "files": [{
+                "path": "loucura.py",
+                "original_content": "old\n",
+                "content": "new\n",
+                "expected_sha256": "0" * 64,
+            }],
+        },
+    }
+
+    with pytest.raises(PlanError, match="unsupported values"):
+        parse_plan(json.dumps(payload))
+
+
