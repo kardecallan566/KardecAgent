@@ -666,6 +666,59 @@ def test_calculator_replacement_plan_is_deterministic_and_keeps_approval_gate(tm
     )
 
 
+def test_followup_put_this_code_in_file_reuses_previous_assistant_python_block_without_model(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = 'a = 5+5\\nprint(a)\\n'
+    target.write_text(original, encoding="utf-8")
+    approved_code = (
+        "def soma(a, b):\\n"
+        "    return a + b\\n\\n"
+        "def subtracao(a, b):\\n"
+        "    return a - b\\n\\n"
+        "def multiplicacao(a, b):\\n"
+        "    return a * b\\n\\n"
+        "def divisao(a, b):\\n"
+        "    if b == 0:\\n"
+        "        raise ZeroDivisionError('divisao por zero')\\n"
+        "    return a / b\\n\\n"
+        "if __name__ == '__main__':\\n"
+        "    print(soma(5, 5))\\n"
+    )
+    history = [
+        {"role": "user", "content": "quero saber o que tem dentro do arquivo loucura.py"},
+        {"role": "assistant", "content": "O arquivo contém duas linhas."},
+        {"role": "assistant", "content": "Aqui está o código solicitado:\\n\\n```python\\n" + approved_code.rstrip() + "\\n```"},
+    ]
+    task = "certo agora coloque esse codigo dentro do arquivo loucura.py"
+
+    class NoModel:
+        model = "qwen2.5-coder:3b"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise AssertionError("copying an explicit prior code block must not call the model")
+
+    approvals = []
+    loop = AgentLoop(NoModel(), Settings(max_iterations=1))
+    state = loop.run(
+        tmp_path, task, conversation_history=history,
+        approval_callback=lambda plan: approvals.append(plan.format_for_review()) or True,
+    )
+
+    assert state.status is TaskStatus.COMPLETED, [
+        (event.event_type, event.message, event.data) for event in state.events[-12:]
+    ]
+    assert len(approvals) == 1
+    assert "def soma(a, b):" in approvals[0]
+    assert "def divisao(a, b):" in approvals[0]
+    assert target.read_text(encoding="utf-8") == approved_code
+    completed = next(
+        event for event in state.events
+        if event.event_type == "file_transaction_completed"
+    )
+    assert completed.data["readback_verified"] is True
+    assert completed.data["model_inference_used"] is False
+
+
 def test_calculator_replacement_executes_only_after_approval_and_verifies_readback(tmp_path: Path):
     target = tmp_path / "loucura.py"
     original = 'a = 5+5\nprint(a)\nprint("kardec")\n'
