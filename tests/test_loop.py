@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from kardecagent.agent.loop import AgentLoop, _deterministic_literal_append_operation, _deterministic_literal_remove_operation, _deterministic_python_symbol_remove_operation, _deterministic_python_symbol_replace_operation, _deterministic_python_symbol_insert_operation, _deterministic_simple_file_plan, _validate_specialist_reassignment
+from kardecagent.agent.loop import AgentLoop, _deterministic_literal_append_operation, _deterministic_literal_remove_operation, _deterministic_python_symbol_remove_operation, _deterministic_python_symbol_replace_operation, _deterministic_python_symbol_insert_operation, _deterministic_calculator_file_replacement_operation, _deterministic_simple_file_plan, _validate_specialist_reassignment
 from kardecagent.agent.plan import ExecutionPlan, PlanTracker, parse_plan
 from kardecagent.agent.recovery import RecoveryResult
 from kardecagent.agent.state import TaskState, TaskStatus
@@ -610,6 +610,122 @@ def test_deterministic_plan_fallback_handles_single_file_edit():
     assert "loucura.py" in plan.summary
     assert plan.steps[0].startswith("Inspecionar")
     assert plan.steps[1].startswith("Aplicar a alteração")
+
+
+def test_calculator_replacement_prepares_exact_single_file_snapshot_for_typoed_request(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = 'a = 5+5\nprint(a)\nprint("kardec")\n'
+    target.write_text(original, encoding="utf-8")
+    task = "excelente vamos subistutir todos esses conteudo por uma calculadora simples em python"
+    history = [
+        {"role": "user", "content": "oque tem dentro do arquivo loucura.py?"},
+        {"role": "assistant", "content": "O arquivo contém três linhas."},
+    ]
+
+    plan = _deterministic_simple_file_plan(task, history)
+    assert plan is not None
+    operation = _deterministic_calculator_file_replacement_operation(
+        tmp_path, task, "loucura.py"
+    )
+    assert operation is not None
+    assert operation["kind"] == "batch_write_files"
+    assert len(operation["files"]) == 1
+    assert operation["files"][0]["original_content"] == original
+    assert operation["files"][0]["expected_sha256"]
+    assert "def calcular(" in operation["files"][0]["content"]
+    assert "ZeroDivisionError" in operation["files"][0]["content"]
+    assert 'print("kardec")' not in operation["files"][0]["content"]
+
+
+def test_calculator_replacement_plan_is_deterministic_and_keeps_approval_gate(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = "a = 5+5\nprint(a)\n"
+    target.write_text(original, encoding="utf-8")
+    task = "vamos subistutir todos esses conteudo por uma calculadora simples em python"
+    history = [{"role": "user", "content": "oque tem dentro do arquivo loucura.py?"}]
+
+    class NoModelPlanning:
+        model = "lfm3:latest"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise AssertionError("a bounded calculator replacement must not call the model")
+
+    loop = AgentLoop(NoModelPlanning(), Settings(max_iterations=2))
+    state = TaskState(task, str(tmp_path))
+    plan = loop._create_plan(tmp_path, task, state, conversation_history=history)
+
+    assert plan is not None
+    assert plan.deterministic_operation["kind"] == "batch_write_files"
+    assert "Substituir todo o conteúdo de loucura.py" in plan.summary
+    assert "print(a)" in plan.format_for_review()
+    assert "def calcular(" in plan.format_for_review()
+    assert any(
+        event.event_type == "plan_fallback_created"
+        and event.data.get("requires_user_approval") is True
+        for event in state.events
+    )
+
+
+def test_calculator_replacement_executes_only_after_approval_and_verifies_readback(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = 'a = 5+5\nprint(a)\nprint("kardec")\n'
+    target.write_text(original, encoding="utf-8")
+    task = "vamos subistutir todos esses conteudo por uma calculadora simples em python"
+    history = [{"role": "user", "content": "oque tem dentro do arquivo loucura.py?"}]
+
+    class NoModelExecution:
+        model = "lfm3:latest"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise AssertionError("deterministic one-file execution must not call the model")
+
+    approvals = []
+    loop = AgentLoop(NoModelExecution(), Settings(max_iterations=2))
+    state = loop.run(
+        tmp_path,
+        task,
+        conversation_history=history,
+        approval_callback=lambda plan: approvals.append(plan.format_for_review()) or True,
+    )
+
+    assert state.status is TaskStatus.COMPLETED, [
+        (event.event_type, event.message, event.data) for event in state.events[-12:]
+    ]
+    assert len(approvals) == 1
+    assert "print(a)" in approvals[0]
+    final_content = target.read_text(encoding="utf-8")
+    assert "def calcular(" in final_content
+    assert 'if operacao == "/":' in final_content
+    assert "ZeroDivisionError" in final_content
+    assert 'print("kardec")' not in final_content
+    transaction = next(
+        event for event in state.events
+        if event.event_type == "file_transaction_completed"
+    )
+    assert transaction.data["readback_verified"] is True
+    assert transaction.data["model_inference_used"] is False
+
+
+def test_calculator_replacement_rejected_by_user_does_not_modify_file(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = "a = 5+5\nprint(a)\n"
+    target.write_text(original, encoding="utf-8")
+    task = "vamos subistutir todos esses conteudo por uma calculadora simples em python"
+    history = [{"role": "user", "content": "oque tem dentro do arquivo loucura.py?"}]
+
+    class NoModelPlanning:
+        model = "lfm3:latest"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise AssertionError("planning must be deterministic")
+
+    state = AgentLoop(NoModelPlanning(), Settings(max_iterations=2)).run(
+        tmp_path, task, conversation_history=history,
+        approval_callback=lambda _plan: False,
+    )
+    assert state.status is TaskStatus.FAILED
+    assert target.read_text(encoding="utf-8") == original
+    assert not any(event.event_type == "file_transaction_started" for event in state.events)
 
 
 def test_deterministic_plan_fallback_rejects_general_or_multi_file_requests():
