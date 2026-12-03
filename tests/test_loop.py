@@ -763,10 +763,10 @@ def test_followup_code_recovery_rejects_multiple_blocks_in_latest_assistant_turn
 
 def test_referenced_code_write_fails_closed_when_latest_reply_has_no_valid_block(tmp_path: Path):
     target = tmp_path / "loucura.py"
-    original = "old = True\\n"
+    original = "old = True\n"
     target.write_text(original, encoding="utf-8")
     history = [
-        {"role": "assistant", "content": "Código anterior:\\n```python\\nold_code = True\\n```"},
+        {"role": "assistant", "content": "Código anterior:\n```python\nold_code = True\n```"},
         {"role": "user", "content": "revise o código"},
         {"role": "assistant", "content": "Encontrei um problema, preciso de mais contexto."},
     ]
