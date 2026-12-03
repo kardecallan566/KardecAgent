@@ -1877,6 +1877,16 @@ class AgentExecutor:
                              }, ensure_ascii=False)}]
             except Exception as exc:
                 failure_assessment = assess_tool_failure(exc, tool=action.tool)
+                if failure_assessment.category == "permission":
+                    state.record(
+                        "retry_decision",
+                        "Retry denied because the tool failure is a permission or approved-scope violation.",
+                        tool=action.tool,
+                        allowed=False,
+                        reason=failure_assessment.category,
+                        strategy=failure_assessment.strategy,
+                        requires_user_approval=True,
+                    )
                 state.record("tool_error", f"{action.tool} failed: {exc}",
                              tool=action.tool, error=str(exc),
                              action_signature=action_signature,
