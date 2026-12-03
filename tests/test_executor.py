@@ -463,6 +463,7 @@ def test_executor_stops_repeated_future_step_actions_instead_of_burning_iteratio
     assert result.status is TaskStatus.FAILED
     assert not (tmp_path / "teste.py").exists()
     assert sum(event.event_type == "iteration_started" for event in result.events) == 3
+    assert any(event.event_type == "repeated_future_step_action_blocked" for event in result.events)
     stalled = next(event for event in result.events if event.event_type == "plan_execution_stalled")
     assert stalled.data["active_step"] == 1
     assert stalled.data["consecutive_no_progress"] == 3

@@ -1336,10 +1336,31 @@ class AgentExecutor:
 
             if action.tool in {"list_files", "read_file", "search_files", "search_code", "write_file", "create_directory", "append_file", "replace_in_file", "apply_patch", "run_command", "run_checks", "open_file", "complete_step"} | GIT_MUTATING_TOOLS:
                 if (tracker.completed and not verification_repair_mode) or action.plan_step != tracker.current_step:
+                    future_action_signature = self._action_signature(action)
+                    repeated_future_action = any(
+                        event.event_type == "plan_scope_violation"
+                        and (event.data or {}).get("action_signature") == future_action_signature
+                        for event in state.events
+                    )
+                    if repeated_future_action:
+                        state.record(
+                            "repeated_future_step_action_blocked",
+                            "An identical action for a non-active plan step was blocked after its first rejection.",
+                            tool=action.tool,
+                            requested_step=action.plan_step,
+                            active_step=active_step_number(),
+                            action_signature=future_action_signature,
+                        )
+                        return stop_stalled_execution(
+                            "The model repeated an action for a future plan step instead of completing the active step.",
+                            tool=action.tool,
+                            requested_step=action.plan_step,
+                        )
                     state.record("plan_scope_violation", "Action rejected: outside active approved plan step.",
                                  tool=action.tool, requested_step=action.plan_step,
                                  active_step=active_step_number(),
-                                 active_step_description=active_step_description())
+                                 active_step_description=active_step_description(),
+                                 action_signature=future_action_signature)
                     if register_no_progress("model attempted an action for a different plan step",
                                             tool=action.tool, requested_step=action.plan_step):
                         return stop_stalled_execution("The model repeatedly skipped the active plan step.",
