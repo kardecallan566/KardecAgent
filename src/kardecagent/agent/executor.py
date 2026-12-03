@@ -121,7 +121,7 @@ class AgentExecutor:
     def _check_scope(self, root: Path, paths: list[str], scope: tuple[str, ...] | None) -> None:
         for path in paths:
             if not self._scope_allows(root, path, scope):
-                raise PermissionError(f"subtask scope violation: {path}")
+                raise ValueError(f"subtask scope violation: {path}")
 
     def _run_check(self, root: Path, kind: str) -> dict:
         if kind == "security":
@@ -523,25 +523,32 @@ class AgentExecutor:
         current = fs.file_fingerprint(relative_path)["sha256"] if target.is_file() else None
         if state is None:
             return current
+        saw_unfingerprinted_read = False
         for event in reversed(state.events):
-            if event.event_type != "tool_result":
-                continue
             data = event.data or {}
             if data.get("path") != relative_path:
                 continue
+            if event.event_type == "file_read_fingerprint":
+                fingerprint = data.get("sha256")
+                if isinstance(fingerprint, str) and len(fingerprint) == 64:
+                    return fingerprint
+            if event.event_type != "tool_result":
+                continue
             if data.get("tool") == "read_file":
-                # The model-facing read result may be an outline or clipped range.
-                # Only a raw on-disk fingerprint is a valid concurrency precondition.
+                # Prefer a raw disk fingerprint; the model-facing result may be clipped.
                 fingerprint = data.get("file_sha256")
                 if isinstance(fingerprint, str) and len(fingerprint) == 64:
                     return fingerprint
-                # Legacy journals lack raw fingerprints; fail closed for existing
-                # files rather than treating transformed context as file bytes.
-                return None if target.is_file() else current
+                saw_unfingerprinted_read = True
+                continue
             if data.get("tool") in {
                 "write_file", "append_file", "replace_in_file", "apply_patch"
             }:
                 return current
+        # Old journals cannot prove which bytes were inspected. Never silently
+        # replace an existing file based on transformed or missing read evidence.
+        if saw_unfingerprinted_read and target.is_file():
+            return None
         return current
 
     @staticmethod
@@ -673,6 +680,18 @@ class AgentExecutor:
         if action.tool == "read_file":
             relative = fs.safe_path(args["path"]).relative_to(root).as_posix()
             content = fs.read_file(relative)
+            if state is not None:
+                try:
+                    raw_fingerprint = fs.file_fingerprint(relative)["sha256"]
+                except (OSError, ValueError):
+                    raw_fingerprint = None
+                if isinstance(raw_fingerprint, str):
+                    state.record(
+                        "file_read_fingerprint",
+                        "Raw on-disk SHA-256 captured before optimizing file context for the model.",
+                        path=relative,
+                        sha256=raw_fingerprint,
+                    )
             return FileContextOptimizer.read(
                 relative,
                 content,
