@@ -143,7 +143,16 @@ def search_code(
             identifier_boost = 1.5 if any(
                 term in lowered and len(term) >= 4 for term in overlap
             ) else 0.0
-            score = matched_weight + phrase_boost + identifier_boost + path_boost
+            # Prefer a symbol declaration when it is as relevant as a usage
+            # line: the declaration gives the agent a stable navigation anchor.
+            declaration_boost = 2.0 if re.match(
+                r"^\\s*(?:class|def|async\\s+def|export\\s+(?:class|function))\\b",
+                line,
+            ) else 0.0
+            score = (
+                matched_weight + phrase_boost + identifier_boost
+                + path_boost + declaration_boost
+            )
             line_hits.append((score, number))
 
         if not line_hits:
