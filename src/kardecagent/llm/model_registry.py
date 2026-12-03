@@ -22,7 +22,7 @@ class ModelRequirements:
     def __post_init__(self) -> None:
         for name in ("tool_calling", "vision", "embeddings", "structured_output"):
             value = getattr(self, name)
-            if value not in (None, True, False):
+            if value is not None and not isinstance(value, bool):
                 raise ValueError(f"{name} must be true, false, or None")
         if self.min_context_window is not None and (
             isinstance(self.min_context_window, bool)
@@ -85,12 +85,13 @@ class ModelCapabilityRegistry:
             profile = ModelCapabilityProfile.unknown(model)
         else:
             try:
-                profile = getter(refresh=refresh)
-            except TypeError:
-                profile = getter()
+                try:
+                    profile = getter(refresh=refresh)
+                except TypeError:
+                    profile = getter()
             except Exception:
                 profile = ModelCapabilityProfile.unknown(model)
-            if not isinstance(profile, ModelCapabilityProfile):
+            if not isinstance(profile, ModelCapabilityProfile) or profile.model != model:
                 profile = ModelCapabilityProfile.unknown(model)
         self.register(provider, profile)
         return profile
