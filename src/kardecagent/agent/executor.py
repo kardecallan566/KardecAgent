@@ -47,6 +47,7 @@ from .verification import evaluate_completion_evidence, summarize_check_results
 from .quality_intelligence import assess_validation_quality
 from .investigation_guard import find_reusable_investigation_result
 from .tool_failure_guard import count_unrecovered_tool_failures
+from .tool_failure_policy import assess_tool_failure
 
 CHECK_KINDS = ("test", "typecheck", "lint", "build", "validate")
 RISK_RANK = {"normal": 0, "low_risk": 1, "sensitive": 2, "high_risk": 3}
@@ -1875,21 +1876,39 @@ class AgentExecutor:
                                  "instruction": next_instruction,
                              }, ensure_ascii=False)}]
             except Exception as exc:
+                failure_assessment = assess_tool_failure(exc, tool=action.tool)
                 state.record("tool_error", f"{action.tool} failed: {exc}",
                              tool=action.tool, error=str(exc),
                              action_signature=action_signature,
+                             failure_category=failure_assessment.category,
+                             recovery_strategy=failure_assessment.strategy,
+                             retryable=failure_assessment.retryable,
+                             requires_user_approval=failure_assessment.requires_user_approval,
                              duration_seconds=round(time.monotonic() - tool_started_at, 3),
                              tool_cpu_seconds=round(max(0.0, time.process_time() - tool_cpu_started), 3),
                              **process_metrics(task_cpu_started))
+                state.record(
+                    "tool_recovery_advice",
+                    "A bounded recovery strategy was selected from the tool failure category.",
+                    tool=action.tool,
+                    action_signature=action_signature,
+                    **failure_assessment.as_dict(),
+                )
                 if register_no_progress("tool execution failed", tool=action.tool):
                     return stop_stalled_execution("The model repeatedly selected actions that failed.",
                         tool=action.tool, requested_step=action.plan_step)
                 messages += [{"role": "assistant", "content": response.content},
                              {"role": "user", "content": json.dumps({
                                  "tool": action.tool, "error": str(exc),
+                                 "failure_assessment": failure_assessment.as_dict(),
                                  "active_plan_step": active_step_number(),
                                  "active_plan_step_description": active_step_description(),
-                                 "instruction": "Diagnose the error, choose a safe correction for the active step, and do not repeat an unchanged failed action.",
+                                 "instruction": (
+                                     "Follow the recovery guidance for this failure category. "
+                                     "Do not repeat an unchanged failed action. Permission failures "
+                                     "must not be bypassed; request approval for any scope change. "
+                                     "Model switching remains subject to the existing approval policy."
+                                 ),
                              }, ensure_ascii=False)}]
 
         state.transition(TaskStatus.MAX_ITERATIONS, reason="Maximum execution iterations reached.")
