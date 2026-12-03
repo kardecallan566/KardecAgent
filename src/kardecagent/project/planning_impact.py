@@ -37,7 +37,8 @@ def analyze_plan_impact(project_root: str | Path, plan: Any) -> dict[str, Any] |
             continue
         for match in _PLAN_PATH.finditer(value):
             raw = match.group(1).replace("\\", "/")
-            relative = Path(raw)
+            # Normalize Windows separators before constructing a host-native Path.
+            relative = Path(raw.replace(chr(92), "/"))
             if relative.is_absolute() or any(part in {"", ".", ".."} for part in relative.parts):
                 continue
             if relative.suffix.lower() not in _SUPPORTED:
