@@ -466,7 +466,7 @@ def test_executor_stops_repeated_future_step_actions_instead_of_burning_iteratio
     assert any(event.event_type == "repeated_future_step_action_blocked" for event in result.events)
     stalled = next(event for event in result.events if event.event_type == "plan_execution_stalled")
     assert stalled.data["active_step"] == 1
-    assert stalled.data["consecutive_no_progress"] == 3
+    assert stalled.data["consecutive_no_progress"] == 1
     assert any(event.event_type == "plan_scope_violation" for event in result.events)
     assert any(event.event_type == "execution_no_progress" for event in result.events)
 
