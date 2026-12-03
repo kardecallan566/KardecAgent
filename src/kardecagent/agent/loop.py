@@ -230,11 +230,11 @@ def _deterministic_code_from_history_replacement_operation(
     if Path(target).suffix.lower() not in {".py", ".pyi"}:
         return None
     if not re.search(
-        r"\\b(?:coloque|colocar|grave|gravar|salve|salvar|escreva|escrever|"
-        r"insira|inserir)\\b",
+        r"\b(?:coloque|colocar|grave|gravar|salve|salvar|escreva|escrever|"
+        r"insira|inserir)\b",
         task, re.IGNORECASE,
     ) or not re.search(
-        r"\\b(?:esse|este|aquele|o\\s+c[oó]digo|codigo|conte[uú]do)\\b",
+        r"\b(?:esse|este|aquele|o\s+c[oó]digo|codigo|conte[uú]do)\b",
         task, re.IGNORECASE,
     ):
         return None
@@ -247,7 +247,7 @@ def _deterministic_code_from_history_replacement_operation(
         if not isinstance(text, str):
             continue
         blocks = re.findall(
-            r"```(?:python|py)?[ \\t]*\\r?\\n(.*?)\\r?\\n```",
+            r"```(?:python|py)?[ \t]*\r?\n(.*?)\r?\n```",
             text, re.IGNORECASE | re.DOTALL,
         )
         if len(blocks) != 1:
@@ -259,7 +259,7 @@ def _deterministic_code_from_history_replacement_operation(
             ast.parse(candidate, filename=target)
         except SyntaxError:
             continue
-        code = candidate.rstrip() + "\\n"
+        code = candidate.rstrip() + "\n"
         break
     if code is None:
         return None
