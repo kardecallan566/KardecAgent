@@ -870,7 +870,10 @@ class AgentLoop:
             ))
             operation = None
             if isinstance(target_path, str):
-                if is_removal:
+                operation = _deterministic_calculator_file_replacement_operation(
+                    root, task, target_path
+                )
+                if operation is None and is_removal:
                     operation = _deterministic_python_symbol_remove_operation(
                         root, task, target_path
                     )
@@ -903,7 +906,37 @@ class AgentLoop:
                         )
             if operation is not None:
                 kind = operation["kind"]
-                if kind in {"remove_python_symbol", "replace_python_symbol", "insert_python_symbol"}:
+                if kind == "batch_write_files":
+                    item = operation["files"][0]
+                    summary = f"Substituir todo o conteúdo de {item['path']} por uma calculadora simples em Python."
+                    description = (
+                        f"Substituir integralmente o conteúdo de {item['path']} pelo código exibido na prévia, "
+                        "preservando a alteração somente após aprovação e confirmação do fingerprint original."
+                    )
+                    completion = (
+                        f"O arquivo {item['path']} contém integralmente a calculadora aprovada e foi relido sem diferenças."
+                    )
+                    deterministic_plan = ExecutionPlan(
+                        summary=summary,
+                        steps=[
+                            f"Inspecionar {item['path']} e confirmar o fingerprint SHA-256 do conteúdo original.",
+                            description,
+                        ],
+                        validation=[
+                            f"Executar a validação sintática de Python em {item['path']}.",
+                            f"Reler {item['path']} e comparar byte a byte com o conteúdo aprovado.",
+                        ],
+                        risks=[
+                            "Todo o conteúdo anterior do arquivo será substituído; a prévia mostra o conteúdo integral novo.",
+                            "A gravação só ocorre após aprovação explícita e se o fingerprint original continuar idêntico.",
+                        ],
+                        completion_criteria=[
+                            completion,
+                            f"O código de {item['path']} compila sem erros de sintaxe.",
+                        ],
+                        deterministic_operation=operation,
+                    )
+                elif kind in {"remove_python_symbol", "replace_python_symbol", "insert_python_symbol"}:
                     symbol_name = operation["symbol_name"]
                     symbol_kind = operation["symbol_kind"]
                     replacing = kind == "replace_python_symbol"
