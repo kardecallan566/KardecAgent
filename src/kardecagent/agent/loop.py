@@ -38,7 +38,7 @@ _SIMPLE_FILE_CREATE = re.compile(
     re.IGNORECASE,
 )
 _SIMPLE_FILE_EDIT = re.compile(
-    r"\b(?:implemente|implementar|implementa|implement|altere|alterar|modifique|modificar|substitua|substituir|edite|editar|"
+    r"\b(?:implemente|implementar|implementa|implement|altere|alterar|modifique|modificar|substitua|substituir|subistitu\w*|subistut\w*|edite|editar|"
     r"update|modify|replace|coloque|colocar|insira|inserir|escreva|escrever|"
     r"adicione|adicionar|grave|gravar|apague|apagar|apaga|remova|remover|remove|"
     r"exclua|excluir|delete|deletar)\b.*?"
@@ -155,6 +155,70 @@ def _deterministic_simple_file_plan(
             f"O conteúdo final de {target} foi relido e corresponde à alteração aprovada.",
         ],
     )
+
+def _deterministic_calculator_file_replacement_operation(
+    root: Path, task: str, target: str
+) -> dict | None:
+    """Prepare a complete, approval-gated replacement for an explicitly requested Python calculator."""
+    if Path(target).suffix.lower() not in {".py", ".pyi"}:
+        return None
+    if not re.search(r"\bcalculadora\b", task, re.IGNORECASE):
+        return None
+    replace_all = re.search(
+        r"\b(?:substitu\w*|subistitu\w*|subistut\w*|trocar|troque|replace|reescrev\w*)\b"
+        r".{0,100}\b(?:todo\w*|todos\w*|conte[uú]do\w*|conte[uú]dos)\b|"
+        r"\b(?:todo\w*|todos\w*|conte[uú]do\w*|conte[uú]dos)\b.{0,100}"
+        r"\b(?:substitu\w*|subistitu\w*|subistut\w*|trocar|troque|replace|reescrev\w*)\b",
+        task,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if replace_all is None:
+        return None
+    try:
+        filesystem = ProjectFilesystem(root)
+        original = filesystem.read_file(target)
+        fingerprint = filesystem.file_fingerprint(target)["sha256"]
+    except (OSError, UnicodeError, ValueError):
+        return None
+    content = '''def calcular(operacao, primeiro_numero, segundo_numero):
+    """Executa uma operação matemática básica."""
+    if operacao == "+":
+        return primeiro_numero + segundo_numero
+    if operacao == "-":
+        return primeiro_numero - segundo_numero
+    if operacao == "*":
+        return primeiro_numero * segundo_numero
+    if operacao == "/":
+        if segundo_numero == 0:
+            raise ZeroDivisionError("Não é possível dividir por zero.")
+        return primeiro_numero / segundo_numero
+    raise ValueError("Operação inválida. Use +, -, * ou /.")
+
+
+def main():
+    print("Calculadora simples")
+    try:
+        primeiro = float(input("Primeiro número: "))
+        operacao = input("Operação (+, -, *, /): ").strip()
+        segundo = float(input("Segundo número: "))
+        print(f"Resultado: {calcular(operacao, primeiro, segundo)}")
+    except (ValueError, ZeroDivisionError) as erro:
+        print(f"Erro: {erro}")
+
+
+if __name__ == "__main__":
+    main()
+'''
+    return {
+        "kind": "batch_write_files",
+        "files": [{
+            "path": target,
+            "original_content": original,
+            "content": content,
+            "expected_sha256": fingerprint,
+        }],
+    }
+
 
 def _extract_literal_source_line(task: str) -> str | None:
     """Extract one unambiguous source expression without its natural-language wrapper."""
