@@ -1760,6 +1760,28 @@ class AgentExecutor:
 
             scope_violations = self._plan_mutation_scope_violations(root, action, plan)
             if scope_violations:
+                scope_error = "subtask scope violation: " + ", ".join(scope_violations[:10])
+                state.record(
+                    "retry_decision",
+                    "Retry denied because the requested mutation exceeds the explicitly approved file scope.",
+                    tool=action.tool,
+                    allowed=False,
+                    reason="permission",
+                    strategy="request_approval_or_stop",
+                    requires_user_approval=True,
+                    blocked_paths=scope_violations[:20],
+                )
+                state.record(
+                    "tool_error",
+                    f"{action.tool} failed: {scope_error}",
+                    tool=action.tool,
+                    error=scope_error,
+                    failure_category="permission",
+                    recovery_strategy="request_approval_or_stop",
+                    retryable=False,
+                    requires_user_approval=True,
+                    action_signature=self._action_signature(action),
+                )
                 state.record(
                     "plan_scope_expansion_required",
                     "File mutation blocked because its target is not covered by the currently approved plan.",
