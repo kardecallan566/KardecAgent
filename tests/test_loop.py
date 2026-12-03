@@ -666,7 +666,8 @@ def test_calculator_replacement_plan_is_deterministic_and_keeps_approval_gate(tm
     )
 
 
-def test_followup_put_this_code_in_file_reuses_previous_assistant_python_block_without_model(tmp_path: Path):
+@pytest.mark.parametrize("model_name", ["qwen2.5-coder:3b", "lfm3:latest", "llama3.1:8b", "provider-custom:model"])
+def test_followup_put_this_code_in_file_reuses_previous_assistant_python_block_without_model(tmp_path: Path, model_name: str):
     target = tmp_path / "loucura.py"
     original = 'a = 5+5\nprint(a)\n'
     target.write_text(original, encoding="utf-8")
@@ -692,7 +693,7 @@ def test_followup_put_this_code_in_file_reuses_previous_assistant_python_block_w
     task = "certo agora coloque esse codigo dentro do arquivo loucura.py"
 
     class NoModel:
-        model = "qwen2.5-coder:3b"
+        model = model_name
 
         def chat(self, messages: list[dict]) -> LLMResponse:
             raise AssertionError("copying an explicit prior code block must not call the model")
