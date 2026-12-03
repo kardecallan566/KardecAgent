@@ -399,19 +399,22 @@ def analyze_project_impact(
             raise ValueError(f"Changed path is outside the project root: {raw}") from exc
         rel = resolved.relative_to(root).as_posix()
         normalized.append(rel)
+        suffix = resolved.suffix.lower()
+        # Report unsupported file types independently of whether the path
+        # existed before the edit; this keeps diagnostics useful for new files.
+        if suffix != ".py" and suffix not in JS_EXTENSIONS:
+            diagnostics.append({"path": rel, "reason": "unsupported_language"})
+            continue
         if not resolved.exists():
             diagnostics.append({"path": rel, "reason": "not_present_before_edit"})
             continue
         if not resolved.is_file():
             diagnostics.append({"path": rel, "reason": "not_a_regular_file"})
             continue
-        suffix = resolved.suffix.lower()
         if suffix == ".py":
             groups["python"].append(rel)
-        elif suffix in JS_EXTENSIONS:
-            groups["javascript"].append(rel)
         else:
-            diagnostics.append({"path": rel, "reason": "unsupported_language"})
+            groups["javascript"].append(rel)
 
     reports = []
     if groups["python"]:
