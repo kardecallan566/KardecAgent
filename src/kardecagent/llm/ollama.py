@@ -21,6 +21,8 @@ class OllamaResponse:
 class OllamaClient:
     """Client for Ollama's native local HTTP API."""
 
+    provider_name = "ollama"
+
     def __init__(
         self,
         base_url: str = "http://127.0.0.1:11434",
