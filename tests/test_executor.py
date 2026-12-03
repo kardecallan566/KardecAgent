@@ -583,8 +583,8 @@ def test_subtask_defers_global_verification_until_parent_integration(tmp_path: P
     ])
     loop = AgentLoop(llm, Settings(max_iterations=4))
     plan = ExecutionPlan(
-        "Implement component",
-        ["Implement component"],
+        "Implement component.py",
+        ["Implement component.py"],
         ["Run full project tests"],
         [],
         ["component exists"],

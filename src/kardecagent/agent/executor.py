@@ -121,7 +121,7 @@ class AgentExecutor:
     def _check_scope(self, root: Path, paths: list[str], scope: tuple[str, ...] | None) -> None:
         for path in paths:
             if not self._scope_allows(root, path, scope):
-                raise ValueError(f"subtask scope violation: {path}")
+                raise PermissionError(f"subtask scope violation: {path}")
 
     def _run_check(self, root: Path, kind: str) -> dict:
         if kind == "security":
@@ -530,10 +530,14 @@ class AgentExecutor:
             if data.get("path") != relative_path:
                 continue
             if data.get("tool") == "read_file":
-                content = data.get("result")
-                if isinstance(content, str):
-                    return hashlib.sha256(content.encode("utf-8")).hexdigest()
-                return current
+                # The model-facing read result may be an outline or clipped range.
+                # Only a raw on-disk fingerprint is a valid concurrency precondition.
+                fingerprint = data.get("file_sha256")
+                if isinstance(fingerprint, str) and len(fingerprint) == 64:
+                    return fingerprint
+                # Legacy journals lack raw fingerprints; fail closed for existing
+                # files rather than treating transformed context as file bytes.
+                return None if target.is_file() else current
             if data.get("tool") in {
                 "write_file", "append_file", "replace_in_file", "apply_patch"
             }:
@@ -1836,8 +1840,17 @@ class AgentExecutor:
                 no_op = isinstance(parsed_result, dict) and (
                     parsed_result.get("changed") is False or parsed_result.get("created") is False
                 )
+                read_file_sha256 = None
+                if action.tool == "read_file":
+                    try:
+                        read_file_sha256 = ProjectFilesystem(root).file_fingerprint(
+                            action.arguments["path"]
+                        )["sha256"]
+                    except (OSError, ValueError, KeyError):
+                        read_file_sha256 = None
                 state.record("tool_result", f"{action.tool} executed.", tool=action.tool, result=result,
                              path=action.arguments.get("path"), plan_step=action.plan_step,
+                             file_sha256=read_file_sha256,
                              action_signature=self._action_signature(action), no_op=no_op,
                              duration_seconds=round(time.monotonic() - tool_started_at, 3),
                              output_bytes=len(result.encode("utf-8")) if isinstance(result, str) else None,

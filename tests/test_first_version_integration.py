@@ -244,7 +244,7 @@ def test_end_to_end_creates_multiple_files_and_verifies_each_artifact(tmp_path: 
     _python_fixture(tmp_path)
     llm = DeterministicLLM(
         [
-            _plan("Create the service module", "Create the settings module"),
+            _plan("Create src/service.py service module", "Create src/settings.py settings module"),
             _tool("write_file", {"path": "src/service.py", "content": "def total(values):\n    return sum(values)\n"}, 1),
             _complete(1),
             _tool("write_file", {"path": "src/settings.py", "content": "DEFAULT_LIMIT = 25\n"}, 2),
@@ -294,7 +294,7 @@ def test_end_to_end_edits_existing_function_without_touching_unrelated_code(tmp_
     )
     llm = DeterministicLLM(
         [
-            _plan("Inspect and update the total function"),
+            _plan("Inspect and update the total function in src/service.py"),
             _tool("read_file", {"path": "src/service.py"}),
             _tool(
                 "replace_in_file",
