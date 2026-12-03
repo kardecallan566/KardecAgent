@@ -1587,8 +1587,8 @@ class AgentLoop:
         files = operation.get("files")
         changed_paths = []
         try:
-            if not isinstance(files, list) or not 2 <= len(files) <= 20:
-                raise ValueError("approved file transaction must contain between 2 and 20 files")
+            if not isinstance(files, list) or not 1 <= len(files) <= 20:
+                raise ValueError("approved file transaction must contain between 1 and 20 files")
             changes = []
             seen_paths = set()
             for item in files:
