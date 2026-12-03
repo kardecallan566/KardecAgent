@@ -761,6 +761,36 @@ def test_followup_code_recovery_rejects_multiple_blocks_in_latest_assistant_turn
     assert target.read_text(encoding="utf-8") == "old = True\n"
 
 
+def test_referenced_code_write_fails_closed_when_latest_reply_has_no_valid_block(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = "old = True\\n"
+    target.write_text(original, encoding="utf-8")
+    history = [
+        {"role": "assistant", "content": "Código anterior:\\n```python\\nold_code = True\\n```"},
+        {"role": "user", "content": "revise o código"},
+        {"role": "assistant", "content": "Encontrei um problema, preciso de mais contexto."},
+    ]
+
+    class NoModel:
+        model = "provider-custom:model"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise AssertionError("ambiguous referenced-code writes must not invoke any model")
+
+    loop = AgentLoop(NoModel(), Settings(max_iterations=1))
+    state = loop.run(
+        tmp_path,
+        "coloque esse código dentro do arquivo loucura.py",
+        conversation_history=history,
+        approval_callback=lambda plan: True,
+    )
+
+    assert state.status is TaskStatus.FAILED
+    assert target.read_text(encoding="utf-8") == original
+    assert any(event.event_type == "referenced_code_unavailable" for event in state.events)
+    assert not any(event.event_type == "plan_created" for event in state.events)
+
+
 def test_calculator_replacement_executes_only_after_approval_and_verifies_readback(tmp_path: Path):
     target = tmp_path / "loucura.py"
     original = 'a = 5+5\nprint(a)\nprint("kardec")\n'
