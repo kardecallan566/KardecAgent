@@ -75,3 +75,19 @@ def test_multiple_existing_files_are_analyzed_together(tmp_path):
 
     assert report["proposed_files"] == ["src/a.py", "src/b.py"]
     assert [item["path"] for item in report["impacted_files"]] == ["src/consumer.py"]
+
+
+
+def test_new_non_python_assets_are_included_in_explicit_plan_scope(tmp_path):
+    plan = ExecutionPlan(
+        summary="Create the page and its content",
+        steps=["Create index.html and README.md, then add notes.txt"],
+        validation=[],
+    )
+
+    report = analyze_plan_impact(tmp_path, plan)
+
+    assert report is not None
+    assert report["planned_paths"] == ["index.html", "README.md", "notes.txt"]
+    assert report["proposed_files"] == []
+    assert report["approval_scope_expanded"] is False

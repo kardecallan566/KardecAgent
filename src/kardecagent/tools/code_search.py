@@ -145,10 +145,16 @@ def search_code(
             ) else 0.0
             # Prefer a symbol declaration when it is as relevant as a usage
             # line: the declaration gives the agent a stable navigation anchor.
-            declaration_boost = 2.0 if re.match(
-                r"^\s*(?:class|def|async\s+def|export\s+(?:class|function))\b",
+            declaration_match = re.match(
+                r"^\s*(class|def|async\s+def|export\s+(?:class|function))\b",
                 line,
-            ) else 0.0
+            )
+            # Class declarations are strong navigation anchors when a query
+            # combines a type name with methods defined on that type.
+            declaration_boost = (
+                6.0 if declaration_match and declaration_match.group(1) == "class"
+                else 2.0 if declaration_match else 0.0
+            )
             score = (
                 matched_weight + phrase_boost + identifier_boost
                 + path_boost + declaration_boost

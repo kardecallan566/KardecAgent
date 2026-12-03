@@ -7,10 +7,17 @@ from typing import Any
 from .impact_analysis import JS_EXTENSIONS, analyze_project_impact
 
 _PLAN_PATH = re.compile(
-    r"(?<![\w])((?:[\w.-]+[/\\]+)*[\w.-]+\.(?:py|pyi|ts|tsx|js|jsx|mts|cts|mjs|cjs))(?![\w])",
+    r"(?<![\w])((?:[\w.-]+[/\\]+)*[\w.-]+\.(?:py|pyi|ts|tsx|js|jsx|mts|cts|mjs|cjs|html?|css|scss|sass|less|jsonc?|ya?ml|toml|ini|cfg|conf|md|mdx|txt|xml|svg|sql|sh|bash|bat|ps1|rs|go|java|kt|kts|cs|c|h|cc|cpp|hpp|rb|php|swift|scala|vue|svelte|astro))(?![\w])",
     re.IGNORECASE,
 )
 _SUPPORTED = {".py", *JS_EXTENSIONS}
+_PLAN_FILE_EXTENSIONS = _SUPPORTED | {
+    ".html", ".htm", ".css", ".scss", ".sass", ".less", ".json", ".jsonc",
+    ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".md", ".mdx", ".txt",
+    ".xml", ".svg", ".sql", ".sh", ".bash", ".bat", ".ps1", ".rs", ".go",
+    ".java", ".kt", ".kts", ".cs", ".c", ".h", ".cc", ".cpp", ".hpp", ".rb",
+    ".php", ".swift", ".scala", ".vue", ".svelte", ".astro",
+}
 MAX_PLAN_FILES = 20
 
 
@@ -41,7 +48,7 @@ def analyze_plan_impact(project_root: str | Path, plan: Any) -> dict[str, Any] |
             relative = Path(raw.replace(chr(92), "/"))
             if relative.is_absolute() or any(part in {"", ".", ".."} for part in relative.parts):
                 continue
-            if relative.suffix.lower() not in _SUPPORTED:
+            if relative.suffix.lower() not in _PLAN_FILE_EXTENSIONS:
                 continue
             current = root
             unsafe = False
