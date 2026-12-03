@@ -51,7 +51,7 @@ _FILE_REFERENCE = re.compile(
     re.IGNORECASE,
 )
 _SIMPLE_FILE_EDIT_INTENT = re.compile(
-    r"\b(?:implemente|implementar|implementa|implement|altere|alterar|modifique|modificar|substitua|substituir|edite|editar|"
+    r"\b(?:implemente|implementar|implementa|implement|altere|alterar|modifique|modificar|substitua|substituir|subistutir|subistituir|subistitu\w*|subistut\w*|edite|editar|"
     r"atualize|atualizar|update|modify|replace|coloque|colocar|insira|inserir|"
     r"escreva|escrever|adicione|adicionar|grave|gravar|reescreva|reescrever|"
     r"apague|apagar|apaga|remova|remover|remove|exclua|excluir|delete|deletar)\b",
