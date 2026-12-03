@@ -239,28 +239,32 @@ def _deterministic_code_from_history_replacement_operation(
     ):
         return None
 
+    # Only the immediately preceding assistant message can be the referent of
+    # "this code". Never search older turns: that could silently apply stale code.
+    previous_assistant = next(
+        (
+            message for message in reversed(conversation_history or [])
+            if isinstance(message, dict) and message.get("role") == "assistant"
+        ),
+        None,
+    )
     code = None
-    for message in reversed(conversation_history or []):
-        if not isinstance(message, dict) or message.get("role") != "assistant":
-            continue
-        text = message.get("content")
-        if not isinstance(text, str):
-            continue
-        blocks = re.findall(
-            r"```(?:python|py)?[ \t]*\r?\n(.*?)\r?\n```",
-            text, re.IGNORECASE | re.DOTALL,
-        )
-        if len(blocks) != 1:
-            continue
-        candidate = blocks[0]
-        if not candidate.strip() or len(candidate.encode("utf-8")) > 32_000:
-            continue
-        try:
-            ast.parse(candidate, filename=target)
-        except SyntaxError:
-            continue
-        code = candidate.rstrip() + "\n"
-        break
+    if isinstance(previous_assistant, dict):
+        previous_text = previous_assistant.get("content")
+        if isinstance(previous_text, str):
+            blocks = re.findall(
+                r"```(?:python|py)?[ \\t]*\\r?\\n(.*?)\\r?\\n```",
+                previous_text, re.IGNORECASE | re.DOTALL,
+            )
+            if len(blocks) == 1:
+                candidate = blocks[0]
+                if candidate.strip() and len(candidate.encode("utf-8")) <= 32_000:
+                    try:
+                        ast.parse(candidate, filename=target)
+                    except SyntaxError:
+                        pass
+                    else:
+                        code = candidate.rstrip() + "\\n"
     if code is None:
         return None
 
