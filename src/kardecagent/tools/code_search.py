@@ -146,7 +146,7 @@ def search_code(
             # Prefer a symbol declaration when it is as relevant as a usage
             # line: the declaration gives the agent a stable navigation anchor.
             declaration_boost = 2.0 if re.match(
-                r"^\\s*(?:class|def|async\\s+def|export\\s+(?:class|function))\\b",
+                r"^\s*(?:class|def|async\s+def|export\s+(?:class|function))\b",
                 line,
             ) else 0.0
             score = (
