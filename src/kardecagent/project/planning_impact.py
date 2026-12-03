@@ -7,7 +7,7 @@ from typing import Any
 from .impact_analysis import JS_EXTENSIONS, analyze_project_impact
 
 _PLAN_PATH = re.compile(
-    r"(?<![\w])((?:[\w.-]+[/\\])*[\w.-]+\.(?:py|pyi|ts|tsx|js|jsx|mts|cts|mjs|cjs))(?![\w])",
+    r"(?<![\\w])((?:[\\w.-]+[/\\\\]+)*[\\w.-]+\\.(?:py|pyi|ts|tsx|js|jsx|mts|cts|mjs|cjs))(?![\\w])",
     re.IGNORECASE,
 )
 _SUPPORTED = {".py", *JS_EXTENSIONS}
