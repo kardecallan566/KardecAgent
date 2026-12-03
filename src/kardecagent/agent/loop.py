@@ -881,7 +881,7 @@ class AgentLoop:
                         operation = _deterministic_literal_remove_operation(
                             root, task, target_path, conversation_history
                         )
-                else:
+                elif operation is None:
                     is_symbol_insert = bool(re.search(
                         r"\b(?:insira|insira|inserir|adicione|adicionar|insert)\b",
                         task, re.IGNORECASE,
