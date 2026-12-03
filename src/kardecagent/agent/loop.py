@@ -253,7 +253,7 @@ def _deterministic_code_from_history_replacement_operation(
         previous_text = previous_assistant.get("content")
         if isinstance(previous_text, str):
             blocks = re.findall(
-                r"```(?:python|py)?[ \\t]*\\r?\\n(.*?)\\r?\\n```",
+                r"```(?:python|py)?[ \t]*\r?\n(.*?)\r?\n```",
                 previous_text, re.IGNORECASE | re.DOTALL,
             )
             if len(blocks) == 1:
@@ -264,7 +264,7 @@ def _deterministic_code_from_history_replacement_operation(
                     except SyntaxError:
                         pass
                     else:
-                        code = candidate.rstrip() + "\\n"
+                        code = candidate.rstrip() + "\n"
     if code is None:
         return None
 
