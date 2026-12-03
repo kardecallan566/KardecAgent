@@ -668,26 +668,26 @@ def test_calculator_replacement_plan_is_deterministic_and_keeps_approval_gate(tm
 
 def test_followup_put_this_code_in_file_reuses_previous_assistant_python_block_without_model(tmp_path: Path):
     target = tmp_path / "loucura.py"
-    original = 'a = 5+5\\nprint(a)\\n'
+    original = 'a = 5+5\nprint(a)\n'
     target.write_text(original, encoding="utf-8")
     approved_code = (
-        "def soma(a, b):\\n"
-        "    return a + b\\n\\n"
-        "def subtracao(a, b):\\n"
-        "    return a - b\\n\\n"
-        "def multiplicacao(a, b):\\n"
-        "    return a * b\\n\\n"
-        "def divisao(a, b):\\n"
-        "    if b == 0:\\n"
-        "        raise ZeroDivisionError('divisao por zero')\\n"
-        "    return a / b\\n\\n"
-        "if __name__ == '__main__':\\n"
-        "    print(soma(5, 5))\\n"
+        "def soma(a, b):\n"
+        "    return a + b\n\n"
+        "def subtracao(a, b):\n"
+        "    return a - b\n\n"
+        "def multiplicacao(a, b):\n"
+        "    return a * b\n\n"
+        "def divisao(a, b):\n"
+        "    if b == 0:\n"
+        "        raise ZeroDivisionError('divisao por zero')\n"
+        "    return a / b\n\n"
+        "if __name__ == '__main__':\n"
+        "    print(soma(5, 5))\n"
     )
     history = [
         {"role": "user", "content": "quero saber o que tem dentro do arquivo loucura.py"},
         {"role": "assistant", "content": "O arquivo contém duas linhas."},
-        {"role": "assistant", "content": "Aqui está o código solicitado:\\n\\n```python\\n" + approved_code.rstrip() + "\\n```"},
+        {"role": "assistant", "content": "Aqui está o código solicitado:\n\n```python\n" + approved_code.rstrip() + "\n```"},
     ]
     task = "certo agora coloque esse codigo dentro do arquivo loucura.py"
 
