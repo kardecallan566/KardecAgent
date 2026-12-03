@@ -99,7 +99,7 @@ def analyze_plan_impact(project_root: str | Path, plan: Any) -> dict[str, Any] |
             "impacted_files": [],
             "summary": {"direct": 0, "transitive": 0, "total": 0, "diagnostics": 1},
             "diagnostics": [{
-                "reason": "no_existing_plan_targets",
+                "reason": "no_existing_supported_plan_paths",
                 "detail": "The plan names source files, but none currently exist for dependency analysis.",
             }],
             "limitations": ["New-file targets are included in the approved mutation scope; dependency coverage is unavailable."],
