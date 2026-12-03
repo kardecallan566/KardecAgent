@@ -102,3 +102,28 @@ def test_registry_invalidates_one_model_or_entire_provider():
     registry.invalidate("provider")
     assert registry.get("provider", "two") is None
     assert registry.get("other", "one") is not None
+
+
+
+def test_requirements_reject_integer_values_instead_of_coercing_booleans():
+    import pytest
+
+    with pytest.raises(ValueError, match="tool_calling"):
+        ModelRequirements(tool_calling=1)
+
+
+def test_discovery_rejects_a_profile_for_a_different_model():
+    registry = ModelCapabilityRegistry()
+
+    class MismatchedClient:
+        model = "requested-model"
+
+        def get_model_capability_profile(self, *, refresh=False):
+            return ModelCapabilityProfile.from_ollama_show(
+                "different-model", {"capabilities": ["tools"]}
+            )
+
+    profile = registry.discover("ollama", MismatchedClient())
+
+    assert profile.model == "requested-model"
+    assert profile.tool_calling is None
