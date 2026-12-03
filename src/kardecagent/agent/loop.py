@@ -978,7 +978,8 @@ class AgentLoop:
                 r"insira|inserir)\b",
                 task, re.IGNORECASE,
             )) and bool(re.search(
-                r"\b(?:esse|este|aquele|o\s+c[oó]digo|codigo|conte[uú]do)\b",
+                r"\b(?:esse|este|aquele|c[oó]digo\s+(?:anterior|acima|apresentado)|"
+                r"conte[uú]do\s+(?:anterior|acima|apresentado))\b",
                 task, re.IGNORECASE,
             ))
             if references_previous_code and operation is None:
