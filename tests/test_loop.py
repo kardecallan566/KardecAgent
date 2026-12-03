@@ -721,9 +721,9 @@ def test_followup_put_this_code_in_file_reuses_previous_assistant_python_block_w
 
 def test_followup_code_recovery_never_falls_back_to_an_older_assistant_turn(tmp_path: Path):
     target = tmp_path / "loucura.py"
-    target.write_text("old = True\\n", encoding="utf-8")
+    target.write_text("old = True\n", encoding="utf-8")
     history = [
-        {"role": "assistant", "content": "Código antigo:\\n\\n```python\\nold_code = True\\n```"},
+        {"role": "assistant", "content": "Código antigo:\n\n```python\nold_code = True\n```"},
         {"role": "user", "content": "agora revise o código"},
         {"role": "assistant", "content": "A revisão encontrou um problema, não vou sugerir código ainda."},
     ]
@@ -736,16 +736,16 @@ def test_followup_code_recovery_never_falls_back_to_an_older_assistant_turn(tmp_
     )
 
     assert operation is None
-    assert target.read_text(encoding="utf-8") == "old = True\\n"
+    assert target.read_text(encoding="utf-8") == "old = True\n"
 
 
 def test_followup_code_recovery_rejects_multiple_blocks_in_latest_assistant_turn(tmp_path: Path):
     target = tmp_path / "loucura.py"
-    target.write_text("old = True\\n", encoding="utf-8")
+    target.write_text("old = True\n", encoding="utf-8")
     history = [
         {"role": "assistant", "content": (
-            "Primeiro:\\n```python\\na = 1\\n```\\n"
-            "Segundo:\\n```python\\nb = 2\\n```"
+            "Primeiro:\n```python\na = 1\n```\n"
+            "Segundo:\n```python\nb = 2\n```"
         )},
     ]
 
@@ -757,7 +757,7 @@ def test_followup_code_recovery_rejects_multiple_blocks_in_latest_assistant_turn
     )
 
     assert operation is None
-    assert target.read_text(encoding="utf-8") == "old = True\\n"
+    assert target.read_text(encoding="utf-8") == "old = True\n"
 
 
 def test_calculator_replacement_executes_only_after_approval_and_verifies_readback(tmp_path: Path):
