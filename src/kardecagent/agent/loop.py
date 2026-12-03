@@ -220,6 +220,67 @@ if __name__ == "__main__":
     }
 
 
+def _deterministic_code_from_history_replacement_operation(
+    root: Path,
+    task: str,
+    target: str,
+    conversation_history: list[dict] | None = None,
+) -> dict | None:
+    """Reuse one explicit Python code block from the preceding assistant reply for a file-write request."""
+    if Path(target).suffix.lower() not in {".py", ".pyi"}:
+        return None
+    if not re.search(
+        r"\\b(?:coloque|colocar|grave|gravar|salve|salvar|escreva|escrever|"
+        r"insira|inserir)\\b",
+        task, re.IGNORECASE,
+    ) or not re.search(
+        r"\\b(?:esse|este|aquele|o\\s+c[oó]digo|codigo|conte[uú]do)\\b",
+        task, re.IGNORECASE,
+    ):
+        return None
+
+    code = None
+    for message in reversed(conversation_history or []):
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            continue
+        text = message.get("content")
+        if not isinstance(text, str):
+            continue
+        blocks = re.findall(
+            r"```(?:python|py)?[ \\t]*\\r?\\n(.*?)\\r?\\n```",
+            text, re.IGNORECASE | re.DOTALL,
+        )
+        if len(blocks) != 1:
+            continue
+        candidate = blocks[0]
+        if not candidate.strip() or len(candidate.encode("utf-8")) > 32_000:
+            continue
+        try:
+            ast.parse(candidate, filename=target)
+        except SyntaxError:
+            continue
+        code = candidate.rstrip() + "\\n"
+        break
+    if code is None:
+        return None
+
+    try:
+        filesystem = ProjectFilesystem(root)
+        original = filesystem.read_file(target)
+        fingerprint = filesystem.file_fingerprint(target)["sha256"]
+    except (OSError, UnicodeError, ValueError):
+        return None
+    return {
+        "kind": "batch_write_files",
+        "files": [{
+            "path": target,
+            "original_content": original,
+            "content": code,
+            "expected_sha256": fingerprint,
+        }],
+    }
+
+
 def _extract_literal_source_line(task: str) -> str | None:
     """Extract one unambiguous source expression without its natural-language wrapper."""
     if not isinstance(task, str) or "\n" in task or "\r" in task:
@@ -873,6 +934,10 @@ class AgentLoop:
                 operation = _deterministic_calculator_file_replacement_operation(
                     root, task, target_path
                 )
+                if operation is None:
+                    operation = _deterministic_code_from_history_replacement_operation(
+                        root, task, target_path, conversation_history
+                    )
                 if operation is None and is_removal:
                     operation = _deterministic_python_symbol_remove_operation(
                         root, task, target_path
@@ -908,13 +973,13 @@ class AgentLoop:
                 kind = operation["kind"]
                 if kind == "batch_write_files":
                     item = operation["files"][0]
-                    summary = f"Substituir todo o conteúdo de {item['path']} por uma calculadora simples em Python."
+                    summary = f"Substituir todo o conteúdo de {item['path']} pelo código Python apresentado anteriormente."
                     description = (
                         f"Substituir integralmente o conteúdo de {item['path']} pelo código exibido na prévia, "
                         "preservando a alteração somente após aprovação e confirmação do fingerprint original."
                     )
                     completion = (
-                        f"O arquivo {item['path']} contém integralmente a calculadora aprovada e foi relido sem diferenças."
+                        f"O arquivo {item['path']} contém integralmente o código aprovado e foi relido sem diferenças."
                     )
                     deterministic_plan = ExecutionPlan(
                         summary=summary,
