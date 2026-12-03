@@ -973,6 +973,23 @@ class AgentLoop:
                         operation = _deterministic_literal_append_operation(
                             root, task, target_path
                         )
+            references_previous_code = bool(re.search(
+                r"\\b(?:coloque|colocar|grave|gravar|salve|salvar|escreva|escrever|"
+                r"insira|inserir)\\b",
+                task, re.IGNORECASE,
+            )) and bool(re.search(
+                r"\\b(?:esse|este|aquele|o\\s+c[oó]digo|codigo|conte[uú]do)\\b",
+                task, re.IGNORECASE,
+            ))
+            if references_previous_code and operation is None:
+                state.record(
+                    "referenced_code_unavailable",
+                    "The immediately preceding assistant reply did not contain exactly one valid Python code block; no file write was prepared.",
+                    target_path=target_path,
+                    write_blocked=True,
+                    model_inference_used=False,
+                )
+                return None
             if operation is not None:
                 kind = operation["kind"]
                 if kind == "batch_write_files":
