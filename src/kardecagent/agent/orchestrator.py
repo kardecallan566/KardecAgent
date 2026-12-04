@@ -674,9 +674,13 @@ class Orchestrator:
             if model_switch_approval_callback is None:
                 model_switch_declined = True
                 approved_subtask_clients[subtask_id] = self.llm
-                setter = getattr(self.llm, "set_approval_callback", None)
-                if callable(setter):
-                    setter(None)
+                clearer = getattr(self.llm, "clear_approval_callback", None)
+                if callable(clearer):
+                    clearer()
+                else:
+                    setter = getattr(self.llm, "set_approval_callback", None)
+                    if callable(setter):
+                        setter(None)
                 if parent_state is not None:
                     parent_state.record(
                         "subtask_model_approval_required",
