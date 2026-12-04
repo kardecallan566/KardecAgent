@@ -16,6 +16,7 @@ from ..harness.registry import compose_system_prompt
 from ..project import detect_project, discover_command, project_inventory, scan_project, validate_project
 from ..project.post_edit_validation import validate_changed_files
 from ..llm.file_context_optimizer import FileContextOptimizer
+from ..llm.task_routing import evaluate_task_model_route
 from ..project.impact_analysis import analyze_project_impact
 from ..project.planning_impact import analyze_plan_impact
 from ..project.language_validators import discover_language_commands
@@ -1222,6 +1223,31 @@ class AgentExecutor:
             {"role": "user", "content": json.dumps(execution_context, ensure_ascii=False),
              "kardecagent_canonical": True},
         ]
+
+        route_decision = evaluate_task_model_route(
+            self.llm, messages, tools=tool_definitions()
+        )
+        state.record(
+            "model_route_planned",
+            "Task-aware model routing assessed tool protocol and execution context before the first action.",
+            phase="execution",
+            route=route_decision,
+            active_plan_step=active_step_number(),
+        )
+        if route_decision.get("status") == "switch_approved":
+            state.record(
+                "model_switch_approved",
+                "A task-compatible execution model was selected after explicit user approval.",
+                phase="execution",
+                **(route_decision.get("switch_request") or {}),
+            )
+        elif route_decision.get("status") == "approval_required_or_rejected":
+            state.record(
+                "model_switch_rejected",
+                "The recommended execution model was not activated because approval was not granted.",
+                phase="execution",
+                **(route_decision.get("switch_request") or {}),
+            )
 
         def mark_superseded_execution_feedback() -> None:
             """Make older tool/step feedback evictable; the task journal remains authoritative."""
