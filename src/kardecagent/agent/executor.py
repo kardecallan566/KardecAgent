@@ -1169,28 +1169,42 @@ class AgentExecutor:
                            "Do not treat a successful read as implementation, a proposed command as validation, or a claim as evidence. " +
                            "Inspection and analysis steps may complete without workspace mutations when their evidence is sufficient.",
         }
-        active_client = self.llm
-        for _ in range(3):
-            clients = getattr(active_client, "clients", None)
-            active_index = getattr(active_client, "active_index", None)
-            if isinstance(clients, list) and isinstance(active_index, int) and 0 <= active_index < len(clients):
-                active_client = clients[active_index]
+        # Select prompt verbosity against every configured fallback, not only
+        # the initially active model. A user-approved switch must not inherit
+        # a verbose prompt that was sized for a larger model.
+        configured_clients = getattr(self.llm, "clients", None)
+        budget_clients = configured_clients if isinstance(configured_clients, list) else [self.llm]
+        configured_working_limits: list[int] = []
+        for configured_client in budget_clients:
+            candidate = configured_client
+            for _ in range(3):
+                nested_clients = getattr(candidate, "clients", None)
+                nested_index = getattr(candidate, "active_index", None)
+                if (
+                    isinstance(nested_clients, list)
+                    and isinstance(nested_index, int)
+                    and 0 <= nested_index < len(nested_clients)
+                ):
+                    candidate = nested_clients[nested_index]
+                    continue
+                break
+            budget_manager = getattr(candidate, "context_budget_manager", None)
+            if budget_manager is None:
                 continue
-            break
-        budget_manager = getattr(active_client, "context_budget_manager", None)
-        small_model_budget = None
-        if budget_manager is not None:
             try:
-                profile_getter = getattr(active_client, "get_model_capability_profile", None)
-                profile = profile_getter() if callable(profile_getter) else None
-                small_model_budget = (
-                    budget_manager.budget_for_profile(profile).working_limit
-                    if profile is not None
+                profile_getter = getattr(candidate, "get_model_capability_profile", None)
+                model_profile = profile_getter() if callable(profile_getter) else None
+                working_limit = (
+                    budget_manager.budget_for_profile(model_profile).working_limit
+                    if model_profile is not None
                     else budget_manager.small_model_working_limit
                 )
             except Exception:
                 # Unknown metadata uses the conservative small-model prompt.
-                small_model_budget = budget_manager.small_model_working_limit
+                working_limit = budget_manager.small_model_working_limit
+            if isinstance(working_limit, int):
+                configured_working_limits.append(working_limit)
+        small_model_budget = min(configured_working_limits) if configured_working_limits else None
         use_compact_prompt = isinstance(small_model_budget, int) and small_model_budget <= 4096
         skill_sections = list((context or {}).get("skill_prompt_sections", []))
         if use_compact_prompt:
