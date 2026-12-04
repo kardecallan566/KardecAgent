@@ -499,6 +499,14 @@ def test_task_store_round_trips_nested_boards_and_recovers_only_running_descenda
     root.execution_metadata = {
         "depth": 0, "max_decomposition_depth": 5,
         "remaining_decomposition_budget": 19,
+        "model_switch_declined": True,
+    }
+    child.execution_metadata = {
+        "depth": 1, "max_decomposition_depth": 5,
+        "remaining_decomposition_budget": 19,
+        "selected_model": "qwen3.5:4b",
+        "model_switch_performed": False,
+        "model_switch_declined": True,
     }
 
     store.save(state, plan=make_plan(), board=root, approved=True)
@@ -513,6 +521,9 @@ def test_task_store_round_trips_nested_boards_and_recovers_only_running_descenda
     assert restored_child.get("active").status is SubtaskStatus.PENDING
     assert restored_child.get("active").current_step == 3
     assert loaded.execution_metadata["remaining_decomposition_budget"] == 19
+    assert loaded.execution_metadata["model_switch_declined"] is True
+    assert restored_child.execution_metadata["selected_model"] == "qwen3.5:4b"
+    assert restored_child.execution_metadata["model_switch_performed"] is False
 
 
 def test_persisted_nested_board_rejects_wrong_parent_or_depth():
@@ -534,3 +545,36 @@ def test_persisted_nested_board_rejects_wrong_parent_or_depth():
     }
     with pytest.raises(PersistenceError, match="hierarchy"):
         _board_from_dict(payload)
+
+
+
+def test_journal_replay_restores_nested_tree_when_snapshot_is_behind(tmp_path: Path):
+    store = TaskStore(tmp_path)
+    state = TaskState("nested-journal-replay", str(tmp_path))
+    state.transition(TaskStatus.RUNNING)
+    root = TaskBoard()
+    root.add(Subtask(
+        "parent", "Parent", "Parent objective", scope=("src",),
+        status=SubtaskStatus.RUNNING,
+    ))
+    child = TaskBoard()
+    child.add(Subtask(
+        "leaf", "Leaf", "Leaf objective", scope=("src",),
+        parent_id="parent", depth=1, status=SubtaskStatus.COMPLETED,
+        result="done", evidence=["verified"],
+    ))
+    root.attach_child_board("parent", child)
+    state.record(
+        "subtask_recursive_decomposition_started",
+        "Nested board checkpoint was journaled.",
+        board=root.as_dict(),
+    )
+
+    # The journal contains the new nested tree, but the atomic snapshot is stale.
+    store.save(state, plan=make_plan(), board=TaskBoard(), approved=True)
+    _, _, restored = store.load("nested-journal-replay")
+
+    assert restored is not None
+    assert "parent" in restored.child_boards
+    assert restored.child_boards["parent"].get("leaf").status is SubtaskStatus.COMPLETED
+    assert restored.child_boards["parent"].get("leaf").evidence == ["verified"]
