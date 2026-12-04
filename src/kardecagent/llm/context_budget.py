@@ -380,13 +380,13 @@ class ContextBudgetManager:
                 child_optional = in_optional or key in optional_roots
                 if key in {"conversation_history", "available_skills", "skill_prompt_sections", "project_files"} and isinstance(child, list) and len(child) > 1:
                     retained = child[-1:] if key == "conversation_history" else child[:1]
-                    count_removed(key + "_items", len(child) - len(retained))
+                    count_removed(key, len(child) - len(retained))
                     value[key] = retained
                     child = retained
                     changed = True
                 elif key == "project_symbols" and isinstance(child, dict) and len(child) > 12:
                     retained_keys = list(child)[:12]
-                    count_removed(key + "_items", len(child) - len(retained_keys))
+                    count_removed(key, len(child) - len(retained_keys))
                     value[key] = {name: child[name] for name in retained_keys}
                     child = value[key]
                     changed = True
