@@ -421,3 +421,25 @@ def test_compact_optional_context_does_not_truncate_non_optional_execution_evide
 
     assert result["tool_evidence"]["read_file_result"] == evidence
     assert result["approved_plan"] == payload["approved_plan"]
+
+
+
+def test_trim_keeps_latest_execution_feedback_and_canonical_task_while_evicting_superseded_feedback():
+    manager = ContextBudgetManager()
+    messages = [
+        {"role": "system", "content": "Safety policy."},
+        {"role": "user", "content": "Approved task and plan.", "kardecagent_canonical": True},
+        {"role": "assistant", "content": "old tool call " * 20, "kardecagent_ephemeral": True},
+        {"role": "user", "content": "old tool result " * 80, "kardecagent_ephemeral": True,
+         "kardecagent_context_source": "execution_tool_feedback"},
+        {"role": "assistant", "content": "latest tool call " * 20, "kardecagent_ephemeral": True},
+        {"role": "user", "content": "latest tool result.", "kardecagent_context_source": "execution_tool_feedback"},
+    ]
+
+    trimmed, removed = manager.trim_ephemeral(messages, input_limit=50)
+
+    assert trimmed[0] == messages[0]
+    assert trimmed[1] == messages[1]
+    assert trimmed[-1] == messages[-1]
+    assert messages[3] not in trimmed
+    assert removed == (2, 3, 4)
