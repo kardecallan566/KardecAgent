@@ -734,6 +734,9 @@ def test_chat_fails_before_request_when_safe_output_headroom_is_too_small(monkey
         "output_reserve": 1024,
         "effective_output_reserve": 12,
         "prompt_tokens": 4000,
+        "input_limit": 2663,
+        "remaining_overflow_tokens": 1337,
+        "optional_context_compaction": {"passes": 4},
         "working_limit": 4096,
     }))
     monkeypatch.setattr(
@@ -742,8 +745,11 @@ def test_chat_fails_before_request_when_safe_output_headroom_is_too_small(monkey
     )
 
     import pytest
-    with pytest.raises(RuntimeError, match="insufficient safe output-token headroom"):
+    with pytest.raises(RuntimeError, match="insufficient safe output-token headroom") as error:
         client.chat([{"role": "user", "content": "oi"}])
+    assert "input_limit=2663" in str(error.value)
+    assert "remaining_overflow=1337" in str(error.value)
+    assert "compaction_passes=4" in str(error.value)
 
 
 def test_ollama_client_exposes_evidence_backed_model_capability_profile(monkeypatch):
