@@ -234,6 +234,7 @@ def test_context_profile_uses_explicit_ollama_metadata(monkeypatch):
         lambda model=None: {
             "details": {"parameter_size": "3.09B"},
             "model_info": {"qwen.context_length": 32768},
+            "template": "{{ .Prompt }}",
         },
     )
 
@@ -244,6 +245,7 @@ def test_context_profile_uses_explicit_ollama_metadata(monkeypatch):
         "context_window_source": "ollama_model_info",
         "parameter_billions": 3.09,
         "metadata_available": True,
+        "ollama_template_status": "available",
     }
 
 
@@ -256,6 +258,7 @@ def test_context_profile_does_not_guess_from_model_name(monkeypatch):
     assert profile["parameter_billions"] is None
     assert profile["context_window"] is None
     assert profile["context_window_source"] == "unknown"
+    assert profile["ollama_template_status"] == "missing"
 
 
 def test_context_profile_metadata_failure_uses_unknown_model_budget(monkeypatch):
@@ -267,6 +270,7 @@ def test_context_profile_metadata_failure_uses_unknown_model_budget(monkeypatch)
     assert profile["metadata_available"] is False
     assert profile["parameter_billions"] is None
     assert profile["context_window"] is None
+    assert profile["ollama_template_status"] == "unknown"
 
 
 def test_prepare_context_measures_and_trims_only_marked_ephemeral_messages(monkeypatch):
@@ -987,3 +991,22 @@ def test_prepare_context_compacts_nested_execution_payload_and_reports_token_sav
     assert len(compacted["parent_context"]["project_files"]) == 1
     assert len(compacted["parent_context"]["project_symbols"]) == 12
     assert len(compacted["parent_context"]["active_editor"]["selection"]) < 1300
+
+
+
+def test_prepare_context_reports_ollama_template_metadata_status(monkeypatch):
+    client = OllamaClient()
+    monkeypatch.setattr(
+        client,
+        "show_model",
+        lambda model=None: {
+            "details": {"parameter_size": "4B"},
+            "model_info": {"qwen.context_length": 8192},
+        },
+    )
+
+    _prepared, budget = client.prepare_context([
+        {"role": "user", "content": "Return one valid JSON object."}
+    ])
+
+    assert budget["ollama_template_status"] == "missing"
