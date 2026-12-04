@@ -124,7 +124,11 @@ class Orchestrator:
         ]
         last_error = None
         for _ in range(3):
-            response = self.llm.chat(messages)
+            try:
+                response = self.llm.chat(messages)
+            except Exception as exc:
+                last_error = f"decomposition provider failed: {type(exc).__name__}: {exc}"
+                break
             try:
                 data = extract_json_payload(response.content)
                 if not isinstance(data, dict):
@@ -139,7 +143,95 @@ class Orchestrator:
                     {"role": "user", "content": "Invalid decomposition: " + last_error +
                      ". Return valid JSON only and remain inside the approved plan."},
                 ]
-        raise OrchestrationError(last_error or "could not create subtask decomposition")
+        try:
+            fallback = self.decompose_deterministically(plan, project_root)
+        except OrchestrationError as fallback_error:
+            raise OrchestrationError(
+                (last_error or "could not create subtask decomposition")
+                + "; deterministic fallback unavailable: " + str(fallback_error)
+            ) from fallback_error
+        return fallback
+
+    def decompose_deterministically(
+        self, plan: ExecutionPlan, project_root: Path
+    ) -> TaskBoard:
+        """Build a safe fallback only from paths explicitly approved in the plan."""
+        manager = SubtaskManager(project_root)
+        impact = plan.impact_analysis if isinstance(plan.impact_analysis, dict) else {}
+        raw_paths = impact.get("planned_paths", [])
+        if not isinstance(raw_paths, list):
+            raise OrchestrationError("approved plan has no usable planned_paths")
+        paths = []
+        for raw in raw_paths:
+            if not isinstance(raw, str) or not raw.strip():
+                continue
+            normalized = Path(raw).as_posix()
+            if normalized not in paths:
+                paths.append(normalized)
+        if not paths:
+            raise OrchestrationError(
+                "deterministic decomposition requires explicit approved impact_analysis.planned_paths; workspace inventory is not an authorization scope"
+            )
+        try:
+            paths = manager._paths(paths)
+        except Exception as exc:
+            raise OrchestrationError("approved file scope is invalid: " + str(exc)) from exc
+
+        board = TaskBoard()
+        plan_steps = tuple(range(1, len(plan.steps) + 1))
+        if len(paths) == 1:
+            path = paths[0]
+            phases = [
+                (
+                    "inspect",
+                    "Inspecionar",
+                    f"Inspecione somente {path}, identifique as mudanças exatas previstas no plano aprovado e registre evidências. Não altere arquivos nesta etapa.",
+                ),
+                (
+                    "implement",
+                    "Implementar",
+                    f"Implemente em {path} somente as mudanças previstas no plano aprovado: {plan.summary}. Preserve todo conteúdo não relacionado e não amplie o escopo.",
+                ),
+                (
+                    "verify",
+                    "Verificar",
+                    f"Leia novamente {path} e execute validações direcionadas para confirmar os critérios: {'; '.join(plan.completion_criteria)}. Corrija apenas problemas dentro de {path}.",
+                ),
+            ]
+            previous_id = None
+            for index, (suffix, label, step) in enumerate(phases, start=1):
+                sid = f"fallback_{suffix}"
+                board.add(Subtask(
+                    id=sid,
+                    title=f"{label}: {path}",
+                    objective=f"{label} somente o arquivo aprovado {path}.",
+                    scope=(path,),
+                    dependencies=(previous_id,) if previous_id else (),
+                    completion_criteria=tuple(plan.completion_criteria),
+                    plan_steps=plan_steps,
+                    execution_steps=(step,),
+                    depth=0,
+                ))
+                previous_id = sid
+        else:
+            group_count = min(manager.max_subtasks, len(paths))
+            group_size = (len(paths) + group_count - 1) // group_count
+            groups = [paths[index:index + group_size] for index in range(0, len(paths), group_size)]
+            for index, scope in enumerate(groups, start=1):
+                board.add(Subtask(
+                    id=f"fallback_files_{index}",
+                    title=f"Implementação do grupo {index}",
+                    objective=(
+                        "Execute o plano aprovado somente nestes arquivos: "
+                        + ", ".join(scope)
+                    ),
+                    scope=tuple(scope),
+                    completion_criteria=tuple(plan.completion_criteria),
+                    plan_steps=plan_steps,
+                    depth=0,
+                ))
+        self._validate_scopes(board)
+        return board
 
     @staticmethod
     def _validate_plan_steps(data: dict, plan: ExecutionPlan) -> None:
