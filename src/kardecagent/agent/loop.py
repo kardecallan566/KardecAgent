@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ..config import Settings
 from ..llm.router import ChatClient
+from ..llm.task_routing import evaluate_task_model_route
 from ..project import build_symbol_index, detect_project, project_inventory
 from ..project.planning_impact import analyze_plan_impact
 from ..tools import ProjectFilesystem, create_checkpoint, git_current_branch, git_has_uncommitted_changes, git_is_repo
@@ -1181,6 +1182,27 @@ class AgentLoop:
             {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
         ]
         messages = list(base_messages)
+        route_decision = evaluate_task_model_route(self.llm, base_messages)
+        state.record(
+            "model_route_planned",
+            "Task-aware model routing assessed configured providers before planning.",
+            phase="planning",
+            route=route_decision,
+        )
+        if route_decision.get("status") == "switch_approved":
+            state.record(
+                "model_switch_approved",
+                "A task-compatible model was selected after explicit user approval.",
+                phase="planning",
+                **(route_decision.get("switch_request") or {}),
+            )
+        elif route_decision.get("status") == "approval_required_or_rejected":
+            state.record(
+                "model_switch_rejected",
+                "The recommended task-aware model was not activated because approval was not granted.",
+                phase="planning",
+                **(route_decision.get("switch_request") or {}),
+            )
         for _ in range(min(2, self.settings.max_iterations)):
             try:
                 response = self.llm.chat(messages)
