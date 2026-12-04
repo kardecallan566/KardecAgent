@@ -1135,3 +1135,27 @@ body { min-width:900px; }
 .impact-analysis-diagnostics ul{display:grid;gap:5px;margin:8px 0 0;padding-left:18px;color:#9299a7;font-size:9px}
 .impact-analysis-warning{display:block;margin-top:9px;color:#d2b77f;font-size:9px}
 @media(max-width:640px){.impact-analysis-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.impact-analysis-files article>div:first-child{align-items:flex-start;flex-direction:column}.impact-analysis-file-meta button{margin-left:0}}
+
+
+.model-routing-panel .task-telemetry-breakdown>summary {
+  cursor: pointer;
+  color: #cdd2de;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 8px 10px;
+  border: 1px solid #292d36;
+  border-radius: 6px;
+  background: #1b1e25;
+}
+.model-routing-panel .task-telemetry-breakdown[open]>summary {
+  margin-bottom: 2px;
+}
+.model-routing-panel .task-telemetry-breakdown>div {
+  align-items: flex-start;
+  flex-direction: column;
+}
+.model-routing-panel .task-telemetry-breakdown>div small {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
