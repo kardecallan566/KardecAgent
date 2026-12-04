@@ -159,7 +159,7 @@ class ModelSelectionPlanner:
         # Exact token counts and larger remaining headroom are preferred.
         eligible_candidates = [item for item in candidates if item.eligible]
         eligible_candidates.sort(key=lambda item: (
-            item.context_count_kind != "exact",
+            item.context_count_kind == "exact",
             item.input_limit - item.prompt_tokens,
         ), reverse=True)
         winner = eligible_candidates[0] if eligible_candidates else None
