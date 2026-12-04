@@ -89,6 +89,15 @@ class EscalatingLLMClient:
                 if callable(setter):
                     setter(callback)
 
+    def clear_approval_callback(self) -> None:
+        """Revoke future consent prompts without changing the model already selected."""
+        with self._lock:
+            self.approval_callback = None
+            for client in self.clients:
+                setter = getattr(client, "set_approval_callback", None)
+                if callable(setter):
+                    setter(None)
+
     def refresh_inventory(self) -> list[ChatClient]:
         """Refresh provider-discovered alternatives without changing the active client."""
         with self._lock:
