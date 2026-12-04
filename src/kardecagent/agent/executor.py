@@ -140,7 +140,10 @@ class AgentExecutor:
             return False
         if not isinstance(result, dict) or result.get("ok") is not True:
             return False
-        if result.get("readback_verified") is not True:
+        # Older persisted task journals predate the readback flag. A missing
+        # flag is acceptable only because this routine independently rereads
+        # the file and rechecks the exact recorded fingerprint below.
+        if result.get("readback_verified") is False:
             return False
         fingerprint = result.get("fingerprint")
         expected_sha = fingerprint.get("sha256") if isinstance(fingerprint, dict) else None
