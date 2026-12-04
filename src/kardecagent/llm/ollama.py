@@ -36,6 +36,7 @@ class OllamaClient:
         self.context_budget_manager = context_budget_manager or ContextBudgetManager()
         self._context_profile: dict[str, Any] | None = None
         self._capability_profile: ModelCapabilityProfile | None = None
+        self._model_metadata: dict[str, Any] | None = None
 
     def chat(
         self,
@@ -376,6 +377,7 @@ class OllamaClient:
             "context_window_source": profile.get("context_window_source"),
             "parameter_billions": profile.get("parameter_billions"),
             "metadata_available": profile.get("metadata_available", False),
+            "ollama_template_status": profile.get("ollama_template_status", "unknown"),
             "prompt_tokens": final_measurement.prompt_tokens,
             "count_kind": final_measurement.count_kind,
             "working_limit": final_measurement.budget.working_limit,
@@ -421,6 +423,14 @@ class OllamaClient:
             "context_window_source": evidence.get("context_window", "unknown"),
             "parameter_billions": profile.parameter_billions,
             "metadata_available": profile.metadata_available,
+            # This is Ollama's /api/show Modelfile template field, not proof
+            # that the model manifest contains tokenizer.chat_template.
+            "ollama_template_status": (
+                "unknown" if self._model_metadata is None
+                else "available" if isinstance(self._model_metadata.get("template"), str)
+                and bool(self._model_metadata["template"].strip())
+                else "missing"
+            ),
         }
 
     def list_models(self) -> list[dict[str, Any]]:
@@ -463,8 +473,10 @@ class OllamaClient:
         try:
             metadata = self.show_model()
         except Exception:
+            self._model_metadata = None
             profile = ModelCapabilityProfile.unknown(self.model)
         else:
+            self._model_metadata = metadata
             profile = ModelCapabilityProfile.from_ollama_show(self.model, metadata)
         self._capability_profile = profile
         return profile
