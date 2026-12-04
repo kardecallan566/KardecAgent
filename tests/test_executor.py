@@ -499,7 +499,7 @@ def test_executor_advances_only_after_explicit_step_completion(tmp_path: Path):
     llm = FakeLLM([
         '{"tool":"read_file","arguments":{"path":"pyproject.toml"},"plan_step":1}',
         '{"tool":"complete_step","arguments":{"step":1,"evidence":"Inspected the project manifest and confirmed its project metadata before creating the counter."},"plan_step":1}',
-        '{"tool":"write_file","arguments":{"path":"teste.py","content":"# counter placeholder\\n"},"plan_step":2}',
+        '{"tool":"write_file","arguments":{"path":"teste.py","content":"# counter placeholder\n"},"plan_step":2}',
         '{"tool":"complete_step","arguments":{"step":2,"evidence":"Created teste.py and verified it exists."},"plan_step":2}',
         '{"tool":"append_file","arguments":{"path":"teste.py","content":"for i in range(11):\n    print(i)\n"},"plan_step":3}',
         '{"tool":"complete_step","arguments":{"step":3,"evidence":"Read back the file and confirmed the loop prints values 0 through 10."},"plan_step":3}',
@@ -577,7 +577,7 @@ def test_executor_escalates_after_repeated_invalid_tool_protocol_with_approval(t
 
 def test_subtask_defers_global_verification_until_parent_integration(tmp_path: Path):
     llm = FakeLLM([
-        '{"tool":"write_file","arguments":{"path":"component.py","content":"VALUE = 1\\n"},"plan_step":1}',
+        '{"tool":"write_file","arguments":{"path":"component.py","content":"VALUE = 1\n"},"plan_step":1}',
         '{"tool":"read_file","arguments":{"path":"component.py"},"plan_step":1}',
         '{"tool":"complete_step","arguments":{"step":1,"evidence":"Created component.py and read it back to confirm VALUE = 1."},"plan_step":1}',
         '{"tool":"finish","arguments":{"reason":"component ready","criteria_evidence":[{"criterion":"component exists","evidence":"component.py exists and its contents were read back"}]}}',
@@ -895,7 +895,7 @@ def test_file_mutation_records_bounded_unified_diff_and_verification_metadata(tm
 
 def test_read_only_inspection_step_can_complete_and_advance(tmp_path: Path):
     target = tmp_path / "loucura.py"
-    target.write_text("a = 5 + 5\\nprint(a)\\n", encoding="utf-8")
+    target.write_text("a = 5 + 5\nprint(a)\n", encoding="utf-8")
     llm = FakeLLM([
         '{"tool":"read_file","arguments":{"path":"loucura.py"},"plan_step":1}',
         '{"tool":"complete_step","arguments":{"step":1,"evidence":"Read loucura.py from disk; it defines a=5+5 and prints a."},"plan_step":1}',
@@ -1004,3 +1004,76 @@ def test_executor_stops_before_third_identical_tool_failure(tmp_path: Path):
     assert len(failures) == 2
     assert len(blocked) == 1
     assert blocked[0].data["failed_attempts"] == 2
+
+
+def test_verified_single_file_append_is_reported_complete_if_followup_model_fails(tmp_path: Path):
+    import hashlib
+    import json
+
+    target = tmp_path / "loucura.py"
+    content = '# arquivo de teste\nprinto("kaka")\n'
+    target.write_text(content, encoding="utf-8")
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    plan = ExecutionPlan(
+        "Append one literal line",
+        ["Append the requested line", "Read the file back"],
+        ["Confirm the requested line exists"],
+        completion_criteria=["The requested line is present in loucura.py"],
+        impact_analysis={"planned_paths": ["loucura.py"]},
+    )
+    state = make_state(tmp_path)
+    state.transition(TaskStatus.RUNNING, reason="A model tool call already changed the file.")
+    state.record(
+        "tool_result",
+        "append_file executed.",
+        tool="append_file",
+        path="loucura.py",
+        result=json.dumps({
+            "ok": True,
+            "path": "loucura.py",
+            "method": "append",
+            "readback_verified": True,
+            "fingerprint": {"sha256": digest},
+        }),
+    )
+
+    reconciled = AgentExecutor._reconcile_verified_simple_append(
+        tmp_path,
+        'coloque o comando printo("kaka") dentro do arquivo loucura.py',
+        plan,
+        state,
+    )
+
+    assert reconciled is True
+    assert state.status is TaskStatus.COMPLETED
+    assert any(event.event_type == "delivery_reconciled" for event in state.events)
+    assert any(event.event_type == "completed" for event in state.events)
+
+
+def test_verified_append_is_not_reconciled_if_file_changed_after_tool_result(tmp_path: Path):
+    import hashlib
+    import json
+
+    target = tmp_path / "loucura.py"
+    target.write_text('printo("kaka")\n# user edit\n', encoding="utf-8")
+    stale_digest = hashlib.sha256(b'printo("kaka")\n').hexdigest()
+    plan = ExecutionPlan(
+        "Append one literal line", ["Append", "Read back"], [],
+        impact_analysis={"planned_paths": ["loucura.py"]},
+    )
+    state = make_state(tmp_path)
+    state.transition(TaskStatus.RUNNING, reason="A model tool call already changed the file.")
+    state.record(
+        "tool_result", "append_file executed.", tool="append_file", path="loucura.py",
+        result=json.dumps({
+            "ok": True, "readback_verified": True,
+            "fingerprint": {"sha256": stale_digest},
+        }),
+    )
+
+    reconciled = AgentExecutor._reconcile_verified_simple_append(
+        tmp_path, 'coloque printo("kaka") no arquivo loucura.py', plan, state
+    )
+
+    assert reconciled is False
+    assert state.status is TaskStatus.RUNNING
