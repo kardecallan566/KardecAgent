@@ -845,3 +845,20 @@ def test_should_decompose_can_be_forced_after_model_switch_decline(tmp_path: Pat
     assert orchestrator.should_decompose(
         make_plan(steps=1), tmp_path, project_file_count=1, force=True
     )
+
+
+
+def test_decomposer_rejects_scope_wider_than_approved_paths_and_uses_safe_fallback(tmp_path: Path):
+    from dataclasses import replace
+
+    broad_scope = '{"subtasks":['
+    broad_scope += '{"id":"1","title":"Edit","objective":"Edit module","scope":["src"],"plan_steps":[1]},'
+    broad_scope += '{"id":"2","title":"Verify","objective":"Verify module","scope":["src"],"plan_steps":[1]}]}'
+    plan = replace(
+        make_plan(steps=1),
+        impact_analysis={"planned_paths": ["src/approved.py"]},
+    )
+    board = Orchestrator(FakeLLM(broad_scope), Settings()).decompose(plan, tmp_path)
+
+    assert all(item.scope == ("src/approved.py",) for item in board.subtasks.values())
+    assert all(item.id.startswith("fallback_") for item in board.subtasks.values())
