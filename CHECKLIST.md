@@ -467,3 +467,14 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [ ] Validate on real Ollama models, including a task requiring more than five leaf operations and interruption/resume during nested execution.
 - [ ] Surface nested task hierarchy, depth, retries, remaining decomposition budget and per-child verification in Studio Tasks.
 - [ ] Extend resumability to restore the exact nested child cursor rather than replaying the parent subtask after interruption.
+
+
+## M13 / Durable Nested Task Resume
+
+- [x] Persist nested child boards recursively instead of retaining only the root board snapshot.
+- [x] Preserve child execution steps, parent IDs, depth, evidence, cursors and shared decomposition-budget metadata.
+- [x] Recover interrupted RUNNING nodes recursively while keeping completed descendants untouched.
+- [x] Resume an existing persisted child tree before re-executing its parent objective.
+- [x] Add regression tests for three-level recovery, nested serialization and hierarchy validation.
+- [ ] Validate restart/resume end-to-end through the packaged Studio runtime and confirm no completed leaf is executed again.
+- [ ] Add fault-injection coverage for process termination between journal append and atomic snapshot replacement.

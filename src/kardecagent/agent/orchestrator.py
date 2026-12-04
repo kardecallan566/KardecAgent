@@ -593,7 +593,20 @@ class Orchestrator:
         if type(_max_decomposition_depth) is not int or _max_decomposition_depth < 0:
             raise OrchestrationError("maximum decomposition depth must be a non-negative integer")
         if _decomposition_budget is None:
-            _decomposition_budget = [32]
+            saved_budget = board.execution_metadata.get("remaining_decomposition_budget", 32)
+            if type(saved_budget) is not int or saved_budget < 0:
+                raise OrchestrationError("persisted decomposition budget is invalid")
+            _decomposition_budget = [saved_budget]
+        saved_depth = board.execution_metadata.get("max_decomposition_depth")
+        if saved_depth is not None:
+            if type(saved_depth) is not int or saved_depth < 0:
+                raise OrchestrationError("persisted maximum decomposition depth is invalid")
+            _max_decomposition_depth = saved_depth
+        board.execution_metadata.update({
+            "depth": _decomposition_depth,
+            "max_decomposition_depth": _max_decomposition_depth,
+            "remaining_decomposition_budget": _decomposition_budget[0],
+        })
         if (
             not isinstance(_decomposition_budget, list)
             or len(_decomposition_budget) != 1
@@ -774,6 +787,66 @@ class Orchestrator:
                 subtask_skill_sections[candidate.id] = list(preparation.prompt_sections)
 
         def execute(subtask: Subtask, requested_resume_step: int = 1) -> SubtaskExecutionResult:
+            # If this subtask already owns a persisted child board, resume that
+            # exact descendant tree instead of replaying the parent operation.
+            saved_child_board = board.child_boards.get(subtask.id)
+            if saved_child_board is not None:
+                selected_llm = approved_subtask_clients.get(subtask.id, self.llm)
+                recursive_orchestrator = (
+                    self if selected_llm is self.llm
+                    else Orchestrator(selected_llm, self.settings)
+                )
+                saved_depth = saved_child_board.execution_metadata.get(
+                    "depth", subtask.depth + 1
+                )
+                saved_budget = saved_child_board.execution_metadata.get(
+                    "remaining_decomposition_budget",
+                    board.execution_metadata.get("remaining_decomposition_budget", 32),
+                )
+                if type(saved_depth) is not int or saved_depth < 1:
+                    raise OrchestrationError("persisted nested task depth is invalid")
+                if type(saved_budget) is not int or saved_budget < 0:
+                    raise OrchestrationError("persisted nested task budget is invalid")
+
+                def persist_resumed_child(current_child_board: TaskBoard) -> None:
+                    board.execution_metadata["remaining_decomposition_budget"] = (
+                        _decomposition_budget[0]
+                    )
+                    if progress_callback is not None:
+                        progress_callback(board)
+
+                resumed_child = recursive_orchestrator.execute_approved_plan(
+                    project_root,
+                    parent_task,
+                    parent_plan,
+                    saved_child_board,
+                    progress_callback=persist_resumed_child,
+                    parent_state=parent_state,
+                    skill_prompt_sections=skill_prompt_sections,
+                    skill_catalog=skill_catalog,
+                    skill_approval_callback=skill_approval_callback,
+                    model_switch_approval_callback=None,
+                    parallelism_limit=1,
+                    _decomposition_depth=saved_depth,
+                    _decomposition_budget=_decomposition_budget,
+                    _max_decomposition_depth=_max_decomposition_depth,
+                )
+                evidence = [
+                    f"{child.id}: {child.result or child.title}"
+                    for child in resumed_child.subtasks.values()
+                    if child.status is SubtaskStatus.COMPLETED
+                ]
+                if resumed_child.completed:
+                    return SubtaskExecutionResult(
+                        subtask.id, "completed",
+                        "Nested subtasks resumed from their persisted cursors and completed.",
+                        evidence or ["Persisted nested task tree completed."],
+                    )
+                return SubtaskExecutionResult(
+                    subtask.id, "failed",
+                    "Nested subtasks were resumed but did not all complete.",
+                    evidence or ["Nested task tree remains incomplete."],
+                )
             if not subtask.scope:
                 message = "Implementation subtasks require an explicit scope."
                 diagnostic = diagnose_failure([], "failed", fallback_message=message).as_dict()
@@ -1070,6 +1143,17 @@ class Orchestrator:
                         ))
                     if len(child_board.subtasks) >= 2:
                         _decomposition_budget[0] -= len(child_board.subtasks)
+                        child_board.execution_metadata.update({
+                            "depth": _decomposition_depth + 1,
+                            "max_decomposition_depth": _max_decomposition_depth,
+                            "remaining_decomposition_budget": _decomposition_budget[0],
+                            "model_switch_performed": False,
+                        })
+                        board.execution_metadata.update({
+                            "remaining_decomposition_budget": _decomposition_budget[0],
+                            "max_decomposition_depth": _max_decomposition_depth,
+                        })
+                        board.attach_child_board(subtask.id, child_board)
                         if parent_state is not None:
                             parent_state.record(
                                 "subtask_recursive_decomposition_started",
@@ -1085,6 +1169,13 @@ class Orchestrator:
                                 child_board=child_board.as_dict(),
                             )
                         def persist_recursive_progress(current_child_board: TaskBoard) -> None:
+                            current_child_board.execution_metadata[
+                                "remaining_decomposition_budget"
+                            ] = _decomposition_budget[0]
+                            board.execution_metadata[
+                                "remaining_decomposition_budget"
+                            ] = _decomposition_budget[0]
+                            board.child_boards[subtask.id] = current_child_board
                             if parent_state is not None:
                                 with self._progress_lock:
                                     parent_state.record(

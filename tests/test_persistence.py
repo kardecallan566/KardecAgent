@@ -471,3 +471,66 @@ def test_load_execution_report_returns_none_when_no_report_exists(tmp_path: Path
     state.transition(TaskStatus.RUNNING)
     store.save(state, plan=make_plan(), approved=True)
     assert store.load_execution_report("without report") is None
+
+
+
+def test_task_store_round_trips_nested_boards_and_recovers_only_running_descendants(tmp_path: Path):
+    store = TaskStore(tmp_path)
+    state = TaskState("nested-resume", str(tmp_path))
+    state.transition(TaskStatus.RUNNING)
+    root = TaskBoard()
+    root.add(Subtask(
+        "parent", "Parent", "Parent objective", scope=("src",),
+        status=SubtaskStatus.RUNNING, current_step=2,
+    ))
+    child = TaskBoard()
+    child.add(Subtask(
+        "child", "Child", "Child objective", scope=("src",),
+        parent_id="parent", depth=1, status=SubtaskStatus.COMPLETED,
+        result="finished", evidence=["read-back passed"], current_step=4,
+        execution_steps=("inspect", "edit", "verify"),
+    ))
+    child.add(Subtask(
+        "active", "Active", "Active objective", scope=("src",),
+        parent_id="parent", depth=1, status=SubtaskStatus.RUNNING,
+        current_step=3,
+    ))
+    root.attach_child_board("parent", child)
+    root.execution_metadata = {
+        "depth": 0, "max_decomposition_depth": 5,
+        "remaining_decomposition_budget": 19,
+    }
+
+    store.save(state, plan=make_plan(), board=root, approved=True)
+    _, _, loaded = store.load("nested-resume")
+
+    assert loaded is not None
+    assert loaded.get("parent").status is SubtaskStatus.PENDING
+    restored_child = loaded.child_boards["parent"]
+    assert restored_child.get("child").status is SubtaskStatus.COMPLETED
+    assert restored_child.get("child").evidence == ["read-back passed"]
+    assert restored_child.get("child").execution_steps == ("inspect", "edit", "verify")
+    assert restored_child.get("active").status is SubtaskStatus.PENDING
+    assert restored_child.get("active").current_step == 3
+    assert loaded.execution_metadata["remaining_decomposition_budget"] == 19
+
+
+def test_persisted_nested_board_rejects_wrong_parent_or_depth():
+    from kardecagent.agent.persistence import _board_from_dict
+
+    payload = {
+        "subtasks": [{
+            "id": "parent", "title": "Parent", "objective": "Parent",
+            "scope": ["src"], "depth": 0,
+        }],
+        "child_boards": {
+            "parent": {
+                "subtasks": [{
+                    "id": "child", "title": "Child", "objective": "Child",
+                    "scope": ["src"], "parent_id": "wrong-parent", "depth": 1,
+                }]
+            }
+        },
+    }
+    with pytest.raises(PersistenceError, match="hierarchy"):
+        _board_from_dict(payload)

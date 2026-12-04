@@ -59,6 +59,8 @@ class Subtask:
 @dataclass
 class TaskBoard:
     subtasks: dict[str, Subtask] = field(default_factory=dict)
+    child_boards: dict[str, "TaskBoard"] = field(default_factory=dict)
+    execution_metadata: dict = field(default_factory=dict)
 
     def add(self, subtask: Subtask) -> None:
         if subtask.id in self.subtasks:
@@ -71,6 +73,25 @@ class TaskBoard:
         except KeyError as exc:
             raise TaskBoardError(f"unknown subtask id: {subtask_id}") from exc
 
+    def attach_child_board(self, parent_subtask_id: str, child_board: "TaskBoard") -> None:
+        """Attach a durable nested board to its owning subtask."""
+        parent = self.get(parent_subtask_id)
+        if not isinstance(child_board, TaskBoard):
+            raise TaskBoardError("child board must be a TaskBoard")
+        if not child_board.subtasks:
+            raise TaskBoardError("child board cannot be empty")
+        expected_depth = parent.depth + 1
+        for child in child_board.subtasks.values():
+            if child.parent_id != parent_subtask_id:
+                raise TaskBoardError(
+                    f"child subtask {child.id} has an invalid parent_id"
+                )
+            if child.depth != expected_depth:
+                raise TaskBoardError(
+                    f"child subtask {child.id} has an invalid hierarchy depth"
+                )
+        self.child_boards[parent_subtask_id] = child_board
+
     def ready(self) -> list[Subtask]:
         ready = []
         for subtask in self.subtasks.values():
@@ -80,13 +101,18 @@ class TaskBoard:
                 ready.append(subtask)
         return ready
 
-    def recover_interrupted(self) -> list[str]:
-        """Return interrupted RUNNING subtasks to PENDING without losing their cursors."""
+    def recover_interrupted(self, *, _prefix: str = "") -> list[str]:
+        """Recover every interrupted node recursively while preserving its cursor."""
         recovered: list[str] = []
         for subtask in self.subtasks.values():
             if subtask.status is SubtaskStatus.RUNNING:
                 subtask.status = SubtaskStatus.PENDING
-                recovered.append(subtask.id)
+                recovered.append(f"{_prefix}{subtask.id}")
+            child_board = self.child_boards.get(subtask.id)
+            if child_board is not None:
+                recovered.extend(
+                    child_board.recover_interrupted(_prefix=f"{_prefix}{subtask.id}/")
+                )
         return recovered
 
     def mark_running(self, subtask_id: str) -> None:
@@ -137,5 +163,10 @@ class TaskBoard:
     def as_dict(self) -> dict:
         return {
             "subtasks": [task.as_dict() for task in self.subtasks.values()],
+            "child_boards": {
+                parent_id: child_board.as_dict()
+                for parent_id, child_board in self.child_boards.items()
+            },
+            "execution_metadata": dict(self.execution_metadata),
             "completed": self.completed,
         }

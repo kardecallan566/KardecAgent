@@ -182,3 +182,60 @@ def test_recursive_subtask_rejects_invalid_depth(tmp_path: Path, depth):
                 {"id": "2", "title": "B", "objective": "B"},
             ]
         })
+
+
+
+def test_nested_child_boards_round_trip_and_recover_all_running_nodes(tmp_path: Path):
+    root = SubtaskManager(tmp_path).parse_decomposition({
+        "subtasks": [{
+            "id": "root-child", "title": "Parent", "objective": "Parent work",
+            "scope": ["src"], "depth": 0,
+        }, {
+            "id": "other", "title": "Other", "objective": "Other work",
+            "scope": ["tests"], "depth": 0,
+        }]
+    })
+    level_one = SubtaskManager(tmp_path).parse_decomposition({
+        "subtasks": [{
+            "id": "nested-one", "title": "Nested", "objective": "Nested work",
+            "scope": ["src"], "parent_id": "root-child", "depth": 1,
+        }, {
+            "id": "nested-two", "title": "Nested verify", "objective": "Verify",
+            "scope": ["src"], "parent_id": "root-child", "depth": 1,
+        }]
+    })
+    level_two = SubtaskManager(tmp_path).parse_decomposition({
+        "subtasks": [{
+            "id": "leaf-one", "title": "Leaf", "objective": "Leaf work",
+            "scope": ["src"], "parent_id": "nested-one", "depth": 2,
+            "execution_steps": ["Inspect", "Change", "Verify"],
+        }, {
+            "id": "leaf-two", "title": "Leaf verify", "objective": "Leaf verify",
+            "scope": ["src"], "parent_id": "nested-one", "depth": 2,
+        }]
+    })
+    level_one.attach_child_board("nested-one", level_two)
+    root.attach_child_board("root-child", level_one)
+    root.execution_metadata = {
+        "depth": 0, "max_decomposition_depth": 5,
+        "remaining_decomposition_budget": 17,
+    }
+    root.get("root-child").status = SubtaskStatus.RUNNING
+    level_one.get("nested-one").status = SubtaskStatus.COMPLETED
+    level_one.get("nested-two").status = SubtaskStatus.RUNNING
+    level_two.get("leaf-one").status = SubtaskStatus.RUNNING
+    level_two.get("leaf-one").current_step = 3
+    level_two.get("leaf-two").status = SubtaskStatus.COMPLETED
+
+    recovered = root.recover_interrupted()
+    restored = root.as_dict()
+
+    assert recovered == [
+        "root-child", "root-child/nested-two", "root-child/nested-one/leaf-one"
+    ]
+    assert restored["execution_metadata"]["remaining_decomposition_budget"] == 17
+    assert restored["child_boards"]["root-child"]["child_boards"]["nested-one"][
+        "subtasks"
+    ][0]["execution_steps"] == ["Inspect", "Change", "Verify"]
+    assert level_two.get("leaf-one").current_step == 3
+    assert level_two.get("leaf-two").status is SubtaskStatus.COMPLETED
