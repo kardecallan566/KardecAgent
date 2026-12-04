@@ -94,6 +94,100 @@ class AgentExecutor:
             return False
         return False
 
+    @staticmethod
+    def _reconcile_verified_simple_append(root: Path, task: str, plan: ExecutionPlan, state: TaskState) -> bool:
+        """Finish a one-file literal append when the write is proven but the next model turn failed."""
+        if len(plan.steps) > 2 or not isinstance(task, str):
+            return False
+        # Reconcile only an explicit one-line source expression, not arbitrary
+        # multi-file or multi-step work.
+        patterns = (
+            r"(?<![\\w.])[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*)*\\s*"
+            r"\\((?:[^()\\r\\n]|\\([^()\\r\\n]*\\))*\\)",
+            r"(?<![\\w.])[A-Za-z_]\\w*\\s*=\\s*[^,\\s]+",
+        )
+        candidates = list(dict.fromkeys(
+            match.group(0).strip()
+            for pattern in patterns
+            for match in re.finditer(pattern, task)
+        ))
+        if len(candidates) != 1:
+            return False
+        expected_line = candidates[0]
+        mutation_events = [
+            event for event in state.events
+            if event.event_type == "tool_result"
+            and event.data.get("tool") in {"append_file", "write_file"}
+        ]
+        if len(mutation_events) != 1:
+            return False
+        event = mutation_events[0]
+        path = event.data.get("path")
+        if not isinstance(path, str) or not path:
+            return False
+        try:
+            result = json.loads(str(event.data.get("result", "")))
+        except (TypeError, ValueError):
+            return False
+        if not isinstance(result, dict) or result.get("ok") is not True:
+            return False
+        if result.get("readback_verified") is not True:
+            return False
+        fingerprint = result.get("fingerprint")
+        expected_sha = fingerprint.get("sha256") if isinstance(fingerprint, dict) else None
+        if not isinstance(expected_sha, str) or not expected_sha:
+            return False
+        try:
+            filesystem = ProjectFilesystem(root)
+            current_fingerprint = filesystem.file_fingerprint(path)
+            content = filesystem.read_file(path)
+        except (OSError, ValueError, UnicodeError):
+            return False
+        if current_fingerprint.get("sha256") != expected_sha:
+            return False
+        if expected_line not in [line.strip() for line in content.splitlines()]:
+            return False
+        # Only reconcile when the approved plan is scoped to this exact file.
+        planned = (plan.impact_analysis or {}).get("planned_paths", [])
+        if planned and (len(planned) != 1 or path not in planned):
+            return False
+        state.record(
+            "delivery_reconciled",
+            "A simple file mutation was already read back and verified; the unavailable follow-up model turn did not invalidate the delivered change.",
+            path=path,
+            tool=event.data.get("tool"),
+            readback_verified=True,
+            sha256=expected_sha,
+            model_followup_failed=True,
+        )
+        if state.status is TaskStatus.RUNNING:
+            state.transition(TaskStatus.VERIFYING, reason="Reconciling a verified single-file delivery after model unavailability.")
+        verification = {
+            "verified": True,
+            "summary": {"total": 1, "available": 1, "passed": 1, "failed": 0, "unavailable": 0, "verified": True},
+            "checks": [{
+                "kind": "file_readback", "available": True, "passed": True,
+                "status": "passed", "path": path,
+                "summary": "The requested literal line is present in the reread file and its SHA-256 matches the successful write result.",
+            }],
+            "reconciled_after_model_failure": True,
+        }
+        state.record("verification", "Single-file delivery verified from filesystem read-back evidence.", verification=verification)
+        if state.status is TaskStatus.VERIFYING:
+            state.transition(TaskStatus.VERIFIED, reason="The requested single-file mutation is verified.")
+        state.record(
+            "completed",
+            "The requested file change was applied and verified; a subsequent model response was not needed to confirm delivery.",
+            verification=verification,
+            changed_paths=[path],
+            readback_paths=[path],
+            model_inference_used=True,
+            model_followup_failed=True,
+        )
+        if state.status is TaskStatus.VERIFIED:
+            state.transition(TaskStatus.COMPLETED, reason="The single-file delivery is complete and independently verified.")
+        return state.status is TaskStatus.COMPLETED
+
     def _scope_allows(self, root: Path, raw_path: str, scope: tuple[str, ...] | None) -> bool:
         if not scope:
             return True
@@ -749,12 +843,16 @@ class AgentExecutor:
             self._check_scope(root, [args["path"]], scope)
             expected_sha256 = self._expected_write_fingerprint(root, state, args["path"])
             fs.append_file(args["path"], args["content"], expected_sha256=expected_sha256)
+            readback = fs.read_file(args["path"])
+            if not readback.endswith(args["content"]):
+                raise IOError(f"append verification failed for {args['path']}")
             integrity_after = self._workspace_snapshot(root, True)
             if state is not None and integrity_before is not None and integrity_after is not None:
                 self._record_integrity(state, integrity_before, integrity_after,
                                       sorted(integrity_before.changed_paths(integrity_after)),
                                       tool=action.tool, plan_step=action.plan_step, subtask=bool(scope), subtask_id=subtask_id)
             return json.dumps({"ok": True, "path": args["path"], "method": "append",
+                                "readback_verified": True,
                                 "fingerprint": fs.file_fingerprint(args["path"])}, ensure_ascii=False)
         if action.tool == "replace_in_file":
             self._check_scope(root, [args["path"]], scope)
@@ -1187,6 +1285,20 @@ class AgentExecutor:
             except Exception as exc:
                 duration = round(time.monotonic() - model_started, 3)
                 error = f"{type(exc).__name__}: {exc}"
+                if self._reconcile_verified_simple_append(root, task, plan, state):
+                    state.record(
+                        "model_request_failed_after_delivery",
+                        "The follow-up model request failed after the requested file mutation had already been read back and verified.",
+                        iteration=iteration,
+                        plan_step=state.active_plan_step,
+                        model=model_name,
+                        duration_seconds=duration,
+                        timeout_seconds=request_timeout,
+                        error=error,
+                    )
+                    if persistence_callback is not None:
+                        persistence_callback(state, plan)
+                    return state
                 state.record(
                     "model_request_failed",
                     "The model request failed before an execution action was returned.",
