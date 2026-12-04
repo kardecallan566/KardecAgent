@@ -357,6 +357,29 @@ def _deterministic_literal_remove_operation(
             and raw_line.rstrip("\r\n").strip() in source_text
         ]
 
+    # "Last line" is a structural target and does not require the model to
+    # repeat the source text. The file fingerprint and line index bind the edit
+    # to the exact bytes inspected while preparing the approved plan.
+    last_line_intent = re.search(
+        r"\b(?:ultima|última)\s+linha\b|\blinha\s+final\b|\blast\s+line\b",
+        task,
+        re.IGNORECASE,
+    )
+    if last_line_intent:
+        if not file_lines:
+            return None
+        index = len(file_lines) - 1
+        line = file_lines[index].rstrip("\r\n").strip()
+        if not line:
+            return None
+        return {
+            "kind": "remove_line",
+            "path": target,
+            "line": line,
+            "line_index": index,
+            "expected_sha256": fingerprint["sha256"],
+        }
+
     matches = matching_indices(task)
     if not matches:
         add_intent = re.compile(
@@ -1817,6 +1840,7 @@ class AgentLoop:
                     index for index, raw_line in enumerate(raw_lines)
                     if raw_line.rstrip("\r\n").strip() == line
                 ]
+                expected_index = operation.get("line_index")
                 if before_fingerprint["sha256"] != expected_sha256:
                     if matching_indices:
                         raise RuntimeError(
@@ -1824,16 +1848,18 @@ class AgentLoop:
                         )
                     already_done = True
                 else:
-                    expected_index = operation.get("line_index")
                     if (
-                        len(matching_indices) != 1
-                        or not isinstance(expected_index, int)
+                        not isinstance(expected_index, int)
                         or isinstance(expected_index, bool)
-                        or matching_indices[0] != expected_index
+                        or expected_index < 0
+                        or expected_index >= len(raw_lines)
+                        or raw_lines[expected_index].rstrip("\r\n").strip() != line
                     ):
                         raise RuntimeError(
-                            f"the approved line is no longer uniquely located in {path}"
+                            f"the approved line no longer matches its inspected position in {path}"
                         )
+                    # The fingerprint proves the inspected file is unchanged;
+                    # the index selects the requested occurrence if lines repeat.
                     del raw_lines[expected_index]
                     expected_after = "".join(raw_lines)
             elif kind == "insert_python_symbol":
