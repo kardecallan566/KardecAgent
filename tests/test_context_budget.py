@@ -360,3 +360,64 @@ def test_image_base64_payload_is_not_counted_as_text_tokens():
 
     assert small_kind == large_kind == "estimated"
     assert small_count == large_count
+
+
+
+def test_compact_optional_context_progressively_truncates_single_large_optional_entries():
+    import json
+
+    manager = ContextBudgetManager()
+    payload = {
+        "task": "Remove lines 3 and 4 from loucura.py",
+        "approved_plan": {
+            "summary": "Remove exactly the two approved lines",
+            "steps": ["Inspect file", "Remove lines 3 and 4", "Read back and verify"],
+        },
+        "scope": ["loucura.py"],
+        "active_step": {"number": 2, "description": "Remove lines 3 and 4"},
+        "parent_context": {
+            "conversation_history": [{"content": "latest history " * 500}],
+            "project_map": {"summary": "project map " * 500},
+            "available_skills": [{"id": "python", "description": "skill details " * 500}],
+        },
+    }
+    messages = [
+        {"role": "system", "content": "Keep all safety rules."},
+        {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+    ]
+
+    compacted, report = manager.compact_optional_context(messages, input_limit=500)
+    result = json.loads(compacted[1]["content"])
+
+    assert result["task"] == payload["task"]
+    assert result["approved_plan"] == payload["approved_plan"]
+    assert result["scope"] == payload["scope"]
+    assert result["active_step"] == payload["active_step"]
+    assert len(result["parent_context"]["conversation_history"][0]["content"]) < 400
+    assert len(result["parent_context"]["project_map"]["summary"]) < 400
+    assert len(result["parent_context"]["available_skills"][0]["description"]) < 400
+    assert report["passes"] >= 2
+    assert report["removed"]["conversation_history_content_chars"] > 0
+    assert report["removed"]["summary_chars"] > 0
+    assert report["fit"] is True
+
+
+def test_compact_optional_context_does_not_truncate_non_optional_execution_evidence():
+    import json
+
+    manager = ContextBudgetManager()
+    evidence = "Observed file contents " * 200
+    payload = {
+        "task": "Inspect file",
+        "approved_plan": {"steps": ["Inspect"]},
+        "scope": ["loucura.py"],
+        "tool_evidence": {"read_file_result": evidence},
+        "parent_context": {"project_map": {"summary": "optional " * 300}},
+    }
+    messages = [{"role": "user", "content": json.dumps(payload)}]
+
+    compacted, _report = manager.compact_optional_context(messages, input_limit=200)
+    result = json.loads(compacted[0]["content"])
+
+    assert result["tool_evidence"]["read_file_result"] == evidence
+    assert result["approved_plan"] == payload["approved_plan"]
