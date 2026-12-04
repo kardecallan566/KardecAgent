@@ -1080,6 +1080,21 @@ class Orchestrator:
                                 model_switch_performed=False,
                                 child_board=child_board.as_dict(),
                             )
+                        def persist_recursive_progress(current_child_board: TaskBoard) -> None:
+                            if parent_state is not None:
+                                with self._progress_lock:
+                                    parent_state.record(
+                                        "subtask_recursive_progress",
+                                        "Nested child task progress was journaled without replacing the parent task board.",
+                                        subtask_id=subtask.id,
+                                        depth=_decomposition_depth + 1,
+                                        child_board=current_child_board.as_dict(),
+                                        model_switch_performed=False,
+                                    )
+                            # Persist the containing board, never overwrite it with a child board.
+                            if progress_callback is not None:
+                                progress_callback(board)
+
                         try:
                             recursive_orchestrator = (
                                 self if selected_llm is self.llm
@@ -1090,7 +1105,7 @@ class Orchestrator:
                                 parent_task,
                                 parent_plan,
                                 child_board,
-                                progress_callback=progress_callback,
+                                progress_callback=persist_recursive_progress,
                                 parent_state=parent_state,
                                 skill_prompt_sections=combined_skill_sections,
                                 skill_catalog=skill_catalog,
