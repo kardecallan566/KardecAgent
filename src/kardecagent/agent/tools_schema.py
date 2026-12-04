@@ -129,6 +129,14 @@ def parse_tool_call(content: str, *, expected_plan_step: int | None = None) -> T
     if not isinstance(payload, dict): raise ToolCallError("tool call must be a JSON object")
     tool = payload.get("tool")
     if not isinstance(tool, str) or not tool: raise ToolCallError("missing string field 'tool'")
+    arguments = payload.get("arguments", {})
+    # Compatibility alias emitted by some older/local models. It is a strict
+    # read-only mapping; the model's expected_evidence is descriptive, never trusted.
+    if tool == "inspect_file":
+        tool = "read_file"
+        if isinstance(arguments, dict):
+            arguments = dict(arguments)
+            arguments.pop("expected_evidence", None)
     if tool not in TOOL_SCHEMAS: raise ToolCallError("unknown tool: " + tool)
     plan_step = payload.get("plan_step")
     plan_step_inferred = False
@@ -148,7 +156,7 @@ def parse_tool_call(content: str, *, expected_plan_step: int | None = None) -> T
     if tool in STEP_REQUIRED_TOOLS and plan_step is None: raise ToolCallError("plan_step is required for this tool")
     return ToolCall(
         tool,
-        _validate_arguments(tool, payload.get("arguments", {})),
+        _validate_arguments(tool, arguments),
         plan_step,
         plan_step_inferred,
     )
@@ -186,6 +194,9 @@ def normalize_native_tool_call(name: str, arguments: Any) -> str:
     if not isinstance(arguments, dict):
         raise ToolCallError("native tool arguments must be an object")
     args = dict(arguments)
+    if name == "inspect_file":
+        name = "read_file"
+        args.pop("expected_evidence", None)
     plan_step = args.pop("plan_step", None)
     payload = {"tool": name, "arguments": args}
     if plan_step is not None:
