@@ -230,8 +230,10 @@ def test_nested_child_boards_round_trip_and_recover_all_running_nodes(tmp_path: 
     recovered = root.recover_interrupted()
     restored = root.as_dict()
 
+    # Recovery is deterministic depth-first: recover the parent, then
+    # each nested board before moving to the next sibling.
     assert recovered == [
-        "root-child", "root-child/nested-two", "root-child/nested-one/leaf-one"
+        "root-child", "root-child/nested-one/leaf-one", "root-child/nested-two"
     ]
     assert restored["execution_metadata"]["remaining_decomposition_budget"] == 17
     assert restored["child_boards"]["root-child"]["child_boards"]["nested-one"][
