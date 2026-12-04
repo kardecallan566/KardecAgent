@@ -154,6 +154,14 @@ def test_recursive_subtask_metadata_and_execution_steps_are_preserved(tmp_path: 
             "execution_steps": ["Inspect the target", "Apply the exact edit"],
             "parent_id": "parent-1",
             "depth": 2,
+        }, {
+            "id": "child-2",
+            "title": "Focused tests",
+            "objective": "Verify the focused edit",
+            "scope": ["tests/test_module.py"],
+            "plan_steps": [1],
+            "parent_id": "parent-1",
+            "depth": 2,
         }]
     })
 
