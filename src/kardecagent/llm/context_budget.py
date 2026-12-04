@@ -400,7 +400,7 @@ class ContextBudgetManager:
                     # Keep the newest end of conversational history; other
                     # optional metadata keeps its leading, most-ranked portion.
                     compacted = child[-limit:] if source == "conversation_history" else child[:limit]
-                    value[key] = compacted + "\\n[optional context compacted; inspect source for full content]"
+                    value[key] = compacted + "\n[optional context compacted; inspect source for full content]"
                     count_removed(key + "_chars", len(child) - len(compacted))
                     child = value[key]
                     changed = True
