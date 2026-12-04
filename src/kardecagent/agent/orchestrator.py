@@ -989,8 +989,11 @@ class Orchestrator:
                     fallback_message=summary,
                 ).as_dict()
                 summary = summary + " Diagnostic: " + diagnostic["message"]
+            final_status = "completed" if recursive_completed else result_state.status.value
+            if recursive_completed:
+                summary = "Subtask completed through recursively decomposed child tasks; all child evidence was collected."
             outcome = SpecialistOutcome.validate(
-                handoff, subtask_id=subtask.id, status=result_state.status.value,
+                handoff, subtask_id=subtask.id, status=final_status,
                 summary=summary, evidence=evidence[-10:],
             )
             if parent_state is not None:
@@ -1000,9 +1003,6 @@ class Orchestrator:
                         "Specialist returned a typed outcome for coordinator reconciliation.",
                         outcome=outcome.as_dict(),
                     )
-            final_status = "completed" if recursive_completed else result_state.status.value
-            if recursive_completed:
-                summary = "Subtask completed through recursively decomposed child tasks; all child evidence was collected."
             return SubtaskExecutionResult(
                 subtask.id, final_status, summary, evidence[-10:],
                 resume_step=result_state.active_plan_step,
