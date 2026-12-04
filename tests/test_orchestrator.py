@@ -745,6 +745,7 @@ def test_rejected_model_switch_recursively_splits_failed_subtask_on_primary_mode
     parent_state.transition(TaskStatus.RUNNING)
     approvals = []
     executions = []
+    persisted_board_ids = []
 
     def deny_switch(request):
         approvals.append(request)
@@ -797,6 +798,7 @@ def test_rejected_model_switch_recursively_splits_failed_subtask_on_primary_mode
         board,
         parent_state=parent_state,
         model_switch_approval_callback=deny_switch,
+        progress_callback=lambda current: persisted_board_ids.append(tuple(current.subtasks)),
     )
 
     assert result.completed
@@ -806,6 +808,8 @@ def test_rejected_model_switch_recursively_splits_failed_subtask_on_primary_mode
     assert len(executions) == 13  # root + 3 children + 9 grandchildren
     assert all(item["model"] == "small-local-model" for item in executions)
     assert all(item["scope"] == ("src",) for item in executions)
+    assert persisted_board_ids and all(ids == ("root-work",) for ids in persisted_board_ids)
+    assert any(event.event_type == "subtask_recursive_progress" for event in parent_state.events)
     assert [item["depth"] for item in executions].count(0) == 1
     assert [item["depth"] for item in executions].count(1) == 3
     assert [item["depth"] for item in executions].count(2) == 9
