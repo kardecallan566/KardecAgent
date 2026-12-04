@@ -261,12 +261,12 @@ class Orchestrator:
         approved = []
         for raw in approved_paths:
             if isinstance(raw, str) and raw.strip():
-                parts = tuple(part.casefold() for part in Path(raw.replace("\\\\", "/")).parts if part not in {"", ".", "/"})
+                parts = tuple(part.casefold() for part in Path(raw.replace("\\", "/")).parts if part not in {"", ".", "/"})
                 if parts:
                     approved.append(parts)
         for subtask in board.subtasks.values():
             for raw_scope in subtask.scope:
-                scope = tuple(part.casefold() for part in Path(raw_scope.replace("\\\\", "/")).parts if part not in {"", ".", "/"})
+                scope = tuple(part.casefold() for part in Path(raw_scope.replace("\\", "/")).parts if part not in {"", ".", "/"})
                 if not scope or not any(len(scope) >= len(path) and scope[:len(path)] == path for path in approved):
                     raise OrchestrationError(f"subtask {subtask.id} scope {raw_scope!r} is outside the approved file paths")
     @staticmethod
