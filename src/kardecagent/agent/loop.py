@@ -1907,7 +1907,7 @@ class AgentLoop:
                     or len(expected_lines) != end_line - start_line + 1
                 ):
                     raise ValueError("approved line range metadata is invalid")
-                actual_lines = [item.rstrip("\\r\\n") for item in raw_lines[start_line - 1:end_line]]
+                actual_lines = [item.rstrip("\r\n") for item in raw_lines[start_line - 1:end_line]]
                 if actual_lines != expected_lines:
                     raise RuntimeError(
                         f"the approved line range no longer matches its inspected content in {path}"
