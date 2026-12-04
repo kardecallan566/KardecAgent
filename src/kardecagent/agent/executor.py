@@ -1170,10 +1170,19 @@ class AgentExecutor:
                 continue
             break
         budget_manager = getattr(active_client, "context_budget_manager", None)
-        small_model_budget = (
-            getattr(budget_manager, "small_model_working_limit", 4096)
-            if budget_manager is not None else None
-        )
+        small_model_budget = None
+        if budget_manager is not None:
+            try:
+                profile_getter = getattr(active_client, "get_model_capability_profile", None)
+                profile = profile_getter() if callable(profile_getter) else None
+                small_model_budget = (
+                    budget_manager.budget_for_profile(profile).working_limit
+                    if profile is not None
+                    else budget_manager.small_model_working_limit
+                )
+            except Exception:
+                # Unknown metadata uses the conservative small-model prompt.
+                small_model_budget = budget_manager.small_model_working_limit
         use_compact_prompt = isinstance(small_model_budget, int) and small_model_budget <= 4096
         skill_sections = list((context or {}).get("skill_prompt_sections", []))
         if use_compact_prompt:
