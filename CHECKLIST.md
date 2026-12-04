@@ -449,3 +449,18 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [ ] Add provider conformance suites for native tools, JSON mode, context reporting, vision payloads and error semantics.
 - [ ] Feed persisted behavioral benchmark evidence into task-aware candidate ranking only after repeated task-specific samples.
 - [ ] Validate end-to-end approval UX, resume behavior and model switch telemetry in the packaged Studio build.
+
+
+## M12 / Recursive Execution Without Model-Switch Consent
+
+- [x] Treat model switching as an optional optimization; a declined or unavailable switch must not cancel an otherwise permitted task.
+- [x] Retry the approved plan only through the existing bounded recovery policy before decomposing further.
+- [x] Split oversized multi-step subtasks into balanced, ordered child slices.
+- [x] Split a single oversized step into inspect, smallest-change implementation, and verification phases.
+- [x] Recursively split eligible context, output, protocol and iteration-limit failures up to depth 5 and a shared 32-child budget.
+- [x] Preserve the same selected model, approved parent plan, exact file scope, specialist role and permissions for every descendant; never request or perform an implicit model switch.
+- [x] Persist hierarchy metadata and emit recursive decomposition start/progress/completion events with child evidence.
+- [x] Add regression coverage proving a declined large-model recommendation still completes through the small model's recursive child tasks.
+- [ ] Validate on real Ollama models, including a task requiring more than five leaf operations and interruption/resume during nested execution.
+- [ ] Surface nested task hierarchy, depth, retries, remaining decomposition budget and per-child verification in Studio Tasks.
+- [ ] Extend resumability to restore the exact nested child cursor rather than replaying the parent subtask after interruption.
