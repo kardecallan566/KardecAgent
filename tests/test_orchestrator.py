@@ -711,3 +711,107 @@ def test_orchestrator_records_failure_route_without_changing_role(tmp_path):
     recommendation = route_events[0].data["recommendation"]
     assert recommendation["suggested_role"] == "tester"
     assert recommendation["automatic_reassignment"] is False
+
+
+
+def test_rejected_model_switch_recursively_splits_failed_subtask_on_primary_model(
+    tmp_path: Path, monkeypatch
+):
+    from types import SimpleNamespace
+    from kardecagent.agent.loop import AgentLoop
+    from kardecagent.agent.state import TaskState
+    from kardecagent.llm.router import EscalatingLLMClient
+
+    class ModelClient:
+        def __init__(self, model, strengths):
+            self.model = model
+            self.model_capabilities = {"strengths": strengths}
+
+        def chat(self, messages, *, temperature=0.2):
+            raise AssertionError("recursive fallback test must not call model planning")
+
+    primary = ModelClient("small-local-model", ["reasoning"])
+    specialist = ModelClient("large-coder-model", ["coding"])
+    orchestrator = Orchestrator(
+        EscalatingLLMClient(primary, [specialist]),
+        Settings(max_iterations=1, max_parallel_subtasks=1),
+    )
+    board = TaskBoard()
+    board.add(Subtask(
+        "root-work", "Implement feature", "Implement the requested feature",
+        role="developer", scope=("src",), plan_steps=(1,),
+    ))
+    parent_state = TaskState("Implement feature", str(tmp_path))
+    parent_state.transition(TaskStatus.RUNNING)
+    approvals = []
+    executions = []
+
+    def deny_switch(request):
+        approvals.append(request)
+        return False
+
+    def fake_execute(self, *args, **kwargs):
+        state = args[3]
+        subtask = kwargs["context"]["subtask"]
+        executions.append({
+            "model": self.llm.model,
+            "depth": subtask["depth"],
+            "steps": list(args[2].steps),
+            "scope": kwargs["allowed_scope"],
+        })
+        if subtask["depth"] == 0:
+            state.record(
+                "model_request_failed",
+                "Insufficient safe output-token headroom for the current context window.",
+                error="Insufficient safe output-token headroom for the current context window.",
+            )
+            state.transition(TaskStatus.MAX_ITERATIONS, reason="The small model could not finish this oversized step.")
+            state.record("max_iterations", "Maximum execution iterations reached.")
+            return state
+        state.transition(TaskStatus.VERIFYING, reason="Focused child task verification.")
+        state.transition(TaskStatus.VERIFIED, reason="Focused child task verified.")
+        state.record("completed", "Focused child task completed.", result="child read-back verified")
+        state.transition(TaskStatus.COMPLETED, reason="Focused child task completed.")
+        return state
+
+    monkeypatch.setattr(AgentLoop, "execute_approved_plan", fake_execute)
+    monkeypatch.setattr(
+        orchestrator.recovery,
+        "recover",
+        lambda *args, **kwargs: RecoveryResult(True, resume_step=1),
+    )
+    monkeypatch.setattr(
+        orchestrator.retry_policy,
+        "decide",
+        lambda **kwargs: SimpleNamespace(
+            allowed=False, reason="test disables retries", attempt=1, iteration_limit=1
+        ),
+    )
+
+    result = orchestrator.execute_approved_plan(
+        tmp_path,
+        "Implement feature",
+        make_plan(1),
+        board,
+        parent_state=parent_state,
+        model_switch_approval_callback=deny_switch,
+    )
+
+    assert result.completed
+    assert len(approvals) == 1
+    assert approvals[0].target_model == "large-coder-model"
+    assert len(executions) == 4  # failed parent + inspect / implement / verify
+    assert all(item["model"] == "small-local-model" for item in executions)
+    assert all(item["scope"] == ("src",) for item in executions)
+    assert [item["depth"] for item in executions] == [0, 1, 1, 1]
+    assert len({tuple(item["steps"]) for item in executions[1:]}) == 3
+    assert any(
+        event.event_type == "subtask_recursive_decomposition_started"
+        and event.data["model_switch_performed"] is False
+        for event in parent_state.events
+    )
+    assert any(
+        event.event_type == "subtask_recursive_decomposition_finished"
+        and event.data["completed"] is True
+        for event in parent_state.events
+    )
