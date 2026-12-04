@@ -357,6 +357,10 @@ class ContextBudgetManager:
             "project_files", "project_symbols", "project_map", "active_editor",
             "project_memory", "project_brief",
         }
+        list_sources = {
+            "conversation_history", "available_skills", "skill_prompt_sections",
+            "project_files", "project_symbols",
+        }
         optional_text_keys = {
             "summary", "description", "content", "text", "snippet",
             "documentation", "output", "result", "details", "prompt",
@@ -378,7 +382,7 @@ class ContextBudgetManager:
                 return False
             for key, child in list(value.items()):
                 child_optional = in_optional or key in optional_roots
-                if key in {"conversation_history", "available_skills", "skill_prompt_sections", "project_files"} and isinstance(child, list) and len(child) > 1:
+                if key in list_sources and isinstance(child, list) and len(child) > 1:
                     retained = child[-1:] if key == "conversation_history" else child[:1]
                     count_removed(key, len(child) - len(retained))
                     value[key] = retained
