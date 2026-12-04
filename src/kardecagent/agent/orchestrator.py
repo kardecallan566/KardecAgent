@@ -643,12 +643,27 @@ class Orchestrator:
                 str(getattr(client, "model", "unknown")), client
             )
         approved_subtask_clients: dict[str, object] = {}
+        model_switch_declined = False
         for recommendation in model_recommendations:
             subtask_id = recommendation["subtask_id"]
             target_model = str(recommendation.get("model", primary_model))
             reason = str(recommendation.get("reason", "Model capability recommendation."))
             if target_model == primary_model or target_model not in clients_by_name:
                 approved_subtask_clients[subtask_id] = self.llm
+                continue
+            if model_switch_declined:
+                approved_subtask_clients[subtask_id] = self.llm
+                if parent_state is not None:
+                    parent_state.record(
+                        "subtask_model_switch_refusal_persisted",
+                        "A previous model-switch refusal remains in force for the whole task; this subtask stays on the current model.",
+                        subtask_id=subtask_id,
+                        current_model=primary_model,
+                        recommended_model=target_model,
+                        selected_model=primary_model,
+                        approved=False,
+                        model_switch_performed=False,
+                    )
                 continue
             request = ModelSwitchRequest(
                 current_model=primary_model,
@@ -657,7 +672,11 @@ class Orchestrator:
                 trigger="subtask_assignment",
             )
             if model_switch_approval_callback is None:
+                model_switch_declined = True
                 approved_subtask_clients[subtask_id] = self.llm
+                setter = getattr(self.llm, "set_approval_callback", None)
+                if callable(setter):
+                    setter(None)
                 if parent_state is not None:
                     parent_state.record(
                         "subtask_model_approval_required",
@@ -683,7 +702,11 @@ class Orchestrator:
                 selected_llm.set_approval_callback(model_switch_approval_callback)
                 approved_subtask_clients[subtask_id] = selected_llm
             else:
+                model_switch_declined = True
                 approved_subtask_clients[subtask_id] = self.llm
+                setter = getattr(self.llm, "set_approval_callback", None)
+                if callable(setter):
+                    setter(None)
             if parent_state is not None:
                 parent_state.record(
                     "subtask_model_selected" if approved else "subtask_model_switch_rejected",
