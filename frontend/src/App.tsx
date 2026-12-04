@@ -635,6 +635,9 @@ function App() {
   const activityFileCount = runtimeEvents.filter(event => activityCategory(event.type) === "files").length;
   const activityApprovalCount = runtimeEvents.filter(event => event.type.includes("approval")).length;
   const modelResponseEvents = runtimeEvents.filter(event => event.type === "model_response_received");
+  const modelFailureEvents = runtimeEvents.filter(event => event.type === "model_request_failed");
+  const modelTelemetryEvents = [...modelResponseEvents, ...modelFailureEvents];
+  const modelFailureLatencySeconds = sumTelemetry(modelFailureEvents, "duration_seconds");
   const toolFinishedEvents = runtimeEvents.filter(event => event.type === "tool_result" || event.type === "tool_error");
   const sumTelemetry = (events: RuntimeEventItem[], key: string): number | null => {
     const values = events.map(event => event.data?.[key]).filter((value): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0);
@@ -655,10 +658,11 @@ function App() {
   const processCpuSeconds = typeof latestProcessEvent?.data?.process_cpu_seconds === "number" ? latestProcessEvent.data.process_cpu_seconds : null;
   const processMemoryBytes = typeof latestMemoryEvent?.data?.process_memory_bytes === "number" ? latestMemoryEvent.data.process_memory_bytes : null;
   const processMemoryKind = typeof latestMemoryEvent?.data?.process_memory_kind === "string" ? latestMemoryEvent.data.process_memory_kind : null;
-  const modelTelemetry = Object.values(modelResponseEvents.reduce<Record<string, { model: string; calls: number; inputTokens: number; outputTokens: number; knownInput: number; knownOutput: number; latencySeconds: number; providerLatencySeconds: number; knownLatency: number; knownProviderLatency: number }>>((groups, event) => {
+  const modelTelemetry = Object.values(modelTelemetryEvents.reduce<Record<string, { model: string; calls: number; failures: number; inputTokens: number; outputTokens: number; knownInput: number; knownOutput: number; latencySeconds: number; providerLatencySeconds: number; knownLatency: number; knownProviderLatency: number }>>((groups, event) => {
     const model = typeof event.data?.model === "string" ? event.data.model : "modelo não identificado";
-    const group = groups[model] || (groups[model] = { model, calls: 0, inputTokens: 0, outputTokens: 0, knownInput: 0, knownOutput: 0, latencySeconds: 0, providerLatencySeconds: 0, knownLatency: 0, knownProviderLatency: 0 });
-    group.calls += 1;
+    const group = groups[model] || (groups[model] = { model, calls: 0, failures: 0, inputTokens: 0, outputTokens: 0, knownInput: 0, knownOutput: 0, latencySeconds: 0, providerLatencySeconds: 0, knownLatency: 0, knownProviderLatency: 0 });
+    if (event.type === "model_request_failed") group.failures += 1;
+    else group.calls += 1;
     if (typeof event.data?.input_tokens === "number") { group.inputTokens += event.data.input_tokens; group.knownInput += 1; }
     if (typeof event.data?.output_tokens === "number") { group.outputTokens += event.data.output_tokens; group.knownOutput += 1; }
     if (typeof event.data?.duration_seconds === "number") { group.latencySeconds += event.data.duration_seconds; group.knownLatency += 1; }
@@ -2630,9 +2634,10 @@ function App() {
                 <div className="process-section-title"><strong><Activity size={15}/> Telemetria real da execução</strong><span>{runtimeEvents.length} eventos recentes · buffer da sessão</span></div>
                 <p className="task-telemetry-intro">Métricas calculadas a partir das respostas dos provedores e das operações reais do Core. Tokens só são contabilizados quando o provedor informa o uso; valores ausentes não são estimados.</p>
                 <div className="task-telemetry-grid">
-                  <article><span>CHAMADAS AO MODELO</span><strong>{runtimeEvents.filter(event => event.type === "model_request_started").length}</strong><small>{modelResponseEvents.length} respostas recebidas</small></article>
+                  <article><span>CHAMADAS AO MODELO</span><strong>{runtimeEvents.filter(event => event.type === "model_request_started").length}</strong><small>{modelResponseEvents.length} respostas · {modelFailureEvents.length} falhas</small></article>
                   <article><span>TOKENS DE ENTRADA</span><strong>{formatTelemetryCount(modelInputTokens)}</strong><small>Saída: {formatTelemetryCount(modelOutputTokens)} tokens · cobertura parcial quando aplicável</small></article>
-                  <article><span>LATÊNCIA LLM</span><strong>{formatTelemetryDuration(modelLatencySeconds)}</strong><small>Tempo medido no executor</small></article>
+                  <article><span>LATÊNCIA LLM</span><strong>{formatTelemetryDuration(modelLatencySeconds)}</strong><small>Tempo total de respostas e requisições que falharam</small></article>
+                  <article><span>FALHAS DE MODELO</span><strong>{modelFailureEvents.length}</strong><small>{formatTelemetryDuration(modelFailureLatencySeconds)} acumulados em falhas</small></article>
                   <article><span>LATÊNCIA DO PROVEDOR</span><strong>{formatTelemetryDuration(providerLatencySeconds)}</strong><small>Disponível quando a API informa</small></article>
                   <article><span>FERRAMENTAS EXECUTADAS</span><strong>{toolFinishedEvents.length}</strong><small>{formatTelemetryDuration(toolLatencySeconds)} wall · {formatTelemetryDuration(toolCpuSeconds)} CPU · {formatTelemetryBytes(toolOutputBytes)} de saída</small></article>
                   <article><span>TEMPO DE CPU DO PROCESSO</span><strong>{formatTelemetryDuration(processCpuSeconds)}</strong><small>CPU acumulada desde o início da tarefa</small></article>
@@ -2641,7 +2646,7 @@ function App() {
                 </div>
                 {modelTelemetry.length > 0 && <div className="task-telemetry-breakdown">
                   <strong>Uso por modelo</strong>
-                  {modelTelemetry.map(item => <div key={item.model}><span>{item.model}</span><small>{item.calls} chamadas · entrada {item.knownInput ? item.inputTokens.toLocaleString("pt-BR") : "—"} · saída {item.knownOutput ? item.outputTokens.toLocaleString("pt-BR") : "—"} · latência {item.knownLatency ? formatTelemetryDuration(item.latencySeconds) : "—"} · provedor {item.knownProviderLatency ? formatTelemetryDuration(item.providerLatencySeconds) : "—"}</small></div>)}
+                  {modelTelemetry.map(item => <div key={item.model}><span>{item.model}</span><small>{item.calls} respostas · {item.failures} falhas · entrada {item.knownInput ? item.inputTokens.toLocaleString("pt-BR") : "—"} · saída {item.knownOutput ? item.outputTokens.toLocaleString("pt-BR") : "—"} · latência {item.knownLatency ? formatTelemetryDuration(item.latencySeconds) : "—"} · provedor {item.knownProviderLatency ? formatTelemetryDuration(item.providerLatencySeconds) : "—"}</small></div>)}
                 </div>}
               </section>
 
