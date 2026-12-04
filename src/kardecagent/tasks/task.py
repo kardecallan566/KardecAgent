@@ -26,14 +26,14 @@ class Subtask:
     dependencies: tuple[str, ...] = ()
     completion_criteria: tuple[str, ...] = ()
     plan_steps: tuple[int, ...] = ()
-    execution_steps: tuple[str, ...] = ()
-    parent_id: str | None = None
-    depth: int = 0
     status: SubtaskStatus = SubtaskStatus.PENDING
     result: str | None = None
     evidence: list[str] = field(default_factory=list)
     iterations: int = 0
     current_step: int = 1
+    execution_steps: tuple[str, ...] = ()
+    parent_id: str | None = None
+    depth: int = 0
 
     def as_dict(self) -> dict:
         return {
