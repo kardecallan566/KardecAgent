@@ -1659,11 +1659,15 @@ class AgentExecutor:
                              step=step, evidence=action.arguments["evidence"], progress=tracker.as_dict())
                 if persistence_callback is not None:
                     persistence_callback(state, plan)
-                messages += [{"role": "assistant", "content": response.content},
-                             {"role": "user", "content": json.dumps({
-                                 "plan_progress": tracker.as_dict(),
-                                 "instruction": "Continue with the new active plan step.",
-                             })}]
+                messages += [
+                    {"role": "assistant", "content": response.content,
+                     "kardecagent_ephemeral": True,
+                     "kardecagent_context_source": "execution_action"},
+                    {"role": "user", "content": json.dumps({
+                        "plan_progress": tracker.as_dict(),
+                        "instruction": "Continue with the new active plan step.",
+                    }), "kardecagent_context_source": "execution_step_feedback"},
+                ]
                 continue
 
             if action.tool == "finish":
