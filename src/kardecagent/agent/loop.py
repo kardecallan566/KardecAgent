@@ -357,6 +357,27 @@ def _deterministic_literal_remove_operation(
             and raw_line.rstrip("\r\n").strip() in source_text
         ]
 
+    # Numeric line ranges are deterministic: bind the approved edit to the exact
+    # file fingerprint and the literal lines observed during plan preparation.
+    range_match = re.search(
+        r"\\blinhas?\\s+(\\d+)\\s*(?:-|–|a|até|e)\\s*(\\d+)\\b",
+        task, re.IGNORECASE,
+    )
+    if range_match:
+        start_line, end_line = (int(range_match.group(1)), int(range_match.group(2)))
+        if start_line < 1 or end_line < start_line or end_line > len(file_lines):
+            return None
+        selected = [line.rstrip("\\r\\n") for line in file_lines[start_line - 1:end_line]]
+        if not selected or any(not line.strip() for line in selected):
+            return None
+        return {
+            "kind": "remove_lines", "path": target,
+            "start_line": start_line, "end_line": end_line,
+            "expected_lines": selected,
+            "line": f"{start_line}-{end_line}",
+            "expected_sha256": fingerprint["sha256"],
+        }
+
     # "Last line" is a structural target and does not require the model to
     # repeat the source text. The file fingerprint and line index bind the edit
     # to the exact bytes inspected while preparing the approved plan.
@@ -1070,6 +1091,14 @@ class AgentLoop:
                             completion = f"A {symbol_kind} '{symbol_name}' foi substituída e o arquivo continua sintaticamente válido."
                         else:
                             completion = f"A {symbol_kind} '{symbol_name}' foi removida e o arquivo continua sintaticamente válido."
+                elif kind == "remove_lines":
+                    start_line, end_line = operation["start_line"], operation["end_line"]
+                    summary = f"Remover as linhas {start_line}-{end_line} do arquivo {target_path}."
+                    description = (
+                        f"Remover as linhas {start_line}-{end_line} de {target_path}. "
+                        f"Conteúdo observado: {operation['expected_lines']!r}"
+                    )
+                    completion = f"As linhas {start_line}-{end_line} foram removidas de {target_path}."
                 else:
                     line = operation["line"]
                     removing = kind == "remove_line"
@@ -1799,7 +1828,7 @@ class AgentLoop:
             if not isinstance(operation, dict):
                 raise ValueError("unsupported deterministic file microtask")
             kind = operation.get("kind")
-            if kind not in {"append_line", "remove_line", "remove_python_symbol", "replace_python_symbol", "insert_python_symbol"}:
+            if kind not in {"append_line", "remove_line", "remove_lines", "remove_python_symbol", "replace_python_symbol", "insert_python_symbol"}:
                 raise ValueError("unsupported deterministic file microtask")
             path = operation.get("path")
             line = operation.get("line", operation.get("symbol_name"))
@@ -1862,6 +1891,29 @@ class AgentLoop:
                     # the index selects the requested occurrence if lines repeat.
                     del raw_lines[expected_index]
                     expected_after = "".join(raw_lines)
+            elif kind == "remove_lines":
+                raw_lines = before.splitlines(keepends=True)
+                start_line, end_line = operation.get("start_line"), operation.get("end_line")
+                expected_lines = operation.get("expected_lines")
+                if before_fingerprint["sha256"] != expected_sha256:
+                    raise RuntimeError(
+                        f"file changed after plan approval; refusing to remove lines from {path}"
+                    )
+                if (
+                    not isinstance(start_line, int) or isinstance(start_line, bool)
+                    or not isinstance(end_line, int) or isinstance(end_line, bool)
+                    or start_line < 1 or end_line < start_line or end_line > len(raw_lines)
+                    or not isinstance(expected_lines, list)
+                    or len(expected_lines) != end_line - start_line + 1
+                ):
+                    raise ValueError("approved line range metadata is invalid")
+                actual_lines = [item.rstrip("\\r\\n") for item in raw_lines[start_line - 1:end_line]]
+                if actual_lines != expected_lines:
+                    raise RuntimeError(
+                        f"the approved line range no longer matches its inspected content in {path}"
+                    )
+                del raw_lines[start_line - 1:end_line]
+                expected_after = "".join(raw_lines)
             elif kind == "insert_python_symbol":
                 import ast
                 if before_fingerprint["sha256"] != expected_sha256:
@@ -2027,9 +2079,8 @@ class AgentLoop:
             after_lines = after.splitlines()
             if kind == "append_line":
                 line_state_verified = line in after_lines
-            elif kind == "remove_line":
-                # Exact read-back equality against the approved post-edit content
-                # is authoritative; duplicate copies elsewhere may legitimately remain.
+            elif kind in {"remove_line", "remove_lines"}:
+                # Exact read-back equality is authoritative; repeated text elsewhere may remain.
                 line_state_verified = after == expected_after
             else:
                 import ast
@@ -2058,7 +2109,7 @@ class AgentLoop:
                 raise IOError(f"requested line state was not verified for {path}")
 
             after_fingerprint = filesystem.file_fingerprint(path)
-            tool_name = ("append_file" if kind == "append_line" else "remove_line" if kind == "remove_line" else "remove_python_symbol" if kind == "remove_python_symbol" else "replace_python_symbol" if kind == "replace_python_symbol" else "insert_python_symbol")
+            tool_name = ("append_file" if kind == "append_line" else "remove_line" if kind in {"remove_line", "remove_lines"} else "remove_python_symbol" if kind == "remove_python_symbol" else "replace_python_symbol" if kind == "replace_python_symbol" else "insert_python_symbol")
             changed = not already_done
             state.record(
                 "tool_result",
