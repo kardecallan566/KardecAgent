@@ -61,6 +61,22 @@ class TaskCapabilityAnalyzer:
 
     @staticmethod
     def _message_text(messages: Sequence[Mapping[str, Any]]) -> str:
+        def without_image_payload(value: Any) -> Any:
+            if isinstance(value, list):
+                return [without_image_payload(item) for item in value]
+            if isinstance(value, Mapping):
+                kind = str(value.get("type", "")).casefold()
+                if kind in {"image", "image_url", "input_image"} or "image_url" in value:
+                    return {"type": "image", "payload": "[image payload omitted from text estimate]"}
+                result = {}
+                for key, item in value.items():
+                    if key in {"data", "b64_json", "base64"} and isinstance(item, str) and len(item) > 256:
+                        result[key] = "[binary payload omitted from text estimate]"
+                    else:
+                        result[key] = without_image_payload(item)
+                return result
+            return value
+
         parts: list[str] = []
         for message in messages:
             content = message.get("content", "")
@@ -68,7 +84,7 @@ class TaskCapabilityAnalyzer:
                 parts.append(content)
             elif isinstance(content, (dict, list)):
                 try:
-                    parts.append(json.dumps(content, ensure_ascii=False, default=str))
+                    parts.append(json.dumps(without_image_payload(content), ensure_ascii=False, default=str))
                 except (TypeError, ValueError):
                     parts.append(str(content))
             else:
