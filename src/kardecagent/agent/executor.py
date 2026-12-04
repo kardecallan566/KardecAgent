@@ -1224,6 +1224,8 @@ class AgentExecutor:
              "kardecagent_canonical": True},
         ]
 
+        if messages and isinstance(messages[0], dict):
+            messages[0]["kardecagent_task_type"] = "coding"
         route_decision = evaluate_task_model_route(
             self.llm, messages, tools=tool_definitions()
         )
