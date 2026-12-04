@@ -293,7 +293,8 @@ def test_prepare_context_measures_and_trims_only_marked_ephemeral_messages(monke
     assert all("kardecagent_ephemeral" not in item for item in prepared)
     assert info["count_kind"] == "estimated"
     assert info["removed_ephemeral_message_indexes"] == [2]
-    assert info["overflow_tokens"] > 0
+    assert info["initial_overflow_tokens"] > 0
+    assert info["overflow_tokens"] == info["remaining_overflow_tokens"] == 0
 
 
 def test_chat_attaches_context_budget_telemetry_without_sending_internal_flags(monkeypatch):
