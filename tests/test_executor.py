@@ -1119,3 +1119,28 @@ def test_executor_returns_completed_after_verified_append_when_next_model_call_f
     assert target.read_text(encoding="utf-8") == '# arquivo de teste\nprinto("kaka")\n'
     assert any(event.event_type == "model_request_failed_after_delivery" for event in result.events)
     assert any(event.event_type == "delivery_reconciled" for event in result.events)
+
+
+def test_delivery_reconciliation_supports_legacy_persisted_write_event_with_fresh_readback(tmp_path: Path):
+    import hashlib
+    import json
+
+    content = 'printo("kaka")\\n'
+    (tmp_path / "loucura.py").write_text(content, encoding="utf-8")
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    plan = ExecutionPlan(
+        "Append one literal line", ["Append", "Read back"], [],
+        impact_analysis={"planned_paths": ["loucura.py"]},
+    )
+    state = make_state(tmp_path)
+    state.transition(TaskStatus.RUNNING, reason="Legacy persisted write event has no readback flag.")
+    state.record(
+        "tool_result", "append_file executed by an older Core version.",
+        tool="append_file", path="loucura.py",
+        result=json.dumps({"ok": True, "fingerprint": {"sha256": digest}}),
+    )
+
+    assert AgentExecutor._reconcile_verified_simple_append(
+        tmp_path, 'coloque printo("kaka") no arquivo loucura.py', plan, state
+    ) is True
+    assert state.status is TaskStatus.COMPLETED
