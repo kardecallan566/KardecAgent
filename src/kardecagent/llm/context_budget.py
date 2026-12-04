@@ -161,13 +161,38 @@ class ContextBudgetManager:
         self._last_measurement = result
         return result
 
+    @staticmethod
+    def _text_count_representation(value: Any) -> str:
+        """Represent multimodal content without counting encoded binary payloads as prose."""
+        def sanitize(item: Any) -> Any:
+            if isinstance(item, list):
+                return [sanitize(part) for part in item]
+            if isinstance(item, Mapping):
+                kind = str(item.get("type", "")).casefold()
+                if kind in {"image", "image_url", "input_image"} or "image_url" in item:
+                    return {"type": "image", "payload": "[image payload omitted from text estimate]"}
+                result = {}
+                for key, child in item.items():
+                    if key in {"data", "b64_json", "base64"} and isinstance(child, str) and len(child) > 256:
+                        result[key] = "[binary payload omitted from text estimate]"
+                    else:
+                        result[key] = sanitize(child)
+                return result
+            return item
+
+        if isinstance(value, str):
+            return value
+        try:
+            return json.dumps(sanitize(value), ensure_ascii=False, separators=(",", ":"), default=str)
+        except (TypeError, ValueError):
+            return str(sanitize(value))
+
     def count_messages(self, messages: Iterable[Mapping[str, Any]]) -> tuple[int, str]:
         total = 0
         kind = "exact" if self.tokenizer else "estimated"
         for message in messages:
             role = str(message.get("role", ""))
-            content = message.get("content", "")
-            text = content if isinstance(content, str) else repr(content)
+            text = self._text_count_representation(message.get("content", ""))
             count, item_kind = self.count_text(role + "\n" + text)
             total += count + 4
             if item_kind != "exact":
