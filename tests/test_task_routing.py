@@ -91,3 +91,25 @@ def test_runtime_routing_reports_planner_failure_without_blocking_task():
     assert result["available"] is False
     assert result["status"] == "planning_failed"
     assert "inventory unavailable" in result["error"]
+
+
+
+def test_runtime_routing_does_not_switch_when_active_model_is_eligible():
+    router = FakeRouter(approved=True)
+
+    class EligibleCurrentPlan(FakePlan):
+        candidates = (
+            SimpleNamespace(model="small-model", provider="ollama", eligible=True),
+            SimpleNamespace(model="large-model", provider="ollama", eligible=True),
+        )
+
+    router.plan_task_route = lambda *_args, **_kwargs: EligibleCurrentPlan()
+
+    result = evaluate_task_model_route(
+        router, [{"role": "user", "content": "Implement a feature"}]
+    )
+
+    assert result["status"] == "current_model_eligible"
+    assert result["current_model_eligible"] is True
+    assert router.model == "small-model"
+    assert router.escalation_calls == []
