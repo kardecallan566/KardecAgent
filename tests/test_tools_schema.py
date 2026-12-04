@@ -246,3 +246,18 @@ def test_contextual_code_search_requires_active_plan_step():
     }))
     assert action.tool == "search_code"
     assert action.arguments["paths"] == ["src"]
+
+
+
+def test_inspect_file_legacy_alias_maps_to_read_file():
+    action = parse_tool_call(
+        '{"tool":"inspect_file","arguments":{"path":"loucura.py",'
+        '"expected_evidence":{"content":"untrusted model claim"}}, "plan_step":1}'
+    )
+    assert action.tool == "read_file"
+    assert action.arguments == {"path": "loucura.py"}
+
+
+def test_unknown_tool_is_still_rejected_after_alias_normalization():
+    with pytest.raises(ToolCallError, match="unknown tool: arbitrary_file_reader"):
+        parse_tool_call('{"tool":"arbitrary_file_reader","arguments":{},"plan_step":1}')
