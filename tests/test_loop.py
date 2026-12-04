@@ -1739,3 +1739,32 @@ def test_simple_append_request_completes_and_reports_readback_without_model(tmp_
     assert completed.data["operation"] == "append_line"
     assert completed.data["readback_verified"] is True
     assert completed.data["model_inference_used"] is False
+
+
+
+def test_calculator_single_file_plan_is_not_mistaken_for_deterministic_microtask(tmp_path: Path):
+    from kardecagent.agent.adaptive_intelligence import AdaptiveIntelligenceEngine
+
+    task = "basicamente criar uma calculadora em python e colocar dentro do arquivo loucura.py"
+    plan = _deterministic_simple_file_plan(task)
+
+    assert plan is not None
+    assert plan.deterministic_operation is None
+    assessment = AdaptiveIntelligenceEngine().assess(
+        task,
+        plan_steps=plan.steps,
+        project_file_count=1,
+    )
+    assert assessment.recommend_decomposition is True
+
+
+def test_true_literal_single_file_operation_remains_deterministic(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("print('antes')\n", encoding="utf-8")
+    task = 'adicione dentro do arquivo loucura.py o comando print("kardec")'
+    plan = _deterministic_simple_file_plan(task)
+
+    assert plan is not None
+    operation = _deterministic_literal_append_operation(tmp_path, task, "loucura.py")
+    assert operation is not None
+    assert operation["kind"] == "append_line"

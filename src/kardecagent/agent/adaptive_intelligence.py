@@ -11,6 +11,7 @@ _COMPLEXITY_SIGNALS = {
     "database": 2, "backend": 2, "frontend": 2, "integration": 2,
     "debug": 2, "debugging": 2, "performance": 2, "optimize": 2,
     "implement": 2, "build": 2, "create": 1, "fix": 1, "test": 1,
+    "calculator": 2, "calculadora": 2,
     "implemente": 2, "implementar": 2, "criar": 1, "corrigir": 1,
     "refatorar": 2, "segurança": 3, "seguranca": 3, "arquitetura": 3,
     "migração": 2, "migracao": 2, "banco": 2, "depurar": 2,
@@ -100,7 +101,18 @@ class AdaptiveIntelligenceEngine:
         if risks:
             factors.append("sensitive operation indicators present")
         level = "high" if score >= 9 else "medium" if score >= 4 else "low"
-        decompose = level == "high" or (level == "medium" and len(steps) >= 4)
+        complex_single_file_artifact = (
+            bool(tokens & {"calculator", "calculadora"})
+            and bool(tokens & {"create", "build", "implement", "criar", "construir", "implementar"})
+            and len(steps) >= 2
+        )
+        if complex_single_file_artifact:
+            factors.append("multi-step application artifact in a single file")
+        decompose = (
+            level == "high"
+            or (level == "medium" and len(steps) >= 4)
+            or complex_single_file_artifact
+        )
         return ComplexityAssessment(score, level, tuple(factors),
             requested_parallelism if decompose else 1, decompose,
             level == "high", risks)

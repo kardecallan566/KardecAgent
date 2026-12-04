@@ -490,3 +490,14 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [ ] Validate full Python suite and Studio CI on the final SHA.
 - [ ] Run Ollama behavioral tests against installed small models (including qwen2.5-coder:3b and lfm3:latest) and capture actual provider/model identity, request duration and protocol outcome.
 - [ ] Review whether unknown capability cases need a bounded behavioral probe for tasks that explicitly require JSON Schema output.
+
+
+## M15 / Complex single-file work must remain decomposable
+
+- [x] Distinguish a generic one-file approval plan from a prepared deterministic microtask.
+- [x] Keep compact single-file context while allowing complex tasks to enter the decomposer.
+- [x] Add adaptive complexity signals for calculator/application creation in a single file.
+- [x] Force decomposition for multi-step calculator creation even when the approved target is one file.
+- [x] Preserve the deterministic path for literal append/remove and other fully prepared operations.
+- [ ] Validate regression suite and Studio CI on the final SHA.
+- [ ] Validate with Ollama small model: create a calculator in `loucura.py`, decompose after protocol failure, execute inspect/implement/verify and read back the file.

@@ -1534,8 +1534,11 @@ class AgentLoop:
             if event.event_type == "plan_fallback_created"
             and event.data.get("planning_mode") == "deterministic_single_file"
         ), None)
-        deterministic_single_file = deterministic_single_file_event is not None
-        if deterministic_single_file:
+        # A generic one-file plan is not automatically a deterministic
+        # microtask. Only an operation with a fully prepared, approved payload
+        # may bypass decomposition and model execution.
+        deterministic_single_file = plan.deterministic_operation is not None
+        if deterministic_single_file_event is not None:
             target_path = deterministic_single_file_event.data.get("target_path")
             # A one-file operation has a fixed inspect/edit/read-back workflow.
             # Do not burden a small local model with unrelated project inventory,
@@ -1551,8 +1554,8 @@ class AgentLoop:
             }
             state.record(
                 "small_model_context_compacted",
-                "Optional project context was excluded for a deterministic single-file operation.",
-                mode="single_file_minimal",
+                "Optional project context was compacted for a bounded single-file plan; complex work may still be decomposed.",
+                mode="single_file_bounded_plan",
                 target_path=target_path,
                 excluded_sources=[
                     "conversation_history", "project_symbols", "project_memory",
