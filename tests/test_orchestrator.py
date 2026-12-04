@@ -862,3 +862,12 @@ def test_decomposer_rejects_scope_wider_than_approved_paths_and_uses_safe_fallba
 
     assert all(item.scope == ("src/approved.py",) for item in board.subtasks.values())
     assert all(item.id.startswith("fallback_") for item in board.subtasks.values())
+
+
+
+def test_refusal_decomposition_does_not_invent_scope_without_approved_paths(tmp_path: Path):
+    orchestrator = Orchestrator(FakeLLM("not valid JSON"), Settings())
+    with pytest.raises(OrchestrationError, match="approved impact_analysis.planned_paths"):
+        orchestrator.decompose(
+            make_plan(steps=1), tmp_path, require_approved_scope=True
+        )
