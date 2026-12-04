@@ -1647,7 +1647,7 @@ def test_approved_multi_file_transaction_refuses_stale_second_file_without_parti
 def test_deterministic_remove_last_line_builds_exact_fingerprint_guarded_operation(tmp_path: Path):
     import hashlib
 
-    original = 'print("first")\\nprint("last")\\n'
+    original = 'print("first")\nprint("last")\n'
     target = tmp_path / "loucura.py"
     target.write_text(original, encoding="utf-8")
 
@@ -1665,7 +1665,7 @@ def test_deterministic_remove_last_line_builds_exact_fingerprint_guarded_operati
 
 
 def test_deterministic_remove_last_line_executes_without_model_and_preserves_newline(tmp_path: Path):
-    original = 'print("first")\\nprint("last")\\n'
+    original = 'print("first")\nprint("last")\n'
     target = tmp_path / "loucura.py"
     target.write_text(original, encoding="utf-8")
 
@@ -1687,7 +1687,7 @@ def test_deterministic_remove_last_line_executes_without_model_and_preserves_new
     result = loop.execute_approved_plan(tmp_path, task, plan, state)
 
     assert result.status is TaskStatus.COMPLETED
-    assert target.read_text(encoding="utf-8") == 'print("first")\\n'
+    assert target.read_text(encoding="utf-8") == 'print("first")\n'
     assert any(
         event.event_type == "deterministic_microtask_started"
         and event.data.get("model_inference_required") is False
@@ -1696,7 +1696,7 @@ def test_deterministic_remove_last_line_executes_without_model_and_preserves_new
 
 
 def test_deterministic_remove_last_duplicate_line_uses_approved_position(tmp_path: Path):
-    original = 'print("same")\\nprint("same")\\n'
+    original = 'print("same")\nprint("same")\n'
     target = tmp_path / "loucura.py"
     target.write_text(original, encoding="utf-8")
 
@@ -1716,4 +1716,4 @@ def test_deterministic_remove_last_duplicate_line_uses_approved_position(tmp_pat
     result = loop.execute_approved_plan(tmp_path, task, plan, state)
 
     assert result.status is TaskStatus.COMPLETED
-    assert target.read_text(encoding="utf-8") == 'print("same")\\n'
+    assert target.read_text(encoding="utf-8") == 'print("same")\n'
