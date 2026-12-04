@@ -321,12 +321,20 @@ class OllamaClient:
                         "after native tool calling and one protocol fallback."
                     )
                 fallback.raw["_kardecagent_context_budget"] = budget_info
+                fallback.raw["_kardecagent_request_deadline"] = {
+                    "configured_seconds": self.timeout,
+                    "scope": "native_tool_call_and_all_fallback_attempts",
+                }
                 fallback.raw["_kardecagent_tool_fallback"] = {
                     "reason": "native_tool_call_missing_or_non_executable_content",
                     "attempts": 1,
                 }
                 return fallback
         data["_kardecagent_context_budget"] = budget_info
+        data["_kardecagent_request_deadline"] = {
+            "configured_seconds": self.timeout,
+            "scope": "native_tool_call_and_all_fallback_attempts",
+        }
         return OllamaResponse(content=content, raw=data)
 
     def prepare_context(
@@ -478,7 +486,7 @@ class OllamaClient:
         response = httpx.post(
             f"{self.base_url}/api/show",
             json={"model": model or self.model},
-            timeout=self._request_timeout(deadline),
+            timeout=self.timeout,
         )
         response.raise_for_status()
         data = response.json()
