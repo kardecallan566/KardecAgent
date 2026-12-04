@@ -397,7 +397,7 @@ def test_compact_optional_context_progressively_truncates_single_large_optional_
     assert len(result["parent_context"]["project_map"]["summary"]) < 400
     assert len(result["parent_context"]["available_skills"][0]["description"]) < 400
     assert report["passes"] >= 2
-    assert report["removed"]["conversation_history_content_chars"] > 0
+    assert report["removed"]["content_chars"] > 0
     assert report["removed"]["summary_chars"] > 0
     assert report["fit"] is True
 
