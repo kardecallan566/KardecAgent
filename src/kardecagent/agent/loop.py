@@ -1564,6 +1564,16 @@ class AgentLoop:
             event.event_type in {"model_switch_rejected", "model_switch_approval_required"}
             for event in state.events
         )
+        if model_switch_declined:
+            clear_switch_callback = getattr(self.llm, "set_approval_callback", None)
+            if callable(clear_switch_callback):
+                clear_switch_callback(None)
+            state.record(
+                "model_switch_refusal_persisted",
+                "Model-switch refusal is sticky for the entire task; all subtasks continue with the current model.",
+                selected_model=str(getattr(self.llm, "model", "unknown")),
+                model_switch_performed=False,
+            )
         if not deterministic_single_file and orchestrator.should_decompose(
             plan, root, assessment=adaptive_assessment,
             project_file_count=inventory["total_files"],
