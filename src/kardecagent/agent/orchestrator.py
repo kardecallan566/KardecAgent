@@ -922,7 +922,11 @@ class Orchestrator:
                                 child_board=child_board.as_dict(),
                             )
                         try:
-                            child_result = self.execute_approved_plan(
+                            recursive_orchestrator = (
+                                self if selected_llm is self.llm
+                                else Orchestrator(selected_llm, self.settings)
+                            )
+                            child_result = recursive_orchestrator.execute_approved_plan(
                                 project_root,
                                 f"{parent_task} :: {subtask.objective}",
                                 parent_plan,
