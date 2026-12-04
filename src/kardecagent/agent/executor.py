@@ -102,9 +102,9 @@ class AgentExecutor:
         # Reconcile only an explicit one-line source expression, not arbitrary
         # multi-file or multi-step work.
         patterns = (
-            r"(?<![\\w.])[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*)*\\s*"
-            r"\\((?:[^()\\r\\n]|\\([^()\\r\\n]*\\))*\\)",
-            r"(?<![\\w.])[A-Za-z_]\\w*\\s*=\\s*[^,\\s]+",
+            r"(?<![\w.])[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\s*"
+            r"\((?:[^()\r\n]|\([^()\r\n]*\))*\)",
+            r"(?<![\w.])[A-Za-z_]\w*\s*=\s*[^,\s]+",
         )
         candidates = list(dict.fromkeys(
             match.group(0).strip()
