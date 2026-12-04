@@ -637,12 +637,12 @@ function App() {
   const modelResponseEvents = runtimeEvents.filter(event => event.type === "model_response_received");
   const modelFailureEvents = runtimeEvents.filter(event => event.type === "model_request_failed");
   const modelTelemetryEvents = [...modelResponseEvents, ...modelFailureEvents];
-  const modelFailureLatencySeconds = sumTelemetry(modelFailureEvents, "duration_seconds");
   const toolFinishedEvents = runtimeEvents.filter(event => event.type === "tool_result" || event.type === "tool_error");
   const sumTelemetry = (events: RuntimeEventItem[], key: string): number | null => {
     const values = events.map(event => event.data?.[key]).filter((value): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0);
     return values.length ? values.reduce((total, value) => total + value, 0) : null;
   };
+  const modelFailureLatencySeconds = sumTelemetry(modelFailureEvents, "duration_seconds");
   const modelInputTokens = sumTelemetry(modelResponseEvents, "input_tokens");
   const modelOutputTokens = sumTelemetry(modelResponseEvents, "output_tokens");
   const knownInputTokenResponses = modelResponseEvents.filter(event => typeof event.data?.input_tokens === "number").length;
