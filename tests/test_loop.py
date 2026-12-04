@@ -1642,3 +1642,78 @@ def test_approved_multi_file_transaction_refuses_stale_second_file_without_parti
     assert result.status is TaskStatus.FAILED
     assert (tmp_path / "one.py").read_text(encoding="utf-8") == one
     assert (tmp_path / "two.py").read_text(encoding="utf-8") == "user edit\n"
+
+
+def test_deterministic_remove_last_line_builds_exact_fingerprint_guarded_operation(tmp_path: Path):
+    import hashlib
+
+    original = 'print("first")\\nprint("last")\\n'
+    target = tmp_path / "loucura.py"
+    target.write_text(original, encoding="utf-8")
+
+    operation = _deterministic_literal_remove_operation(
+        tmp_path, "apague a ultima linha do arquivo loucura.py", "loucura.py"
+    )
+
+    assert operation == {
+        "kind": "remove_line",
+        "path": "loucura.py",
+        "line": 'print("last")',
+        "line_index": 1,
+        "expected_sha256": hashlib.sha256(original.encode("utf-8")).hexdigest(),
+    }
+
+
+def test_deterministic_remove_last_line_executes_without_model_and_preserves_newline(tmp_path: Path):
+    original = 'print("first")\\nprint("last")\\n'
+    target = tmp_path / "loucura.py"
+    target.write_text(original, encoding="utf-8")
+
+    class NoModel:
+        model = "lfm3:latest"
+
+        def chat(self, _messages):
+            raise AssertionError("last-line removal must not require model inference")
+
+    loop = AgentLoop(NoModel(), Settings(max_iterations=2))
+    task = "quero que voce apague a ultima linha do arquivo loucura.py"
+    state = TaskState(task, str(tmp_path))
+    state.transition(TaskStatus.RUNNING, reason="Test starts with an approved task.")
+    plan = loop._create_plan(tmp_path, task, state)
+
+    assert plan is not None and plan.deterministic_operation is not None
+    assert plan.deterministic_operation["kind"] == "remove_line"
+
+    result = loop.execute_approved_plan(tmp_path, task, plan, state)
+
+    assert result.status is TaskStatus.COMPLETED
+    assert target.read_text(encoding="utf-8") == 'print("first")\\n'
+    assert any(
+        event.event_type == "deterministic_microtask_started"
+        and event.data.get("model_inference_required") is False
+        for event in result.events
+    )
+
+
+def test_deterministic_remove_last_duplicate_line_uses_approved_position(tmp_path: Path):
+    original = 'print("same")\\nprint("same")\\n'
+    target = tmp_path / "loucura.py"
+    target.write_text(original, encoding="utf-8")
+
+    class NoModel:
+        model = "lfm3:latest"
+
+        def chat(self, _messages):
+            raise AssertionError("last-line removal must not require model inference")
+
+    loop = AgentLoop(NoModel(), Settings(max_iterations=2))
+    task = "apague a última linha do arquivo loucura.py"
+    state = TaskState(task, str(tmp_path))
+    state.transition(TaskStatus.RUNNING, reason="Test starts with an approved task.")
+    plan = loop._create_plan(tmp_path, task, state)
+
+    assert plan is not None and plan.deterministic_operation is not None
+    result = loop.execute_approved_plan(tmp_path, task, plan, state)
+
+    assert result.status is TaskStatus.COMPLETED
+    assert target.read_text(encoding="utf-8") == 'print("same")\\n'
