@@ -460,6 +460,7 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Recursively split eligible context, output, protocol and iteration-limit failures up to depth 5 and a shared 32-child budget.
 - [x] Preserve the same selected model, approved parent plan, exact file scope, specialist role and permissions for every descendant; never request or perform an implicit model switch.
 - [x] Make a planning-time refusal sticky for the entire task; descendant subtasks do not prompt for the same switch again.
+- [x] Revoke future switch prompts without resetting a different model that was already explicitly approved earlier in the task.
 - [x] Reject model-generated subtask scopes broader than `impact_analysis.planned_paths` when approved path metadata exists.
 - [x] Persist hierarchy metadata and emit recursive decomposition start/progress/completion events with child evidence.
 - [x] Add regression coverage proving a declined large-model recommendation still completes through the small model's recursive child tasks.
