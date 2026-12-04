@@ -838,6 +838,7 @@ class AgentExecutor:
                                       sorted(integrity_before.changed_paths(integrity_after)),
                                       tool=action.tool, plan_step=action.plan_step, subtask=bool(scope), subtask_id=subtask_id)
             return json.dumps({"ok": True, "path": args["path"], "method": "full_file",
+                                "readback_verified": True,
                                 "fingerprint": fs.file_fingerprint(args["path"])}, ensure_ascii=False)
         if action.tool == "append_file":
             self._check_scope(root, [args["path"]], scope)
