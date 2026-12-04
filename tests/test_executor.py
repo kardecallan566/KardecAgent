@@ -1083,6 +1083,8 @@ def test_executor_returns_completed_after_verified_append_when_next_model_call_f
     target = tmp_path / "loucura.py"
     target.write_text("# arquivo de teste\n", encoding="utf-8")
 
+    import json
+
     class WriteThenFail:
         model = "lfm3:latest"
 
@@ -1092,12 +1094,13 @@ def test_executor_returns_completed_after_verified_append_when_next_model_call_f
         def chat(self, _messages):
             self.calls += 1
             if self.calls == 1:
-                return LLMResponse(
-                    '{"tool":"append_file","arguments":{"path":"loucura.py","content":"printo(\\\"kaka\\\")\n"},"plan_step":1}',
-                    {},
-                )
+                action = {
+                    "tool": "append_file",
+                    "arguments": {"path": "loucura.py", "content": 'printo("kaka")\\n'},
+                    "plan_step": 1,
+                }
+                return LLMResponse(json.dumps(action), {})
             raise RuntimeError("model_context_exhausted")
-
     plan = ExecutionPlan(
         "Append requested line",
         ["Append the requested line", "Read back loucura.py"],
