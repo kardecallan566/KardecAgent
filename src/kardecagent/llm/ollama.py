@@ -225,7 +225,7 @@ class OllamaClient:
         }
         try:
             response = httpx.post(
-                f"{self.base_url}/api/chat", json=payload, timeout=self.timeout
+                f"{self.base_url}/api/chat", json=payload, timeout=self._request_timeout(deadline)
             )
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
