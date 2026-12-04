@@ -1077,3 +1077,42 @@ def test_verified_append_is_not_reconciled_if_file_changed_after_tool_result(tmp
 
     assert reconciled is False
     assert state.status is TaskStatus.RUNNING
+
+
+def test_executor_returns_completed_after_verified_append_when_next_model_call_fails(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("# arquivo de teste\n", encoding="utf-8")
+
+    class WriteThenFail:
+        model = "lfm3:latest"
+
+        def __init__(self):
+            self.calls = 0
+
+        def chat(self, _messages):
+            self.calls += 1
+            if self.calls == 1:
+                return LLMResponse(
+                    '{"tool":"append_file","arguments":{"path":"loucura.py","content":"printo(\\\"kaka\\\")\n"},"plan_step":1}',
+                    {},
+                )
+            raise RuntimeError("model_context_exhausted")
+
+    plan = ExecutionPlan(
+        "Append requested line",
+        ["Append the requested line", "Read back loucura.py"],
+        ["Confirm exact line is present"],
+        completion_criteria=["The requested line is present in loucura.py"],
+        impact_analysis={"planned_paths": ["loucura.py"]},
+    )
+    result = AgentExecutor(WriteThenFail(), Settings(max_iterations=3)).execute(
+        tmp_path,
+        'coloque o comando printo("kaka") dentro do arquivo loucura.py',
+        plan,
+        make_state(tmp_path),
+    )
+
+    assert result.status is TaskStatus.COMPLETED
+    assert target.read_text(encoding="utf-8") == '# arquivo de teste\nprinto("kaka")\n'
+    assert any(event.event_type == "model_request_failed_after_delivery" for event in result.events)
+    assert any(event.event_type == "delivery_reconciled" for event in result.events)
