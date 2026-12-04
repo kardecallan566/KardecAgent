@@ -806,8 +806,10 @@ def test_rejected_model_switch_recursively_splits_failed_subtask_on_primary_mode
     assert [item["depth"] for item in executions].count(0) == 1
     assert [item["depth"] for item in executions].count(1) == 3
     assert [item["depth"] for item in executions].count(2) == 9
+    assert [item["depth"] for item in executions] == [
+        0, 1, 2, 2, 2, 1, 2, 2, 2, 1, 2, 2, 2
+    ]
     assert len({tuple(item["steps"]) for item in executions[1:4]}) == 3
-    assert all(item["depth"] == 2 for item in executions[-9:])
     assert any(
         event.event_type == "subtask_recursive_decomposition_started"
         and event.data["model_switch_performed"] is False
