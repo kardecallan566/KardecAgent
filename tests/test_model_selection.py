@@ -1,5 +1,8 @@
 from kardecagent.llm.model_capabilities import ModelCapabilityProfile
 from kardecagent.llm.model_registry import ModelCapabilityRegistry
+from dataclasses import replace
+
+from kardecagent.llm.context_budget import ContextBudgetManager
 from kardecagent.llm.model_selection import ModelSelectionPlanner
 
 
@@ -126,3 +129,30 @@ def test_planner_compiles_optional_context_for_explicit_task_type_without_mutati
     assert "project_files" in candidate.trimmed_sources
     assert candidate.ephemeral_messages_removed == 0
     assert original_messages[1]["content"] == original_user_content
+
+
+
+def test_planner_prefers_exact_token_measurements_over_estimated_ties():
+    class MixedCountBudgetManager(ContextBudgetManager):
+        def measure_for_profile(self, messages, profile, *, output_reserve=None):
+            measurement = super().measure_for_profile(
+                messages, profile, output_reserve=output_reserve
+            )
+            if profile.model == "exact":
+                return replace(measurement, count_kind="exact")
+            return measurement
+
+    registry = ModelCapabilityRegistry()
+    planner = ModelSelectionPlanner(registry, MixedCountBudgetManager())
+    estimated = FakeProvider("estimated", 32768, ["tools"])
+    exact = FakeProvider("exact", 32768, ["tools"])
+
+    plan = planner.plan(
+        [{"role": "user", "content": "Read the file and implement the fix."}],
+        [estimated, exact],
+        tools=[{"type": "function", "function": {"name": "read_file"}}],
+    )
+
+    assert plan.candidates[0].context_count_kind == "estimated"
+    assert plan.candidates[1].context_count_kind == "exact"
+    assert plan.recommended_model == "exact"
