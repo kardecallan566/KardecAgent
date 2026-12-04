@@ -79,3 +79,18 @@ def test_explicit_core_task_metadata_overrides_lexical_heuristics():
     assert result.task_type == "planning"
     assert result.confidence == "high"
     assert "task_type:planning:explicit_metadata" in result.signals
+
+
+def test_analyzer_does_not_count_image_base64_as_text_context():
+    prompt = "Descreva esta imagem."
+    small = TaskCapabilityAnalyzer.analyze([{
+        "role": "user",
+        "content": [{"type": "text", "text": prompt}, {"type": "image", "data": "A" * 1000}],
+    }])
+    large = TaskCapabilityAnalyzer.analyze([{
+        "role": "user",
+        "content": [{"type": "text", "text": prompt}, {"type": "image", "data": "A" * 500_000}],
+    }])
+
+    assert small.requirements.vision is True
+    assert small.estimated_prompt_tokens == large.estimated_prompt_tokens
