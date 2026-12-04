@@ -106,6 +106,7 @@ class Orchestrator:
     def decompose(
         self, plan: ExecutionPlan, project_root: Path, *,
         inventory: dict | None = None,
+        require_approved_scope: bool = False,
     ) -> TaskBoard:
         manager = SubtaskManager(project_root)
         inventory = (
@@ -147,7 +148,9 @@ class Orchestrator:
                     raise OrchestrationError("decomposition must be a JSON object")
                 board = manager.parse_decomposition(data)
                 self._validate_plan_steps(data, plan)
-                self._validate_approved_scope(board, plan)
+                self._validate_approved_scope(
+                    board, plan, required=require_approved_scope
+                )
                 return board
             except (OrchestrationError, ValueError) as exc:
                 last_error = str(exc)
@@ -253,10 +256,16 @@ class Orchestrator:
         return board
 
     @staticmethod
-    def _validate_approved_scope(board: TaskBoard, plan: ExecutionPlan) -> None:
+    def _validate_approved_scope(
+        board: TaskBoard, plan: ExecutionPlan, *, required: bool = False
+    ) -> None:
         impact = plan.impact_analysis if isinstance(plan.impact_analysis, dict) else {}
         approved_paths = impact.get("planned_paths", [])
         if not isinstance(approved_paths, list) or not approved_paths:
+            if required:
+                raise OrchestrationError(
+                    "decomposition requires explicit approved impact_analysis.planned_paths"
+                )
             return  # Legacy plans without impact metadata retain their existing scope flow.
         approved = []
         for raw in approved_paths:
