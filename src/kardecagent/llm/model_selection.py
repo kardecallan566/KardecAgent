@@ -22,6 +22,8 @@ class ModelCandidateAssessment:
     input_limit: int
     overflow_tokens: int
     context_count_kind: str
+    trimmed_sources: tuple[str, ...]
+    ephemeral_messages_removed: int
     profile: ModelCapabilityProfile
 
     def as_dict(self) -> dict[str, Any]:
@@ -34,6 +36,8 @@ class ModelCandidateAssessment:
             "input_limit": self.input_limit,
             "overflow_tokens": self.overflow_tokens,
             "context_count_kind": self.context_count_kind,
+            "trimmed_sources": list(self.trimmed_sources),
+            "ephemeral_messages_removed": self.ephemeral_messages_removed,
             "capabilities": self.profile.as_dict(),
         }
 
@@ -98,7 +102,21 @@ class ModelSelectionPlanner:
             capability: CapabilityAssessment = self.registry.assess(
                 profile, analysis.requirements
             )
-            measured_messages = [dict(message) for message in messages]
+            candidate_budget = self.budget_manager.budget_for_profile(
+                profile, output_reserve=output_reserve
+            )
+            measured_messages, source_reports = self.budget_manager.trim_structured_context(
+                [dict(message) for message in messages],
+                input_limit=candidate_budget.input_limit,
+                task_type=analysis.task_type,
+                metadata_source="task_capability_analyzer",
+            )
+            trimmed_sources = tuple(sorted({
+                source
+                for report in source_reports
+                for source, details in report.get("sources", {}).items()
+                if details.get("removed_items", 0) > 0
+            }))
             if tools:
                 measured_messages.append({
                     "role": "system",
@@ -106,6 +124,9 @@ class ModelSelectionPlanner:
                         list(tools), ensure_ascii=False, separators=(",", ":"), default=str
                     ),
                 })
+            measured_messages, removed_ephemeral = self.budget_manager.trim_ephemeral(
+                measured_messages, input_limit=candidate_budget.input_limit
+            )
             measurement = self.budget_manager.measure_for_profile(
                 measured_messages, profile, output_reserve=output_reserve
             )
@@ -126,6 +147,8 @@ class ModelSelectionPlanner:
                 input_limit=measurement.budget.input_limit,
                 overflow_tokens=measurement.overflow_tokens,
                 context_count_kind=measurement.count_kind,
+                trimmed_sources=trimmed_sources,
+                ephemeral_messages_removed=len(removed_ephemeral),
                 profile=profile,
             ))
 
