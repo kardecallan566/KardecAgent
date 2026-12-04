@@ -17,6 +17,12 @@ from .evaluation import (
     recommend_model_for_task,
 )
 from .context_compiler import ContextCompilation, ContextCompiler
+from .task_capabilities import TaskCapabilityAnalysis, TaskCapabilityAnalyzer
+from .model_selection import (
+    ModelCandidateAssessment,
+    ModelSelectionPlan,
+    ModelSelectionPlanner,
+)
 from .benchmark import (
     BehavioralBenchmarkCache,
     BehavioralBenchmarkReport,
@@ -50,6 +56,11 @@ __all__ = [
     "build_model_evaluation_profiles",
     "ContextCompilation",
     "ContextCompiler",
+    "TaskCapabilityAnalysis",
+    "TaskCapabilityAnalyzer",
+    "ModelCandidateAssessment",
+    "ModelSelectionPlan",
+    "ModelSelectionPlanner",
     "BehavioralBenchmarkCache",
     "BehavioralBenchmarkReport",
     "BehavioralProbe",
