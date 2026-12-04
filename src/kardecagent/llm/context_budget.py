@@ -169,7 +169,7 @@ class ContextBudgetManager:
                 return [sanitize(part) for part in item]
             if isinstance(item, Mapping):
                 kind = str(item.get("type", "")).casefold()
-                if kind in {"image", "image_url", "input_image"} or "image_url" in item:
+                if kind in {"image", "image_url", "input_image"} or any(key in item for key in ("image", "images", "image_url")):
                     return {"type": "image", "payload": "[image payload omitted from text estimate]"}
                 result = {}
                 for key, child in item.items():
