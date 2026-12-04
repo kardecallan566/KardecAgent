@@ -116,6 +116,70 @@ class EscalatingLLMClient:
                 logger.exception("Could not refresh Ollama model inventory")
             return list(self.clients)
 
+    def plan_task_route(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        output_reserve: int = 512,
+    ):
+        """Explain the best evidence-backed model for a task without switching."""
+        from .model_selection import ModelSelectionPlanner
+
+        self.refresh_inventory()
+        planner = ModelSelectionPlanner(self.capability_registry)
+        with self._lock:
+            clients = tuple(self.clients)
+        return planner.plan(
+            messages, clients, tools=tools, output_reserve=output_reserve
+        )
+
+    def request_task_capability_escalation(
+        self,
+        messages: list[dict[str, Any]],
+        reason: str,
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        output_reserve: int = 512,
+    ) -> tuple[bool, ModelSwitchRequest | None]:
+        """Ask approval before switching to the best task-compatible candidate."""
+        with self._lock:
+            if self._switch_used:
+                return False, None
+        plan = self.plan_task_route(
+            messages, tools=tools, output_reserve=output_reserve
+        )
+        if not plan.has_eligible_candidate:
+            return False, None
+        with self._lock:
+            target_index = next(
+                (
+                    index for index, client in enumerate(self.clients)
+                    if str(getattr(client, "model", "")) == plan.recommended_model
+                    and _provider_id(client) == plan.recommended_provider
+                ),
+                None,
+            )
+            if target_index is None or target_index == self.active_index:
+                return False, None
+            current = self.model
+            target = str(getattr(self.clients[target_index], "model", "unknown"))
+            request = ModelSwitchRequest(
+                current, target, reason, trigger="task_capability"
+            )
+            callback = self.approval_callback
+            if callback is None or not bool(callback(request)):
+                return False, request
+            self.active_index = target_index
+            self._switch_used = True
+            self.last_switch = {
+                "from_model": current,
+                "to_model": target,
+                "reason": reason,
+                "trigger": "task_capability",
+            }
+            return True, request
+
     def eligible_clients(self, requirements: ModelRequirements) -> tuple[ChatClient, ...]:
         """Return alternatives whose provider metadata proves every requested capability."""
         self.refresh_inventory()
