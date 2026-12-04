@@ -89,7 +89,10 @@ class Orchestrator:
     def should_decompose(
         self, plan: ExecutionPlan, project_root: Path, *, assessment=None,
         project_file_count: int | None = None,
+        force: bool = False,
     ) -> bool:
+        if force:
+            return True
         manager = SubtaskManager(project_root)
         file_count = (
             project_file_count if project_file_count is not None
