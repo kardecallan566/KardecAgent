@@ -46,10 +46,44 @@ def evaluate_task_model_route(
         "selection_plan": plan.as_dict() if callable(getattr(plan, "as_dict", None)) else {},
     }
     target_model = result["recommended_model"]
+    clients = getattr(llm, "clients", None)
+    active_index = getattr(llm, "active_index", 0)
+    active_client = (
+        clients[active_index]
+        if isinstance(clients, list) and isinstance(active_index, int)
+        and 0 <= active_index < len(clients)
+        else None
+    )
+    active_provider = getattr(active_client, "provider_name", None)
+    active_provider = (
+        active_provider.strip().casefold()
+        if isinstance(active_provider, str) and active_provider.strip()
+        else type(active_client).__name__.casefold() if active_client is not None else None
+    )
+    candidates = getattr(plan, "candidates", ())
+    current_candidate = next(
+        (
+            candidate for candidate in candidates
+            if getattr(candidate, "model", None) == current_model
+            and (
+                active_provider is None
+                or getattr(candidate, "provider", None) == active_provider
+            )
+        ),
+        None,
+    )
+    if current_candidate is not None and bool(getattr(current_candidate, "eligible", False)):
+        result["status"] = "current_model_eligible"
+        result["current_model_eligible"] = True
+        return result
     if not isinstance(target_model, str) or not target_model or target_model == current_model:
         result["status"] = "current_model_recommended" if target_model == current_model else "no_eligible_candidate"
         return result
 
+    result["current_model_eligible"] = (
+        bool(getattr(current_candidate, "eligible", False))
+        if current_candidate is not None else None
+    )
     escalate = getattr(llm, "request_task_capability_escalation", None)
     if not callable(escalate):
         result["status"] = "approval_flow_unavailable"
