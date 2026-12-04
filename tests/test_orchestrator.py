@@ -880,3 +880,28 @@ def test_refusal_decomposition_does_not_invent_scope_without_approved_paths(tmp_
         orchestrator.decompose(
             make_plan(steps=1), tmp_path, require_approved_scope=True
         )
+
+
+
+def test_clearing_switch_consent_preserves_an_already_approved_model():
+    from kardecagent.llm.router import EscalatingLLMClient
+
+    class ModelClient:
+        def __init__(self, model):
+            self.model = model
+
+        def chat(self, messages, *, temperature=0.2):
+            raise AssertionError("model inference is not part of this state test")
+
+    primary = ModelClient("primary")
+    approved = ModelClient("previously-approved")
+    llm = EscalatingLLMClient(primary, [approved])
+    llm.set_approval_callback(lambda _request: True)
+    llm.active_index = 1
+    llm._switch_used = True
+
+    llm.clear_approval_callback()
+
+    assert llm.model == "previously-approved"
+    assert llm._switch_used is True
+    assert llm.approval_callback is None
