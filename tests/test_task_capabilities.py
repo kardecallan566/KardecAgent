@@ -67,3 +67,15 @@ def test_analyzer_rejects_invalid_output_reserve(output_reserve):
             [{"role": "user", "content": "hello"}],
             output_reserve=output_reserve,
         )
+
+
+
+def test_explicit_core_task_metadata_overrides_lexical_heuristics():
+    result = TaskCapabilityAnalyzer.analyze([
+        {"role": "system", "content": "planning phase", "kardecagent_task_type": "planning"},
+        {"role": "user", "content": "Corrija o bug no arquivo agent.py."},
+    ])
+
+    assert result.task_type == "planning"
+    assert result.confidence == "high"
+    assert "task_type:planning:explicit_metadata" in result.signals
