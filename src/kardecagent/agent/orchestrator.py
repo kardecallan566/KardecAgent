@@ -147,6 +147,7 @@ class Orchestrator:
                     raise OrchestrationError("decomposition must be a JSON object")
                 board = manager.parse_decomposition(data)
                 self._validate_plan_steps(data, plan)
+                self._validate_approved_scope(board, plan)
                 return board
             except (OrchestrationError, ValueError) as exc:
                 last_error = str(exc)
@@ -251,6 +252,23 @@ class Orchestrator:
         self._validate_scopes(board)
         return board
 
+    @staticmethod
+    def _validate_approved_scope(board: TaskBoard, plan: ExecutionPlan) -> None:
+        impact = plan.impact_analysis if isinstance(plan.impact_analysis, dict) else {}
+        approved_paths = impact.get("planned_paths", [])
+        if not isinstance(approved_paths, list) or not approved_paths:
+            return  # Legacy plans without impact metadata retain their existing scope flow.
+        approved = []
+        for raw in approved_paths:
+            if isinstance(raw, str) and raw.strip():
+                parts = tuple(part.casefold() for part in Path(raw.replace("\\\\", "/")).parts if part not in {"", ".", "/"})
+                if parts:
+                    approved.append(parts)
+        for subtask in board.subtasks.values():
+            for raw_scope in subtask.scope:
+                scope = tuple(part.casefold() for part in Path(raw_scope.replace("\\\\", "/")).parts if part not in {"", ".", "/"})
+                if not scope or not any(len(scope) >= len(path) and scope[:len(path)] == path for path in approved):
+                    raise OrchestrationError(f"subtask {subtask.id} scope {raw_scope!r} is outside the approved file paths")
     @staticmethod
     def _validate_plan_steps(data: dict, plan: ExecutionPlan) -> None:
         known = set(range(1, len(plan.steps) + 1))
