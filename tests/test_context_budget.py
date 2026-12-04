@@ -348,3 +348,15 @@ def test_compact_optional_context_does_not_mutate_original_messages():
     manager.compact_optional_context(original, input_limit=1)
 
     assert original == snapshot
+
+
+def test_image_base64_payload_is_not_counted_as_text_tokens():
+    manager = ContextBudgetManager()
+    small = [{"role": "user", "content": [{"type": "text", "text": "Describe this image."}, {"type": "image", "data": "A" * 200_000}]}]
+    large = [{"role": "user", "content": [{"type": "text", "text": "Describe this image."}, {"type": "image", "data": "A" * 2_000_000}]}]
+
+    small_count, small_kind = manager.count_messages(small)
+    large_count, large_kind = manager.count_messages(large)
+
+    assert small_kind == large_kind == "estimated"
+    assert small_count == large_count
