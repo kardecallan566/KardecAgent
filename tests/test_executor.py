@@ -1125,7 +1125,7 @@ def test_delivery_reconciliation_supports_legacy_persisted_write_event_with_fres
     import hashlib
     import json
 
-    content = 'printo("kaka")\\n'
+    content = 'printo("kaka")\n'
     (tmp_path / "loucura.py").write_text(content, encoding="utf-8")
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
     plan = ExecutionPlan(
