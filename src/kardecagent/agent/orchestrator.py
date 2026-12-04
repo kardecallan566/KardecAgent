@@ -656,11 +656,46 @@ class Orchestrator:
                 str(getattr(client, "model", "unknown")), client
             )
         approved_subtask_clients: dict[str, object] = {}
-        model_switch_declined = False
+        refusal_events = {
+            "model_switch_rejected",
+            "model_switch_approval_required",
+            "model_switch_refusal_persisted",
+            "subtask_model_switch_rejected",
+            "subtask_model_approval_required",
+            "subtask_model_switch_refusal_persisted",
+        }
+        model_switch_declined = bool(
+            board.execution_metadata.get("model_switch_declined", False)
+            or (
+                parent_state is not None
+                and any(event.event_type in refusal_events for event in parent_state.events)
+            )
+        )
+        board.execution_metadata["model_switch_declined"] = model_switch_declined
         for recommendation in model_recommendations:
             subtask_id = recommendation["subtask_id"]
             target_model = str(recommendation.get("model", primary_model))
             reason = str(recommendation.get("reason", "Model capability recommendation."))
+            saved_child = board.child_boards.get(subtask_id)
+            saved_model = (
+                saved_child.execution_metadata.get("selected_model")
+                if saved_child is not None else None
+            )
+            if isinstance(saved_model, str) and saved_model.strip():
+                if saved_model == primary_model:
+                    approved_subtask_clients[subtask_id] = self.llm
+                elif saved_model in clients_by_name:
+                    selected_client = clients_by_name[saved_model]
+                    alternatives = [client for client in model_clients if client is not selected_client]
+                    restored_client = EscalatingLLMClient(selected_client, alternatives)
+                    restored_client.set_approval_callback(model_switch_approval_callback)
+                    approved_subtask_clients[subtask_id] = restored_client
+                else:
+                    raise OrchestrationError(
+                        f"persisted approved model {saved_model!r} for subtask "
+                        f"{subtask_id!r} is unavailable; refusing to silently change models"
+                    )
+                continue
             if target_model == primary_model or target_model not in clients_by_name:
                 approved_subtask_clients[subtask_id] = self.llm
                 continue
@@ -686,6 +721,7 @@ class Orchestrator:
             )
             if model_switch_approval_callback is None:
                 model_switch_declined = True
+                board.execution_metadata["model_switch_declined"] = True
                 approved_subtask_clients[subtask_id] = self.llm
                 clearer = getattr(self.llm, "clear_approval_callback", None)
                 if callable(clearer):
@@ -720,6 +756,7 @@ class Orchestrator:
                 approved_subtask_clients[subtask_id] = selected_llm
             else:
                 model_switch_declined = True
+                board.execution_metadata["model_switch_declined"] = True
                 approved_subtask_clients[subtask_id] = self.llm
                 setter = getattr(self.llm, "set_approval_callback", None)
                 if callable(setter):
@@ -1147,11 +1184,16 @@ class Orchestrator:
                             "depth": _decomposition_depth + 1,
                             "max_decomposition_depth": _max_decomposition_depth,
                             "remaining_decomposition_budget": _decomposition_budget[0],
-                            "model_switch_performed": False,
+                            "selected_model": str(getattr(selected_llm, "model", primary_model)),
+                            "model_switch_performed": (
+                                str(getattr(selected_llm, "model", primary_model)) != primary_model
+                            ),
+                            "model_switch_declined": model_switch_declined,
                         })
                         board.execution_metadata.update({
                             "remaining_decomposition_budget": _decomposition_budget[0],
                             "max_decomposition_depth": _max_decomposition_depth,
+                            "model_switch_declined": model_switch_declined,
                         })
                         board.attach_child_board(subtask.id, child_board)
                         if parent_state is not None:
