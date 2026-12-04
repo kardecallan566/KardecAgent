@@ -2,6 +2,7 @@ from __future__ import annotations
 
 """Evidence-backed model candidate planning; planning never switches models."""
 
+import json
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
@@ -97,8 +98,16 @@ class ModelSelectionPlanner:
             capability: CapabilityAssessment = self.registry.assess(
                 profile, analysis.requirements
             )
+            measured_messages = [dict(message) for message in messages]
+            if tools:
+                measured_messages.append({
+                    "role": "system",
+                    "content": "KARDECAGENT_TOOL_SCHEMA " + json.dumps(
+                        list(tools), ensure_ascii=False, separators=(",", ":"), default=str
+                    ),
+                })
             measurement = self.budget_manager.measure_for_profile(
-                list(messages), profile, output_reserve=output_reserve
+                measured_messages, profile, output_reserve=output_reserve
             )
             reasons = list(capability.reasons)
             if measurement.overflow_tokens:
