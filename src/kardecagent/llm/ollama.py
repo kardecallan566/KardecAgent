@@ -329,6 +329,10 @@ class OllamaClient:
             structured_messages,
             input_limit=measurement.budget.input_limit,
         )
+        prepared, compaction_report = self.context_budget_manager.compact_optional_context(
+            prepared,
+            input_limit=measurement.budget.input_limit,
+        )
         final_measurement = self.context_budget_manager.measure_for_profile(prepared, capability_profile)
         removed_sources = [
             {
@@ -383,6 +387,8 @@ class OllamaClient:
             "removed_ephemeral_message_indexes": list(removed),
             "removed_ephemeral_sources": removed_sources,
             "source_budget_reports": source_budget_reports,
+            "optional_context_compaction": compaction_report,
+            "compaction_overflow_tokens": compaction_report["overflow_tokens"],
         }
         return api_messages, info
 
