@@ -66,7 +66,7 @@ class TaskCapabilityAnalyzer:
                 return [without_image_payload(item) for item in value]
             if isinstance(value, Mapping):
                 kind = str(value.get("type", "")).casefold()
-                if kind in {"image", "image_url", "input_image"} or "image_url" in value:
+                if kind in {"image", "image_url", "input_image"} or any(key in value for key in ("image", "images", "image_url")):
                     return {"type": "image", "payload": "[image payload omitted from text estimate]"}
                 result = {}
                 for key, item in value.items():
