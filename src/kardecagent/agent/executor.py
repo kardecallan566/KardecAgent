@@ -42,7 +42,7 @@ from .independent_review import (
 from .state import TaskState, TaskStatus
 from .role_context import build_shared_task_context, build_role_handoff
 from .telemetry import extract_model_usage, process_metrics
-from .tools_schema import GIT_MUTATING_TOOLS, ToolCallError, parse_tool_call, tool_definitions, tool_instructions
+from .tools_schema import GIT_MUTATING_TOOLS, ToolCallError, parse_tool_call, tool_definitions, tool_instructions, compact_tool_instructions
 from .verification import evaluate_completion_evidence, summarize_check_results
 from .quality_intelligence import assess_validation_quality
 from .investigation_guard import find_reusable_investigation_result
@@ -1161,13 +1161,32 @@ class AgentExecutor:
                            "Do not treat a successful read as implementation, a proposed command as validation, or a claim as evidence. " +
                            "Inspection and analysis steps may complete without workspace mutations when their evidence is sufficient.",
         }
+        active_client = self.llm
+        for _ in range(3):
+            clients = getattr(active_client, "clients", None)
+            active_index = getattr(active_client, "active_index", None)
+            if isinstance(clients, list) and isinstance(active_index, int) and 0 <= active_index < len(clients):
+                active_client = clients[active_index]
+                continue
+            break
+        budget_manager = getattr(active_client, "context_budget_manager", None)
+        small_model_budget = (
+            getattr(budget_manager, "small_model_working_limit", 4096)
+            if budget_manager is not None else None
+        )
+        use_compact_prompt = isinstance(small_model_budget, int) and small_model_budget <= 4096
+        skill_sections = list((context or {}).get("skill_prompt_sections", []))
+        if use_compact_prompt:
+            skill_sections = [
+                section[:1200] if isinstance(section, str) else str(section)[:1200]
+                for section in skill_sections[:2]
+            ]
+        execution_instructions = compact_tool_instructions() if use_compact_prompt else tool_instructions()
         messages = [
             {"role": "system", "content": compose_system_prompt(
                 "You are KardecAgent, a local software engineering agent in the implementation phase.",
                 load_registry(root / ".kardecagent" / "harness.json"),
-                phase=tool_instructions() + "\n\n" + "\n\n".join(
-                    (context or {}).get("skill_prompt_sections", [])
-                ),
+                phase=execution_instructions + "\n\n" + "\n\n".join(skill_sections),
             )},
             {"role": "user", "content": json.dumps(execution_context, ensure_ascii=False)},
         ]
