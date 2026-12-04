@@ -148,10 +148,14 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [ ] VS Code extension
 
 ## M6 — Advanced Autonomy
+- [~] Evidence-backed model capability profiles from local runtime metadata (context, parameter size, family, quantization, tool/vision/embedding support; behavioral reliability probes remain)
+- [ ] Per-model behavioral benchmark profiles (tool-call validity, structured output, coding, planning, latency and context reliability)
+- [ ] Capability-aware context/output budgeting and task decomposition
+- [ ] Adaptive routing based on observed task outcomes, not model-name heuristics
 - [ ] Context ranking
-- [ ] Model routing
-- [ ] Context compression
-- [ ] Failure classification
+- [~] Model routing (approval-gated escalation and deterministic fast/primary routing; capability-aware task routing remains)
+- [x] Context compression (source-aware budgets, canonical evidence preservation and ephemeral-history trimming)
+- [x] Failure classification (bounded deterministic recovery categories; model-specific behavioral diagnosis remains)
 - [x] Recovery strategies
 - [x] Evaluation benchmarks
 - [x] Long-running task recovery
