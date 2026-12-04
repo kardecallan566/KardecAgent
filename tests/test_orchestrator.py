@@ -759,7 +759,7 @@ def test_rejected_model_switch_recursively_splits_failed_subtask_on_primary_mode
             "steps": list(args[2].steps),
             "scope": kwargs["allowed_scope"],
         })
-        if subtask["depth"] == 0:
+        if subtask["depth"] < 2:
             state.record(
                 "model_request_failed",
                 "Insufficient safe output-token headroom for the current context window.",
@@ -800,11 +800,14 @@ def test_rejected_model_switch_recursively_splits_failed_subtask_on_primary_mode
     assert result.completed
     assert len(approvals) == 1
     assert approvals[0].target_model == "large-coder-model"
-    assert len(executions) == 4  # failed parent + inspect / implement / verify
+    assert len(executions) == 13  # root + 3 children + 9 grandchildren
     assert all(item["model"] == "small-local-model" for item in executions)
     assert all(item["scope"] == ("src",) for item in executions)
-    assert [item["depth"] for item in executions] == [0, 1, 1, 1]
-    assert len({tuple(item["steps"]) for item in executions[1:]}) == 3
+    assert [item["depth"] for item in executions].count(0) == 1
+    assert [item["depth"] for item in executions].count(1) == 3
+    assert [item["depth"] for item in executions].count(2) == 9
+    assert len({tuple(item["steps"]) for item in executions[1:4]}) == 3
+    assert all(item["depth"] == 2 for item in executions[-9:])
     assert any(
         event.event_type == "subtask_recursive_decomposition_started"
         and event.data["model_switch_performed"] is False
