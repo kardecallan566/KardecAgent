@@ -2588,6 +2588,39 @@ function App() {
             <div className="process-dashboard">
               <div className="process-toolbar"><div><span className="eyebrow">ORQUESTRAÇÃO</span><h2>Fluxo de execução</h2><p>Mapa de dependências e estados recebido por eventos do core Python</p></div><button className="process-filter"><Circle size={9}/> Todas as etapas <ChevronDown size={13}/></button></div>
               <div className="process-summary"><div><span>ESTADO DO CORE</span><strong>{runtimeStatus === "online" ? "Online" : runtimeStatus === "connecting" ? "Conectando" : "Offline"}</strong><small>{runtimeBusy ? "Uma tarefa está em execução" : "Aguardando instrução"}</small></div><div><span>TAREFAS RECEBIDAS</span><strong>{String(runtimeTasks.length).padStart(2, "0")}</strong><small>Histórico recente nesta sessão</small></div><div><span>EVENTOS</span><strong>{String(runtimeEvents.length).padStart(2, "0")}</strong><small>Buffer limitado a 250 eventos</small></div></div>
+              <section className="task-telemetry-panel model-routing-panel">
+                <div className="process-section-title">
+                  <strong><Bot size={15}/> Seleção inteligente de modelo</strong>
+                  <span>{latestModelRouteEvent?.timestamp ? new Date(latestModelRouteEvent.timestamp).toLocaleString("pt-BR") : "Aguardando avaliação"}</span>
+                </div>
+                <p className="task-telemetry-intro">A decisão considera capacidades comprovadas pelo provedor e orçamento de contexto. O modelo atual é preservado quando já atende aos requisitos; qualquer troca exige aprovação explícita.</p>
+                {!latestModelRoute ? (
+                  <div className="validation-evidence-empty"><Activity size={18}/><span><strong>Nenhuma avaliação de roteamento registrada</strong><small>A análise aparecerá antes do planejamento e da primeira ação da execução.</small></span></div>
+                ) : <>
+                  <div className="task-telemetry-grid">
+                    <article><span>FASE AVALIADA</span><strong>{String(latestModelRouteEvent?.data?.phase || "—").replaceAll("_", " ")}</strong><small>Planejamento ou execução</small></article>
+                    <article><span>MODELO ATUAL</span><strong>{String(latestModelRoute.current_model || "—")}</strong><small>{latestModelRoute.current_model_eligible === true ? "Elegível para esta tarefa" : latestModelRoute.current_model_eligible === false ? "Não atende aos requisitos" : "Elegibilidade não determinada"}</small></article>
+                    <article><span>MODELO RECOMENDADO</span><strong>{String(latestModelRoute.recommended_model || "Nenhum")}</strong><small>{String(latestModelRoute.recommended_provider || "Provedor não identificado")}</small></article>
+                    <article><span>TIPO DE TAREFA</span><strong>{String(modelRouteAnalysis?.task_type || "—").replaceAll("_", " ")}</strong><small>Confiança: {String(modelRouteAnalysis?.confidence || "—")}</small></article>
+                    <article><span>TOKENS ESTIMADOS</span><strong>{typeof modelRouteAnalysis?.estimated_prompt_tokens === "number" ? formatTelemetryCount(modelRouteAnalysis.estimated_prompt_tokens) : "—"}</strong><small>Reserva de saída: {typeof modelRouteAnalysis?.output_reserve === "number" ? formatTelemetryCount(modelRouteAnalysis.output_reserve) : "—"}</small></article>
+                    <article><span>RESULTADO</span><strong>{latestModelRoute.status === "current_model_eligible" ? "Modelo mantido" : latestModelRoute.status === "switch_approved" ? "Troca aprovada" : latestModelRoute.status === "approval_required_or_rejected" ? "Aprovação não concedida" : latestModelRoute.status === "no_eligible_candidate" ? "Sem candidato elegível" : String(latestModelRoute.status || "Avaliado").replaceAll("_", " ")}</strong><small>{latestModelRoute.active_model_after_decision ? "Ativo após decisão: " + String(latestModelRoute.active_model_after_decision) : "Nenhuma troca automática"}</small></article>
+                  </div>
+                  {modelRouteAnalysis && Array.isArray(modelRouteAnalysis.signals) && modelRouteAnalysis.signals.length > 0 && <div className="task-telemetry-breakdown"><strong>Sinais usados na classificação</strong><small>{modelRouteAnalysis.signals.filter((item): item is string => typeof item === "string").join(" · ")}</small></div>}
+                  {modelRouteCandidates.length > 0 && <details className="task-telemetry-breakdown" open>
+                    <summary>Candidatos avaliados ({modelRouteCandidates.length})</summary>
+                    {modelRouteCandidates.map((candidate, index) => {
+                      const reasons = Array.isArray(candidate.reasons) ? candidate.reasons.filter((item): item is string => typeof item === "string") : [];
+                      const trimmed = Array.isArray(candidate.trimmed_sources) ? candidate.trimmed_sources.filter((item): item is string => typeof item === "string") : [];
+                      return <div key={String(candidate.provider || "provider") + ":" + String(candidate.model || index)}>
+                        <span>{String(candidate.model || "Modelo desconhecido")} · {String(candidate.provider || "provedor desconhecido")}</span>
+                        <small>{candidate.eligible === true ? "Elegível" : "Não elegível"} · prompt {typeof candidate.prompt_tokens === "number" ? formatTelemetryCount(candidate.prompt_tokens) : "—"} / limite {typeof candidate.input_limit === "number" ? formatTelemetryCount(candidate.input_limit) : "—"} · overflow {typeof candidate.overflow_tokens === "number" ? formatTelemetryCount(candidate.overflow_tokens) : "—"} · contagem {String(candidate.context_count_kind || "—")}</small>
+                        {reasons.length > 0 && <small>Motivos: {reasons.join(" · ")}</small>}
+                        {trimmed.length > 0 && <small>Contexto compactado: {trimmed.join(", ")}</small>}
+                      </div>;
+                    })}
+                  </details>}
+                </>}
+              </section>
               <section className="task-telemetry-panel">
                 <div className="process-section-title"><strong><Activity size={15}/> Telemetria real da execução</strong><span>{runtimeEvents.length} eventos recentes · buffer da sessão</span></div>
                 <p className="task-telemetry-intro">Métricas calculadas a partir das respostas dos provedores e das operações reais do Core. Tokens só são contabilizados quando o provedor informa o uso; valores ausentes não são estimados.</p>
