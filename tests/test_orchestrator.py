@@ -750,6 +750,8 @@ def test_rejected_model_switch_recursively_splits_failed_subtask_on_primary_mode
         approvals.append(request)
         return False
 
+    orchestrator.llm.set_approval_callback(deny_switch)
+
     def fake_execute(self, *args, **kwargs):
         state = args[3]
         subtask = kwargs["context"]["subtask"]
@@ -799,6 +801,7 @@ def test_rejected_model_switch_recursively_splits_failed_subtask_on_primary_mode
 
     assert result.completed
     assert len(approvals) == 1
+    assert orchestrator.llm.approval_callback is None
     assert approvals[0].target_model == "large-coder-model"
     assert len(executions) == 13  # root + 3 children + 9 grandchildren
     assert all(item["model"] == "small-local-model" for item in executions)
