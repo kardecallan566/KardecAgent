@@ -1578,7 +1578,10 @@ class AgentLoop:
                 model_switch_performed=False,
             )
             try:
-                board = orchestrator.decompose(plan, root, inventory=inventory)
+                board = orchestrator.decompose(
+                    plan, root, inventory=inventory,
+                    require_approved_scope=model_switch_declined,
+                )
                 store.save(state, plan=plan, board=board, approved=True)
                 state.record(
                     "subtask_decomposed",
