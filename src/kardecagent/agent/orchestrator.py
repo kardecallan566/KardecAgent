@@ -1002,17 +1002,17 @@ class Orchestrator:
                             (
                                 "inspect",
                                 "Inspecionar e isolar",
-                                [f"Inspecione somente o escopo autorizado e identifique a menor alteração necessária para: {subtask.objective}. Não modifique arquivos nesta etapa. Etapa original aprovada: {original_step}"],
+                                ["Inspecione o escopo autorizado e identifique a próxima menor unidade segura do objetivo aprovado. Não modifique arquivos nesta etapa."],
                             ),
                             (
                                 "implement",
                                 "Executar a menor alteração",
-                                [f"Implemente somente a menor unidade de trabalho identificada para: {subtask.objective}. Não amplie o escopo. Etapa original aprovada: {original_step}"],
+                                ["Implemente somente uma unidade mínima do objetivo aprovado dentro do escopo autorizado. Pare após essa unidade e não amplie o escopo."],
                             ),
                             (
                                 "verify",
                                 "Verificar a alteração",
-                                [f"Verifique por leitura e testes direcionados se a menor alteração de: {subtask.objective} foi concluída corretamente. Corrija apenas problemas dentro do mesmo escopo autorizado. Etapa original aprovada: {original_step}"],
+                                ["Leia novamente o resultado da última unidade e execute a verificação mais específica possível. Corrija apenas problemas dentro do mesmo escopo autorizado."],
                             ),
                         ]
                     child_board = TaskBoard()
@@ -1027,11 +1027,11 @@ class Orchestrator:
                         child_ids.append(child_id)
                         child_board.add(Subtask(
                             id=child_id,
-                            title=f"{subtask.title} — {label}",
+                            title=f"{label} — nível {_decomposition_depth + 1}",
                             objective=(
-                                f"{label} da tarefa '{subtask.objective}'. "
-                                "Esta é uma divisão interna da tarefa já aprovada; "
-                                "mantenha exatamente o mesmo escopo e critérios."
+                                f"{label} uma parte pequena do objetivo aprovado. "
+                                "Esta é uma divisão interna; mantenha exatamente "
+                                "o escopo e os critérios já aprovados."
                             ),
                             role=subtask.role,
                             scope=tuple(subtask.scope),
@@ -1065,7 +1065,7 @@ class Orchestrator:
                             )
                             child_result = recursive_orchestrator.execute_approved_plan(
                                 project_root,
-                                f"{parent_task} :: {subtask.objective}",
+                                parent_task,
                                 parent_plan,
                                 child_board,
                                 progress_callback=progress_callback,
