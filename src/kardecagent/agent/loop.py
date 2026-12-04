@@ -2028,7 +2028,9 @@ class AgentLoop:
             if kind == "append_line":
                 line_state_verified = line in after_lines
             elif kind == "remove_line":
-                line_state_verified = line not in [item.strip() for item in after_lines]
+                # Exact read-back equality against the approved post-edit content
+                # is authoritative; duplicate copies elsewhere may legitimately remain.
+                line_state_verified = after == expected_after
             else:
                 import ast
                 tree_after = ast.parse(after, filename=path)
