@@ -114,16 +114,25 @@ class AgentExecutor:
         if len(candidates) != 1:
             return False
         expected_line = candidates[0]
+        mutation_tools = {
+            "write_file", "append_file", "replace_in_file", "apply_patch",
+            "create_directory", "run_command",
+        } | GIT_MUTATING_TOOLS
         mutation_events = [
             event for event in state.events
             if event.event_type == "tool_result"
-            and event.data.get("tool") in {"append_file", "write_file"}
+            and event.data.get("tool") in mutation_tools
         ]
         if len(mutation_events) != 1:
             return False
         event = mutation_events[0]
+        if event.data.get("tool") not in {"append_file", "write_file"}:
+            return False
         path = event.data.get("path")
-        if not isinstance(path, str) or not path:
+        if not isinstance(path, str) or not path or Path(path).name not in task:
+            return False
+        planned = (plan.impact_analysis or {}).get("planned_paths")
+        if not isinstance(planned, list) or len(planned) != 1 or path not in planned:
             return False
         try:
             result = json.loads(str(event.data.get("result", "")))
@@ -146,10 +155,6 @@ class AgentExecutor:
         if current_fingerprint.get("sha256") != expected_sha:
             return False
         if expected_line not in [line.strip() for line in content.splitlines()]:
-            return False
-        # Only reconcile when the approved plan is scoped to this exact file.
-        planned = (plan.impact_analysis or {}).get("planned_paths", [])
-        if planned and (len(planned) != 1 or path not in planned):
             return False
         state.record(
             "delivery_reconciled",
