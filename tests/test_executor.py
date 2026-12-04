@@ -1096,7 +1096,7 @@ def test_executor_returns_completed_after_verified_append_when_next_model_call_f
             if self.calls == 1:
                 action = {
                     "tool": "append_file",
-                    "arguments": {"path": "loucura.py", "content": 'printo("kaka")\\n'},
+                    "arguments": {"path": "loucura.py", "content": 'printo("kaka")\n'},
                     "plan_step": 1,
                 }
                 return LLMResponse(json.dumps(action), {})
