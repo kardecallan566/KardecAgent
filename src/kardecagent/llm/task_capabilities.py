@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
 from .context_budget import ContextBudgetManager
+from .context_compiler import ContextCompiler
 from .model_registry import ModelRequirements
 
 
@@ -109,12 +110,18 @@ class TaskCapabilityAnalyzer:
         text = cls._message_text(messages)
         normalized = text.casefold()
         signals: list[str] = []
-        task_type = "conversation"
-        for candidate, pattern in cls._TASK_PATTERNS:
-            if pattern.search(normalized):
-                task_type = candidate
-                signals.append(f"task_type:{candidate}")
-                break
+        task_type, metadata_source = ContextCompiler.task_type_from_messages(
+            [dict(message) for message in messages]
+        )
+        if metadata_source == "message_metadata":
+            signals.append(f"task_type:{task_type}:explicit_metadata")
+        else:
+            task_type = "conversation"
+            for candidate, pattern in cls._TASK_PATTERNS:
+                if pattern.search(normalized):
+                    task_type = candidate
+                    signals.append(f"task_type:{candidate}:heuristic")
+                    break
 
         tool_protocol = bool(tools) or any(
             marker in normalized
@@ -148,7 +155,7 @@ class TaskCapabilityAnalyzer:
 
         # A task label inferred from a single lexical signal is intentionally
         # marked heuristic. Capability signals come from protocol structure.
-        confidence = "high" if tools or vision or structured else (
+        confidence = "high" if metadata_source == "message_metadata" or tools or vision or structured else (
             "medium" if task_type != "conversation" else "low"
         )
         return TaskCapabilityAnalysis(
