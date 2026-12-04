@@ -112,12 +112,21 @@ class Orchestrator:
             inventory if inventory is not None
             else project_inventory(project_root, limit=120)
         )
+        impact = plan.impact_analysis if isinstance(plan.impact_analysis, dict) else {}
+        approved_paths = impact.get("planned_paths", [])
+        if not isinstance(approved_paths, list):
+            approved_paths = []
+        approved_paths = [
+            item for item in approved_paths
+            if isinstance(item, str) and item.strip()
+        ][:40]
+        # Decomposition is a planning call too: keep its prompt proportional to
+        # the approved scope instead of forwarding the entire workspace inventory.
         context = {
             "approved_plan": plan.as_dict(),
-            "project_files": inventory["files"],
-            "project_map": {
-                key: value for key, value in inventory.items() if key != "files"
-            },
+            "approved_scope": approved_paths,
+            "project_files": approved_paths,
+            "project_map": {"total_files": inventory.get("total_files", 0)},
             "constraints": {"max_subtasks": manager.max_subtasks, "max_depth": manager.max_depth},
         }
         messages = [
@@ -169,6 +178,12 @@ class Orchestrator:
             if not isinstance(raw, str) or not raw.strip():
                 continue
             normalized = Path(raw).as_posix()
+            parts = Path(normalized).parts
+            if (
+                normalized in {"", "."}
+                or any("*" in part or "?" in part for part in parts)
+            ):
+                continue
             if normalized not in paths:
                 paths.append(normalized)
         if not paths:
