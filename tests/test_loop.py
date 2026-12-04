@@ -1717,3 +1717,25 @@ def test_deterministic_remove_last_duplicate_line_uses_approved_position(tmp_pat
 
     assert result.status is TaskStatus.COMPLETED
     assert target.read_text(encoding="utf-8") == 'print("same")\n'
+
+
+def test_simple_append_request_completes_and_reports_readback_without_model(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("# arquivo de teste\n", encoding="utf-8")
+
+    class NoModel:
+        model = "lfm3:latest"
+
+        def chat(self, _messages):
+            raise AssertionError("A literal one-line append should not need model inference")
+
+    loop = AgentLoop(NoModel(), Settings(max_iterations=1))
+    task = 'coloque o comando printo("kaka") dentro do arquivo loucura.py'
+    state = loop.run(tmp_path, task, approval_callback=lambda _plan: True)
+
+    assert state.status is TaskStatus.COMPLETED
+    assert target.read_text(encoding="utf-8") == '# arquivo de teste\nprinto("kaka")\n'
+    completed = next(event for event in state.events if event.event_type == "deterministic_microtask_completed")
+    assert completed.data["operation"] == "append_line"
+    assert completed.data["readback_verified"] is True
+    assert completed.data["model_inference_used"] is False
