@@ -360,14 +360,14 @@ def _deterministic_literal_remove_operation(
     # Numeric line ranges are deterministic: bind the approved edit to the exact
     # file fingerprint and the literal lines observed during plan preparation.
     range_match = re.search(
-        r"\\blinhas?\\s+(\\d+)\\s*(?:-|–|a|até|e)\\s*(\\d+)\\b",
+        r"\blinhas?\s+(\d+)\s*(?:-|–|a|até|e)\s*(\d+)\b",
         task, re.IGNORECASE,
     )
     if range_match:
         start_line, end_line = (int(range_match.group(1)), int(range_match.group(2)))
         if start_line < 1 or end_line < start_line or end_line > len(file_lines):
             return None
-        selected = [line.rstrip("\\r\\n") for line in file_lines[start_line - 1:end_line]]
+        selected = [line.rstrip("\r\n") for line in file_lines[start_line - 1:end_line]]
         if not selected or any(not line.strip() for line in selected):
             return None
         return {
