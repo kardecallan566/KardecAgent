@@ -933,3 +933,50 @@ def test_ollama_client_get_model_digest_returns_unknown_when_missing(monkeypatch
     )
 
     assert client.get_model_digest() is None
+
+
+def test_prepare_context_compacts_nested_execution_payload_and_reports_token_savings(monkeypatch):
+    import json
+
+    client = OllamaClient()
+    monkeypatch.setattr(
+        client,
+        "show_model",
+        lambda model=None: {
+            "details": {"parameter_size": "3B"},
+            "model_info": {"qwen.context_length": 8192},
+        },
+    )
+    payload = {
+        "task": "Append one line to loucura.py",
+        "approved_plan": {"steps": ["Inspect", "Append"], "completion_criteria": ["Read back"]},
+        "scope": ["loucura.py"],
+        "active_step": {"number": 2, "description": "Append requested line"},
+        "parent_context": {
+            "conversation_history": [{"content": "old " * 100} for _ in range(12)] + [{"content": "latest intent"}],
+            "available_skills": [{"id": f"skill-{index}", "description": "optional " * 50} for index in range(10)],
+            "project_files": [f"src/module_{index}.py" for index in range(30)],
+            "project_symbols": {f"symbol_{index}": {"signature": "def x(): pass"} for index in range(30)},
+            "active_editor": {"path": "loucura.py", "selection": "x" * 5000},
+            "project_memory": {"requirements": ["Preserve public API"]},
+        },
+    }
+    messages = [
+        {"role": "system", "content": "Preserve the system policy."},
+        {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+    ]
+
+    prepared, info = client.prepare_context(messages)
+
+    compacted = json.loads(prepared[1]["content"])
+    report = info["optional_context_compaction"]
+    assert report["compacted"] is True
+    assert report["after_tokens"] < report["before_tokens"]
+    assert compacted["task"] == payload["task"]
+    assert compacted["approved_plan"] == payload["approved_plan"]
+    assert compacted["scope"] == payload["scope"]
+    assert compacted["active_step"] == payload["active_step"]
+    assert compacted["parent_context"]["conversation_history"] == [{"content": "latest intent"}]
+    assert len(compacted["parent_context"]["project_files"]) == 1
+    assert len(compacted["parent_context"]["project_symbols"]) == 12
+    assert len(compacted["parent_context"]["active_editor"]["selection"]) < 1300
