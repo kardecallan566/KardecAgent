@@ -432,3 +432,20 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [ ] Add multi-edit transactions with one aggregate diff and approval.
 - [ ] Surface structured diff previews and syntax diagnostics directly in the Studio approval UI.
 - [ ] Extend structural editing to other languages through language-specific parsers, never regex-only guessing.
+
+
+## M11 / Runtime Task-aware Model Routing and Diagnostics
+
+- [x] Infer task requirements from explicit task metadata, tool schemas, image payloads and structured-output protocol markers.
+- [x] Assess installed model capabilities and context headroom using provider metadata rather than model-name heuristics.
+- [x] Integrate routing into planning and execution before the first model request/action.
+- [x] Keep the active model when it already satisfies the task requirements and context budget.
+- [x] Require explicit user approval before a capability-driven model switch; preserve the one-switch-per-task limit.
+- [x] Record candidate eligibility, task signals, estimated prompt tokens, input limits, overflow, compaction and approval outcome in task events.
+- [x] Show model selection, candidate comparisons and decision status in the Studio Tasks telemetry.
+- [x] Surface Ollama `/api/show` template metadata as a diagnostic without conflating it with GGUF `tokenizer.chat_template` or daemon Go TEMPLATE support.
+- [x] Add opt-in live Ollama checks for native tool protocol and the exact numeric line-range deletion/read-back scenario.
+- [ ] Execute the opt-in checks in the user's local Ollama environment with the installed small and large models; capture model digests and actual context/template diagnostics.
+- [ ] Add provider conformance suites for native tools, JSON mode, context reporting, vision payloads and error semantics.
+- [ ] Feed persisted behavioral benchmark evidence into task-aware candidate ranking only after repeated task-specific samples.
+- [ ] Validate end-to-end approval UX, resume behavior and model switch telemetry in the packaged Studio build.
