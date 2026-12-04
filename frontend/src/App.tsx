@@ -265,7 +265,7 @@ function runtimeSpecialistActivity(events: RuntimeEventItem[]): SpecialistActivi
 
 function runtimeEventDetails(data?: Record<string, unknown>): string[] {
   if (!data) return [];
-  const visibleKeys = ["tool", "path", "changed_files", "changed_paths", "command", "kind", "step", "description", "evidence", "error", "returncode", "approved", "branch", "subtask_id", "resume_step", "from_status", "to_status", "summary", "reason", "iterations", "plan_steps", "scope", "details", "changes", "verification", "result", "model", "duration_seconds", "timeout_seconds", "plan_step", "iteration", "response_chars", "input_tokens", "output_tokens", "total_tokens", "provider_duration_seconds", "process_cpu_seconds", "process_memory_bytes", "process_memory_kind", "output_bytes", "tool_cpu_seconds"];
+  const visibleKeys = ["tool", "path", "changed_files", "changed_paths", "command", "kind", "step", "description", "evidence", "error", "returncode", "approved", "branch", "subtask_id", "resume_step", "from_status", "to_status", "summary", "reason", "iterations", "plan_steps", "scope", "details", "changes", "verification", "result", "model", "duration_seconds", "timeout_seconds", "plan_step", "iteration", "response_chars", "input_tokens", "output_tokens", "total_tokens", "provider_duration_seconds", "process_cpu_seconds", "process_memory_bytes", "process_memory_kind", "output_bytes", "tool_cpu_seconds", "ollama_template_status"];
   const details: string[] = [];
   for (const key of visibleKeys) {
     const value = data[key];
@@ -628,6 +628,10 @@ function App() {
     ? modelRoutePlan.candidates.filter((candidate): candidate is Record<string, unknown> =>
       Boolean(candidate) && typeof candidate === "object" && !Array.isArray(candidate)
     ) : [];
+  const latestContextBudgetEvent = [...runtimeEvents].reverse().find(event =>
+    event.type === "context_budget_measured" && typeof event.data?.ollama_template_status === "string"
+  ) || null;
+  const ollamaTemplateStatus = latestContextBudgetEvent?.data?.ollama_template_status;
   const activityFileCount = runtimeEvents.filter(event => activityCategory(event.type) === "files").length;
   const activityApprovalCount = runtimeEvents.filter(event => event.type.includes("approval")).length;
   const modelResponseEvents = runtimeEvents.filter(event => event.type === "model_response_received");
@@ -2604,6 +2608,7 @@ function App() {
                     <article><span>TIPO DE TAREFA</span><strong>{String(modelRouteAnalysis?.task_type || "—").replaceAll("_", " ")}</strong><small>Confiança: {String(modelRouteAnalysis?.confidence || "—")}</small></article>
                     <article><span>TOKENS ESTIMADOS</span><strong>{typeof modelRouteAnalysis?.estimated_prompt_tokens === "number" ? formatTelemetryCount(modelRouteAnalysis.estimated_prompt_tokens) : "—"}</strong><small>Reserva de saída: {typeof modelRouteAnalysis?.output_reserve === "number" ? formatTelemetryCount(modelRouteAnalysis.output_reserve) : "—"}</small></article>
                     <article><span>RESULTADO</span><strong>{latestModelRoute.status === "current_model_eligible" ? "Modelo mantido" : latestModelRoute.status === "switch_approved" ? "Troca aprovada" : latestModelRoute.status === "approval_required_or_rejected" ? "Aprovação não concedida" : latestModelRoute.status === "no_eligible_candidate" ? "Sem candidato elegível" : String(latestModelRoute.status || "Avaliado").replaceAll("_", " ")}</strong><small>{latestModelRoute.active_model_after_decision ? "Ativo após decisão: " + String(latestModelRoute.active_model_after_decision) : "Nenhuma troca automática"}</small></article>
+                    <article><span>TEMPLATE DO OLLAMA</span><strong>{ollamaTemplateStatus === "available" ? "Disponível" : ollamaTemplateStatus === "missing" ? "Não informado" : "Desconhecido"}</strong><small>Metadado de /api/show; não confirma tokenizer.chat_template nem o suporte Go TEMPLATE do daemon</small></article>
                   </div>
                   {modelRouteAnalysis && Array.isArray(modelRouteAnalysis.signals) && modelRouteAnalysis.signals.length > 0 && <div className="task-telemetry-breakdown"><strong>Sinais usados na classificação</strong><small>{modelRouteAnalysis.signals.filter((item): item is string => typeof item === "string").join(" · ")}</small></div>}
                   {modelRouteCandidates.length > 0 && <details className="task-telemetry-breakdown" open>
