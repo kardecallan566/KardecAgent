@@ -738,7 +738,7 @@ def test_rejected_model_switch_recursively_splits_failed_subtask_on_primary_mode
     )
     board = TaskBoard()
     board.add(Subtask(
-        "root-work", "Implement feature", "Implement the requested feature",
+        "root-work", "Implement feature", "Implement the Python module",
         role="developer", scope=("src",), plan_steps=(1,),
     ))
     parent_state = TaskState("Implement feature", str(tmp_path))
