@@ -340,58 +340,79 @@ class ContextBudgetManager:
         *,
         input_limit: int,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        """Progressively compact nested optional context while preserving task contracts.
+        """Progressively shrink optional nested context without touching task contracts.
 
-        Also handles execution payloads nested under parent_context; source
-        trimming previously missed those fields entirely. The latest task,
-        approved plan, scope, system policy and tool evidence are preserved.
+        Compaction is repeated with progressively smaller text ceilings. This
+        matters when a single retained history/skill/project entry is itself
+        oversized: retaining one list item must not make it effectively
+        uncompactable. The task, approved plan, active step, scope and system
+        policy are outside the optional-context allowlist and remain untouched.
         """
         if isinstance(input_limit, bool) or not isinstance(input_limit, int) or input_limit < 0:
             raise ValueError("input_limit must be a non-negative integer")
         result = [dict(message) for message in messages]
         removed: dict[str, int] = {}
-        list_sources = (
+        optional_roots = {
             "conversation_history", "available_skills", "skill_prompt_sections",
-            "project_files", "project_symbols",
-        )
+            "project_files", "project_symbols", "project_map", "active_editor",
+            "project_memory", "project_brief",
+        }
+        optional_text_keys = {
+            "summary", "description", "content", "text", "snippet",
+            "documentation", "output", "result", "details", "prompt",
+            "instructions", "selection", "selected_text",
+        }
+        text_limits = (1200, 600, 300, 150)
 
-        def compact(value: Any) -> bool:
+        def count_removed(key: str, amount: int) -> None:
+            if amount > 0:
+                removed[key] = removed.get(key, 0) + amount
+
+        def compact(value: Any, *, limit: int, source: str, in_optional: bool = False) -> bool:
             changed = False
             if isinstance(value, list):
                 for item in value:
-                    changed = compact(item) or changed
+                    changed = compact(item, limit=limit, source=source, in_optional=in_optional) or changed
                 return changed
             if not isinstance(value, dict):
                 return False
             for key, child in list(value.items()):
-                if key in list_sources and isinstance(child, list) and len(child) > 1:
-                    value[key] = child[-1:] if key == "conversation_history" else child[:1]
-                    removed[key] = removed.get(key, 0) + len(child) - 1
+                child_optional = in_optional or key in optional_roots
+                if key in {"conversation_history", "available_skills", "skill_prompt_sections", "project_files"} and isinstance(child, list) and len(child) > 1:
+                    retained = child[-1:] if key == "conversation_history" else child[:1]
+                    count_removed(key + "_items", len(child) - len(retained))
+                    value[key] = retained
+                    child = retained
                     changed = True
                 elif key == "project_symbols" and isinstance(child, dict) and len(child) > 12:
                     retained_keys = list(child)[:12]
+                    count_removed(key + "_items", len(child) - len(retained_keys))
                     value[key] = {name: child[name] for name in retained_keys}
-                    removed[key] = removed.get(key, 0) + len(child) - len(retained_keys)
+                    child = value[key]
                     changed = True
-                elif key == "active_editor" and isinstance(child, dict):
-                    for text_key in ("selection", "selected_text", "content", "text"):
-                        text_value = child.get(text_key)
-                        if isinstance(text_value, str) and len(text_value) > 1200:
-                            child[text_key] = text_value[:1200] + "\n[editor context compacted; read the file for remaining content]"
-                            removed["active_editor_chars"] = removed.get("active_editor_chars", 0) + len(text_value) - 1200
-                            changed = True
                 elif key in {"project_memory", "project_brief"} and isinstance(child, dict):
                     for nested_key, nested_value in list(child.items()):
                         if isinstance(nested_value, list) and len(nested_value) > 8:
                             child[nested_key] = nested_value[:8]
-                            removed[key] = removed.get(key, 0) + len(nested_value) - 8
+                            count_removed(key + "_items", len(nested_value) - 8)
                             changed = True
-                changed = compact(child) or changed
+                if child_optional and key in optional_text_keys and isinstance(child, str) and len(child) > limit:
+                    # Keep the newest end of conversational history; other
+                    # optional metadata keeps its leading, most-ranked portion.
+                    compacted = child[-limit:] if source == "conversation_history" else child[:limit]
+                    value[key] = compacted + "\\n[optional context compacted; inspect source for full content]"
+                    count_removed(key + "_chars", len(child) - len(compacted))
+                    child = value[key]
+                    changed = True
+                changed = compact(child, limit=limit, source=(key if key in optional_roots else source),
+                                  in_optional=child_optional) or changed
             return changed
 
         before, _ = self.count_messages(result)
         passes = 0
-        while self.count_messages(result)[0] > input_limit and passes < 4:
+        for limit in text_limits:
+            if self.count_messages(result)[0] <= input_limit:
+                break
             changed = False
             for message in result:
                 if message.get("role") != "user" or not isinstance(message.get("content"), str):
@@ -402,22 +423,27 @@ class ContextBudgetManager:
                     continue
                 if not isinstance(payload, dict):
                     continue
-                local_changed = compact(payload)
-                if local_changed:
+                if compact(payload, limit=limit, source="optional_context"):
                     message["content"] = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
                     changed = True
                 if self.count_messages(result)[0] <= input_limit:
                     break
+            passes += 1
             if not changed:
                 break
-            passes += 1
 
         after, count_kind = self.count_messages(result)
         return result, {
-            "before_tokens": before, "after_tokens": after,
-            "input_limit": input_limit, "overflow_tokens": max(0, after - input_limit),
-            "count_kind": count_kind, "passes": passes,
-            "removed": removed, "compacted": bool(removed),
+            "before_tokens": before,
+            "after_tokens": after,
+            "input_limit": input_limit,
+            "overflow_tokens": max(0, after - input_limit),
+            "count_kind": count_kind,
+            "passes": passes,
+            "text_limits": list(text_limits[:passes]),
+            "removed": removed,
+            "compacted": bool(removed),
+            "fit": after <= input_limit,
         }
 
     def trim_ephemeral(
