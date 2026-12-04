@@ -1560,17 +1560,37 @@ class AgentLoop:
                 ],
                 preserved_sources=["task", "project", "target_file", "approved_plan", "execution_policy"],
             )
+        model_switch_declined = any(
+            event.event_type in {"model_switch_rejected", "model_switch_approval_required"}
+            for event in state.events
+        )
         if not deterministic_single_file and orchestrator.should_decompose(
             plan, root, assessment=adaptive_assessment,
             project_file_count=inventory["total_files"],
+            force=model_switch_declined,
         ):
-            state.record("subtask_decomposition_started",
-                         "Approved plan is large enough for logical subtask decomposition.")
+            state.record(
+                "subtask_decomposition_started",
+                "Approved plan is being decomposed into smaller logical tasks."
+                if model_switch_declined
+                else "Approved plan is large enough for logical subtask decomposition.",
+                trigger="model_switch_declined" if model_switch_declined else "adaptive_complexity",
+                model_switch_performed=False,
+            )
             try:
                 board = orchestrator.decompose(plan, root, inventory=inventory)
                 store.save(state, plan=plan, board=board, approved=True)
-                state.record("subtask_decomposed", "Approved plan decomposed into logical subtasks.",
-                             board=board.as_dict())
+                state.record(
+                    "subtask_decomposed",
+                    "Approved plan decomposed into logical subtasks.",
+                    board=board.as_dict(),
+                    decomposition_source=(
+                        "deterministic_approved_scope_fallback"
+                        if any(item.id.startswith("fallback_") for item in board.subtasks.values())
+                        else "model"
+                    ),
+                    model_switch_performed=False,
+                )
                 board = orchestrator.execute_approved_plan(root, task, plan, board,
                     progress_callback=lambda current: store.save(state, plan=plan, board=current, approved=True),
                     parent_state=state,
