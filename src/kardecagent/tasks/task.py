@@ -26,6 +26,9 @@ class Subtask:
     dependencies: tuple[str, ...] = ()
     completion_criteria: tuple[str, ...] = ()
     plan_steps: tuple[int, ...] = ()
+    execution_steps: tuple[str, ...] = ()
+    parent_id: str | None = None
+    depth: int = 0
     status: SubtaskStatus = SubtaskStatus.PENDING
     result: str | None = None
     evidence: list[str] = field(default_factory=list)
@@ -42,6 +45,9 @@ class Subtask:
             "dependencies": list(self.dependencies),
             "completion_criteria": list(self.completion_criteria),
             "plan_steps": list(self.plan_steps),
+            "execution_steps": list(self.execution_steps),
+            "parent_id": self.parent_id,
+            "depth": self.depth,
             "status": self.status.value,
             "result": self.result,
             "evidence": list(self.evidence),
