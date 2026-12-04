@@ -997,7 +997,6 @@ class Orchestrator:
                             ("slice_b", "Parte 2", chunks[1]),
                         ]
                     else:
-                        original_step = subplan.steps[0]
                         phases = [
                             (
                                 "inspect",
