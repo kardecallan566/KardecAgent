@@ -368,6 +368,11 @@ class ContextBudgetManager:
                     value[key] = child[-1:] if key == "conversation_history" else child[:1]
                     removed[key] = removed.get(key, 0) + len(child) - 1
                     changed = True
+                elif key == "project_symbols" and isinstance(child, dict) and len(child) > 12:
+                    retained_keys = list(child)[:12]
+                    value[key] = {name: child[name] for name in retained_keys}
+                    removed[key] = removed.get(key, 0) + len(child) - len(retained_keys)
+                    changed = True
                 elif key == "active_editor" and isinstance(child, dict):
                     for text_key in ("selection", "selected_text", "content", "text"):
                         text_value = child.get(text_key)
