@@ -281,13 +281,21 @@ class EscalatingLLMClient:
                     response.raw = raw
                     return response
             except Exception as exc:
+                # Preserve the identity of the provider that actually failed.
+                # The executor's pre-call model snapshot may differ if this
+                # request was explicitly approved to switch during the call.
+                try:
+                    setattr(exc, "kardecagent_model", str(getattr(client, "model", "unknown")))
+                    setattr(exc, "kardecagent_provider", _provider_id(client))
+                except Exception:
+                    pass
                 if isinstance(exc, RuntimeError) and "not approved" in str(exc).lower():
                     raise
                 with self._lock:
                     if self.active_index != selected_index:
                         continue
                     approved, _request = self.request_escalation(
-                        f"Falha do modelo {self.model}: {type(exc).__name__}: {exc}",
+                        f"Falha do modelo {getattr(client, 'model', self.model)}: {type(exc).__name__}: {exc}",
                         trigger="provider_error",
                     )
                 if not approved:

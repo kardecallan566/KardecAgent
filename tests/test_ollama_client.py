@@ -1010,3 +1010,67 @@ def test_prepare_context_reports_ollama_template_metadata_status(monkeypatch):
     ])
 
     assert budget["ollama_template_status"] == "missing"
+
+
+
+def test_ollama_request_timeout_is_a_shared_wall_clock_deadline():
+    import pytest
+    import time
+
+    client = OllamaClient(model="lfm3:latest", timeout=180)
+    deadline = time.monotonic() + 12
+
+    remaining = client._request_timeout(deadline)
+    assert 0 < remaining <= 12
+
+    with pytest.raises(TimeoutError, match="total request deadline"):
+        client._request_timeout(time.monotonic() - 1)
+
+
+def test_ollama_tool_protocol_fallback_shares_one_deadline(monkeypatch):
+    import json
+
+    calls = []
+
+    class FakeResponse:
+        def __init__(self, data):
+            self.data = data
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.data
+
+    client = OllamaClient(model="lfm3:latest", timeout=45)
+    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+        "output_reserve": 512, "effective_output_reserve": 512,
+        "context_window": None, "working_limit": 4096,
+        "prompt_tokens": 1000, "safety_margin": 100,
+    }))
+
+    def fake_post(url, **kwargs):
+        calls.append(kwargs)
+        if "tools" in kwargs["json"]:
+            return FakeResponse({"message": {
+                "role": "assistant", "content": "I will inspect the file first."
+            }})
+        return FakeResponse({"message": {
+            "role": "assistant",
+            "content": json.dumps({
+                "tool": "read_file", "arguments": {"path": "loucura.py"},
+                "plan_step": 1,
+            }),
+        }})
+
+    monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
+    response = client.chat_with_tools(
+        [{"role": "user", "content": "Inspect loucura.py"}],
+        [{"type": "function", "function": {"name": "read_file"}}],
+    )
+
+    assert json.loads(response.content)["tool"] == "read_file"
+    assert len(calls) == 2
+    assert calls[0]["timeout"] <= 45
+    assert calls[1]["timeout"] <= calls[0]["timeout"]
+    assert response.raw["_kardecagent_request_deadline"]["configured_seconds"] == 45

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -38,12 +39,24 @@ class OllamaClient:
         self._capability_profile: ModelCapabilityProfile | None = None
         self._model_metadata: dict[str, Any] | None = None
 
+    def _request_timeout(self, deadline: float) -> float:
+        """Return the remaining wall-clock budget shared by all protocol attempts."""
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(
+                f"Ollama model {self.model!r} exceeded the total request deadline "
+                f"of {self.timeout:g} seconds across protocol attempts."
+            )
+        return min(float(self.timeout), remaining)
+
     def chat(
         self,
         messages: list[dict[str, Any]],
         *,
         temperature: float = 0.2,
+        _deadline: float | None = None,
     ) -> OllamaResponse:
+        deadline = _deadline if _deadline is not None else time.monotonic() + self.timeout
         prepared, budget_info = self.prepare_context(messages)
         effective_output_reserve = budget_info.get(
             "effective_output_reserve", budget_info["output_reserve"]
@@ -85,7 +98,7 @@ class OllamaClient:
         response = httpx.post(
             f"{self.base_url}/api/chat",
             json=payload,
-            timeout=self.timeout,
+            timeout=self._request_timeout(deadline),
         )
         response.raise_for_status()
         data = response.json()
@@ -106,7 +119,7 @@ class OllamaClient:
             response = httpx.post(
                 f"{self.base_url}/api/chat",
                 json=retry_payload,
-                timeout=self.timeout,
+                timeout=self._request_timeout(deadline),
             )
             response.raise_for_status()
             data = response.json()
@@ -136,7 +149,7 @@ class OllamaClient:
                     response = httpx.post(
                         f"{self.base_url}/api/chat",
                         json=retry_payload,
-                        timeout=self.timeout,
+                        timeout=self._request_timeout(deadline),
                     )
                     response.raise_for_status()
                     data = response.json()
@@ -169,6 +182,10 @@ class OllamaClient:
                     f"(done_reason={done_reason})."
                 )
         data["_kardecagent_context_budget"] = budget_info
+        data["_kardecagent_request_deadline"] = {
+            "configured_seconds": self.timeout,
+            "scope": "native_tool_call_and_all_fallback_attempts",
+        }
         if length_retry is not None:
             data["_kardecagent_length_retry"] = length_retry
         return OllamaResponse(content=content, raw=data)
@@ -181,6 +198,7 @@ class OllamaClient:
         temperature: float = 0.2,
     ) -> OllamaResponse:
         """Use Ollama's native function-calling interface and normalize its first call."""
+        deadline = time.monotonic() + self.timeout
         prepared, budget_info = self.prepare_context(messages)
         effective_output_reserve = budget_info.get(
             "effective_output_reserve", budget_info["output_reserve"]
@@ -213,7 +231,7 @@ class OllamaClient:
         except httpx.HTTPStatusError as exc:
             detail = str(getattr(exc.response, "text", "")).casefold()
             if exc.response.status_code in {400, 422} and "tool" in detail:
-                return self.chat(messages, temperature=temperature)
+                return self.chat(messages, temperature=temperature, _deadline=deadline)
             raise
         data = response.json()
         message = data.get("message") or {}
@@ -282,7 +300,9 @@ class OllamaClient:
                         ),
                     },
                 ]
-                fallback = self.chat(retry_messages, temperature=temperature)
+                fallback = self.chat(
+                    retry_messages, temperature=temperature, _deadline=deadline
+                )
                 try:
                     fallback_payload = extract_json_payload(fallback.content)
                 except Exception as exc:
@@ -458,7 +478,7 @@ class OllamaClient:
         response = httpx.post(
             f"{self.base_url}/api/show",
             json={"model": model or self.model},
-            timeout=self.timeout,
+            timeout=self._request_timeout(deadline),
         )
         response.raise_for_status()
         data = response.json()

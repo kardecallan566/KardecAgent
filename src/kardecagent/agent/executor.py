@@ -1378,13 +1378,20 @@ class AgentExecutor:
             except Exception as exc:
                 duration = round(time.monotonic() - model_started, 3)
                 error = f"{type(exc).__name__}: {exc}"
+                failed_model = getattr(
+                    exc, "kardecagent_model", getattr(self.llm, "model", model_name)
+                )
+                failed_provider = getattr(exc, "kardecagent_provider", None)
                 if self._reconcile_verified_simple_append(root, task, plan, state):
                     state.record(
                         "model_request_failed_after_delivery",
                         "The follow-up model request failed after the requested file mutation had already been read back and verified.",
                         iteration=iteration,
                         plan_step=state.active_plan_step,
-                        model=model_name,
+                        model=failed_model,
+                        model_before_request=model_name,
+                        active_model_after_failure=getattr(self.llm, "model", None),
+                        provider=failed_provider,
                         duration_seconds=duration,
                         timeout_seconds=request_timeout,
                         error=error,
@@ -1397,7 +1404,10 @@ class AgentExecutor:
                     "The model request failed before an execution action was returned.",
                     iteration=iteration,
                     plan_step=state.active_plan_step,
-                    model=model_name,
+                    model=failed_model,
+                    model_before_request=model_name,
+                    active_model_after_failure=getattr(self.llm, "model", None),
+                    provider=failed_provider,
                     duration_seconds=duration,
                     timeout_seconds=request_timeout,
                     error=error,

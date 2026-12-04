@@ -150,7 +150,14 @@ class TaskCapabilityAnalyzer:
             )
         )
         vision = cls._contains_image(messages)
-        structured = "kardecagent_tool_json" in normalized or "response_format" in normalized
+        # A supplied native tool schema already defines the executable action
+        # contract. KARDECAGENT_TOOL_JSON is then only the validated fallback
+        # envelope, not a separate provider-side JSON-schema requirement.
+        explicit_response_format = "response_format" in normalized
+        tool_json_fallback = "kardecagent_tool_json" in normalized and bool(tools)
+        structured = explicit_response_format or (
+            "kardecagent_tool_json" in normalized and not tools
+        )
 
         if tools:
             signals.append("tool_schema_supplied")
@@ -160,6 +167,8 @@ class TaskCapabilityAnalyzer:
             signals.append("image_payload_detected")
         if structured:
             signals.append("structured_output_protocol")
+        elif tool_json_fallback:
+            signals.append("tool_json_fallback_protocol")
 
         prompt_tokens = ContextBudgetManager.estimate_tokens(text)
         if tools:

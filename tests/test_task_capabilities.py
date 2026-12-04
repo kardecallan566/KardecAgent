@@ -94,3 +94,33 @@ def test_analyzer_does_not_count_image_base64_as_text_context():
 
     assert small.requirements.vision is True
     assert small.estimated_prompt_tokens == large.estimated_prompt_tokens
+
+
+
+def test_tool_schema_uses_native_tool_capability_without_requiring_json_schema_mode():
+    result = TaskCapabilityAnalyzer.analyze(
+        [
+            {"role": "system", "content": "KARDECAGENT_TOOL_JSON Return one executable JSON action."},
+            {"role": "user", "content": "Create a calculator in loucura.py."},
+        ],
+        tools=[{"type": "function", "function": {"name": "write_file"}}],
+    )
+
+    assert result.requirements.tool_calling is True
+    assert result.requirements.structured_output is None
+    assert "tool_schema_supplied" in result.signals
+    assert "tool_json_fallback_protocol" in result.signals
+    assert "structured_output_protocol" not in result.signals
+
+
+def test_explicit_response_format_remains_a_structured_output_requirement_with_tools():
+    result = TaskCapabilityAnalyzer.analyze(
+        [
+            {"role": "system", "content": "Use response_format=json_schema for this response."},
+            {"role": "user", "content": "Return the report."},
+        ],
+        tools=[{"type": "function", "function": {"name": "read_file"}}],
+    )
+
+    assert result.requirements.tool_calling is True
+    assert result.requirements.structured_output is True

@@ -478,3 +478,15 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Add regression tests for three-level recovery, nested serialization and hierarchy validation.
 - [ ] Validate restart/resume end-to-end through the packaged Studio runtime and confirm no completed leaf is executed again.
 - [ ] Add fault-injection coverage for process termination between journal append and atomic snapshot replacement.
+
+
+## M14 / Capability routing and bounded Ollama protocol execution
+
+- [x] Separate native tool-calling capability from provider-side JSON-schema output mode; a supplied tool schema must not create a redundant structured-output requirement.
+- [x] Keep explicit response_format / standalone JSON-schema tasks strict.
+- [x] Preserve the selected provider/model identity on request exceptions, including when a user-approved switch occurs during the request.
+- [x] Apply one wall-clock deadline to native tool calling and all same-model protocol fallback attempts.
+- [x] Add regression tests for tool-capable Ollama models with structured_output=unknown and for shared fallback deadlines.
+- [ ] Validate full Python suite and Studio CI on the final SHA.
+- [ ] Run Ollama behavioral tests against installed small models (including qwen2.5-coder:3b and lfm3:latest) and capture actual provider/model identity, request duration and protocol outcome.
+- [ ] Review whether unknown capability cases need a bounded behavioral probe for tasks that explicitly require JSON Schema output.

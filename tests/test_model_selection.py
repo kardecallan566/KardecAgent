@@ -156,3 +156,22 @@ def test_planner_prefers_exact_token_measurements_over_estimated_ties():
     assert plan.candidates[0].context_count_kind == "estimated"
     assert plan.candidates[1].context_count_kind == "exact"
     assert plan.recommended_model == "exact"
+
+
+
+def test_planner_does_not_reject_tool_capable_model_for_unknown_json_schema_mode():
+    registry = ModelCapabilityRegistry()
+    planner = ModelSelectionPlanner(registry)
+    provider = FakeProvider("tool-capable", 32768, ["tools"])
+    messages = [
+        {"role": "system", "content": "KARDECAGENT_TOOL_JSON Return one JSON tool action."},
+        {"role": "user", "content": "Create a calculator."},
+    ]
+    tools = [{"type": "function", "function": {"name": "write_file"}}]
+
+    plan = planner.plan(messages, [provider], tools=tools)
+
+    assert plan.analysis.requirements.tool_calling is True
+    assert plan.analysis.requirements.structured_output is None
+    assert plan.candidates[0].eligible is True
+    assert plan.recommended_model == "tool-capable"
