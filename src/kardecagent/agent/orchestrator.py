@@ -602,11 +602,6 @@ class Orchestrator:
             if type(saved_depth) is not int or saved_depth < 0:
                 raise OrchestrationError("persisted maximum decomposition depth is invalid")
             _max_decomposition_depth = saved_depth
-        board.execution_metadata.update({
-            "depth": _decomposition_depth,
-            "max_decomposition_depth": _max_decomposition_depth,
-            "remaining_decomposition_budget": _decomposition_budget[0],
-        })
         if (
             not isinstance(_decomposition_budget, list)
             or len(_decomposition_budget) != 1
@@ -614,6 +609,11 @@ class Orchestrator:
             or _decomposition_budget[0] < 0
         ):
             raise OrchestrationError("decomposition budget must be a one-item non-negative integer list")
+        board.execution_metadata.update({
+            "depth": _decomposition_depth,
+            "max_decomposition_depth": _max_decomposition_depth,
+            "remaining_decomposition_budget": _decomposition_budget[0],
+        })
         assessment = AdaptiveIntelligenceEngine().assess(
             parent_task,
             plan_steps=parent_plan.steps,
@@ -1167,6 +1167,9 @@ class Orchestrator:
                                 model=str(getattr(selected_llm, "model", primary_model)),
                                 model_switch_performed=False,
                                 child_board=child_board.as_dict(),
+                                # The journal must contain the complete parent snapshot
+                                # before the first nested child starts, closing the crash window.
+                                board=board.as_dict(),
                             )
                         def persist_recursive_progress(current_child_board: TaskBoard) -> None:
                             current_child_board.execution_metadata[
@@ -1185,6 +1188,7 @@ class Orchestrator:
                                         depth=_decomposition_depth + 1,
                                         child_board=current_child_board.as_dict(),
                                         model_switch_performed=False,
+                                        board=board.as_dict(),
                                     )
                             # Persist the containing board, never overwrite it with a child board.
                             if progress_callback is not None:
