@@ -615,6 +615,19 @@ function App() {
   const impactAnalysisEvents = runtimeEvents.filter(event => event.type === "impact_analysis" && runtimeImpactReport(event) !== null);
   const latestImpactEvent = impactAnalysisEvents[impactAnalysisEvents.length - 1] || null;
   const latestImpactReport = latestImpactEvent ? runtimeImpactReport(latestImpactEvent) : null;
+  const latestModelRouteEvent = [...runtimeEvents].reverse().find(event =>
+    event.type === "model_route_planned" && event.data?.route && typeof event.data.route === "object"
+  ) || null;
+  const latestModelRoute = latestModelRouteEvent?.data?.route && typeof latestModelRouteEvent.data.route === "object"
+    ? latestModelRouteEvent.data.route as Record<string, unknown> : null;
+  const modelRoutePlan = latestModelRoute?.selection_plan && typeof latestModelRoute.selection_plan === "object"
+    ? latestModelRoute.selection_plan as Record<string, unknown> : null;
+  const modelRouteAnalysis = modelRoutePlan?.analysis && typeof modelRoutePlan.analysis === "object"
+    ? modelRoutePlan.analysis as Record<string, unknown> : null;
+  const modelRouteCandidates = Array.isArray(modelRoutePlan?.candidates)
+    ? modelRoutePlan.candidates.filter((candidate): candidate is Record<string, unknown> =>
+      Boolean(candidate) && typeof candidate === "object" && !Array.isArray(candidate)
+    ) : [];
   const activityFileCount = runtimeEvents.filter(event => activityCategory(event.type) === "files").length;
   const activityApprovalCount = runtimeEvents.filter(event => event.type.includes("approval")).length;
   const modelResponseEvents = runtimeEvents.filter(event => event.type === "model_response_received");
