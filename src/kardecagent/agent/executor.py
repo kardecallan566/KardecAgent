@@ -1205,8 +1205,21 @@ class AgentExecutor:
                 load_registry(root / ".kardecagent" / "harness.json"),
                 phase=execution_instructions + "\n\n" + "\n\n".join(skill_sections),
             )},
-            {"role": "user", "content": json.dumps(execution_context, ensure_ascii=False)},
+            {"role": "user", "content": json.dumps(execution_context, ensure_ascii=False),
+             "kardecagent_canonical": True},
         ]
+
+        def mark_superseded_execution_feedback() -> None:
+            """Make older tool/step feedback evictable; the task journal remains authoritative."""
+            feedback = [
+                message for message in messages
+                if message.get("kardecagent_context_source") in {
+                    "execution_tool_feedback", "execution_step_feedback"
+                }
+            ]
+            for message in feedback[:-1]:
+                message["kardecagent_ephemeral"] = True
+
         state.record("plan_progress", "Plan execution initialized.", progress=tracker.as_dict(),
                      resume_step=resume_step)
         state.record("execution_started", "Approved plan execution started.",
@@ -1296,6 +1309,7 @@ class AgentExecutor:
         task_cpu_started = time.process_time()
         for iteration in range(1, limit + 1):
             state.iteration = iteration
+            mark_superseded_execution_feedback()
             state.record("iteration_started", f"Starting iteration {iteration}.")
             if persistence_callback is not None:
                 persistence_callback(state, plan)
@@ -2088,8 +2102,11 @@ class AgentExecutor:
                         "an implementation, continue that implementation using the evidence already returned. "
                         "Do not switch models or restart the inspection."
                     )
-                messages += [{"role": "assistant", "content": response.content},
-                             {"role": "user", "content": json.dumps({
+                messages += [
+                    {"role": "assistant", "content": response.content,
+                     "kardecagent_ephemeral": True,
+                     "kardecagent_context_source": "execution_action"},
+                    {"role": "user", "content": json.dumps({
                                  "tool": action.tool, "result": result,
                                  "plan_progress": tracker.as_dict(),
                                  "active_step": {
@@ -2098,7 +2115,9 @@ class AgentExecutor:
                                  },
                                  "impact_analysis": impact_analysis_report,
                                  "instruction": next_instruction,
-                             }, ensure_ascii=False)}]
+                             }, ensure_ascii=False),
+                     "kardecagent_context_source": "execution_tool_feedback"},
+                ]
             except Exception as exc:
                 failure_assessment = assess_tool_failure(exc, tool=action.tool)
                 if failure_assessment.category == "permission":
