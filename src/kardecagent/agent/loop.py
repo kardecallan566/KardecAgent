@@ -1565,9 +1565,13 @@ class AgentLoop:
             for event in state.events
         )
         if model_switch_declined:
-            clear_switch_callback = getattr(self.llm, "set_approval_callback", None)
+            clear_switch_callback = getattr(self.llm, "clear_approval_callback", None)
             if callable(clear_switch_callback):
-                clear_switch_callback(None)
+                clear_switch_callback()
+            else:
+                setter = getattr(self.llm, "set_approval_callback", None)
+                if callable(setter):
+                    setter(None)
             state.record(
                 "model_switch_refusal_persisted",
                 "Model-switch refusal is sticky for the entire task; all subtasks continue with the current model.",
