@@ -961,7 +961,7 @@ def test_single_file_execution_uses_minimal_context_after_plan_approval(tmp_path
         if event.event_type == "small_model_context_compacted"
     ]
     assert len(compacted) == 1
-    assert compacted[0].data["mode"] == "single_file_minimal"
+    assert compacted[0].data["mode"] == "single_file_bounded_plan"
     assert compacted[0].data["target_path"] == "loucura.py"
 
 
