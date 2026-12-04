@@ -818,3 +818,30 @@ def test_rejected_model_switch_recursively_splits_failed_subtask_on_primary_mode
         and event.data["completed"] is True
         for event in parent_state.events
     )
+
+
+
+def test_decomposer_falls_back_to_approved_file_scope_when_model_json_fails(tmp_path: Path):
+    from dataclasses import replace
+
+    plan = replace(
+        make_plan(steps=3),
+        impact_analysis={"planned_paths": ["src/approved.py"]},
+    )
+    orchestrator = Orchestrator(FakeLLM("not valid decomposition JSON"), Settings())
+
+    board = orchestrator.decompose(plan, tmp_path)
+
+    assert list(board.subtasks) == ["fallback_inspect", "fallback_implement", "fallback_verify"]
+    assert all(item.scope == ("src/approved.py",) for item in board.subtasks.values())
+    assert board.get("fallback_inspect").execution_steps
+    assert board.get("fallback_implement").dependencies == ("fallback_inspect",)
+    assert board.get("fallback_verify").dependencies == ("fallback_implement",)
+    assert all(item.plan_steps == (1, 2, 3) for item in board.subtasks.values())
+
+
+def test_should_decompose_can_be_forced_after_model_switch_decline(tmp_path: Path):
+    orchestrator = Orchestrator(FakeLLM("{}"), Settings())
+    assert orchestrator.should_decompose(
+        make_plan(steps=1), tmp_path, project_file_count=1, force=True
+    )
