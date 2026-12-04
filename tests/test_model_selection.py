@@ -91,3 +91,38 @@ def test_planner_preserves_provider_and_model_identity_separately():
     assert [item.provider for item in plan.candidates] == ["provider-a", "provider-b"]
     assert plan.recommended_provider in {"provider-a", "provider-b"}
     assert plan.recommended_model == "same-model"
+
+
+
+def test_planner_compiles_optional_context_for_explicit_task_type_without_mutating_input():
+    import json
+
+    registry = ModelCapabilityRegistry()
+    planner = ModelSelectionPlanner(registry)
+    provider = FakeProvider("context-aware", 4096)
+    project_files = [f"src/module_{index:02d}_{'x' * 70}.py" for index in range(30)]
+    original_messages = [
+        {
+            "role": "system",
+            "content": "Planning system metadata.",
+            "kardecagent_task_type": "coding",
+        },
+        {
+            "role": "user",
+            "content": json.dumps({
+                "task": "Implement a focused change",
+                "project_files": project_files,
+                "conversation_history": [],
+                "available_skills": [],
+            }),
+        },
+    ]
+    original_user_content = original_messages[1]["content"]
+
+    plan = planner.plan(original_messages, [provider])
+
+    candidate = plan.candidates[0]
+    assert plan.analysis.task_type == "coding"
+    assert "project_files" in candidate.trimmed_sources
+    assert candidate.ephemeral_messages_removed == 0
+    assert original_messages[1]["content"] == original_user_content
