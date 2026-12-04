@@ -1031,6 +1031,7 @@ def test_ollama_tool_protocol_fallback_shares_one_deadline(monkeypatch):
     import json
 
     calls = []
+    clock = {"now": 100.0}
 
     class FakeResponse:
         def __init__(self, data):
@@ -1043,6 +1044,10 @@ def test_ollama_tool_protocol_fallback_shares_one_deadline(monkeypatch):
             return self.data
 
     client = OllamaClient(model="lfm3:latest", timeout=45)
+    monkeypatch.setattr(
+        "kardecagent.llm.ollama.time.monotonic",
+        lambda: clock["now"],
+    )
     monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
         "output_reserve": 512, "effective_output_reserve": 512,
         "context_window": None, "working_limit": 4096,
@@ -1052,6 +1057,7 @@ def test_ollama_tool_protocol_fallback_shares_one_deadline(monkeypatch):
     def fake_post(url, **kwargs):
         calls.append(kwargs)
         if "tools" in kwargs["json"]:
+            clock["now"] = 130.0
             return FakeResponse({"message": {
                 "role": "assistant", "content": "I will inspect the file first."
             }})
@@ -1070,7 +1076,5 @@ def test_ollama_tool_protocol_fallback_shares_one_deadline(monkeypatch):
     )
 
     assert json.loads(response.content)["tool"] == "read_file"
-    assert len(calls) == 2
-    assert calls[0]["timeout"] <= 45
-    assert calls[1]["timeout"] <= calls[0]["timeout"]
+    assert [call["timeout"] for call in calls] == [45.0, 15.0]
     assert response.raw["_kardecagent_request_deadline"]["configured_seconds"] == 45
