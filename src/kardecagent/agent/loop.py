@@ -1600,7 +1600,10 @@ class AgentLoop:
                     ),
                     skill_catalog=SkillCatalog(root),
                     skill_approval_callback=skill_approval_callback,
-                    model_switch_approval_callback=model_switch_approval_callback)
+                    # A declined planning-time switch is sticky for this task.
+                    model_switch_approval_callback=(
+                        None if model_switch_declined else model_switch_approval_callback
+                    ))
                 state.record("subtask_execution_finished", "Logical subtask execution finished.",
                              board=board.as_dict())
                 if not board.completed:
