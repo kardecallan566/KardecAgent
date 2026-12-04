@@ -303,31 +303,20 @@ class OllamaClient:
         self, messages: list[dict[str, Any]]
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         """Measure every Ollama request and trim only explicitly ephemeral turns."""
+        capability_profile = self.get_model_capability_profile()
         profile = self.get_context_profile()
-        initial_measurement = self.context_budget_manager.measure(
-            messages,
-            context_window=profile.get("context_window"),
-            parameter_billions=profile.get("parameter_billions"),
-        )
+        initial_measurement = self.context_budget_manager.measure_for_profile(messages, capability_profile)
         structured_messages, source_budget_reports = (
             self.context_budget_manager.trim_structured_context(
                 messages, input_limit=initial_measurement.budget.input_limit
             )
         )
-        measurement = self.context_budget_manager.measure(
-            structured_messages,
-            context_window=profile.get("context_window"),
-            parameter_billions=profile.get("parameter_billions"),
-        )
+        measurement = self.context_budget_manager.measure_for_profile(structured_messages, capability_profile)
         prepared, removed = self.context_budget_manager.trim_ephemeral(
             structured_messages,
             input_limit=measurement.budget.input_limit,
         )
-        final_measurement = self.context_budget_manager.measure(
-            prepared,
-            context_window=profile.get("context_window"),
-            parameter_billions=profile.get("parameter_billions"),
-        )
+        final_measurement = self.context_budget_manager.measure_for_profile(prepared, capability_profile)
         removed_sources = [
             {
                 "message_index": index,
@@ -393,42 +382,15 @@ class OllamaClient:
         return amount if match.group(2).upper() == "B" else amount / 1000.0
 
     def get_context_profile(self, *, refresh: bool = False) -> dict[str, Any]:
-        """Read model limits from /api/show; never guess capabilities from a tag."""
-        if self._context_profile is not None and not refresh:
-            return dict(self._context_profile)
-        try:
-            data = self.show_model()
-        except Exception:
-            # Metadata is advisory; an unavailable Ollama /api/show must not
-            # prevent local inference. The budget manager then uses its
-            # conservative unknown-model profile.
-            profile = {
-                "context_window": None,
-                "context_window_source": "unknown",
-                "parameter_billions": None,
-                "metadata_available": False,
-            }
-        else:
-            model_info = data.get("model_info")
-            context_values = []
-            if isinstance(model_info, dict):
-                for key, value in model_info.items():
-                    if (
-                        isinstance(key, str)
-                        and (key == "context_length" or key.endswith(".context_length"))
-                        and isinstance(value, int)
-                        and not isinstance(value, bool)
-                        and value > 0
-                    ):
-                        context_values.append(value)
-            profile = {
-                "context_window": min(context_values) if context_values else None,
-                "context_window_source": "ollama_model_info" if context_values else "unknown",
-                "parameter_billions": self._parameter_billions(data.get("details")),
-                "metadata_available": True,
-            }
-        self._context_profile = profile
-        return dict(profile)
+        """Compatibility view over the canonical evidence-backed model profile."""
+        profile = self.get_model_capability_profile(refresh=refresh)
+        evidence = dict(profile.evidence)
+        return {
+            "context_window": profile.context_window,
+            "context_window_source": evidence.get("context_window", "unknown"),
+            "parameter_billions": profile.parameter_billions,
+            "metadata_available": profile.metadata_available,
+        }
 
     def list_models(self) -> list[dict[str, Any]]:
         response = httpx.get(f"{self.base_url}/api/tags", timeout=self.timeout)
