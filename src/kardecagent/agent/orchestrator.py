@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import PurePosixPath
 from threading import RLock
@@ -161,9 +162,10 @@ class Orchestrator:
 
     def _subtask_plan(self, parent: ExecutionPlan, subtask: Subtask) -> ExecutionPlan:
         selected = [parent.steps[i - 1] for i in subtask.plan_steps]
+        execution_steps = list(getattr(subtask, "execution_steps", ()) or selected)
         return ExecutionPlan(
             summary=f"{subtask.title}: {subtask.objective}",
-            steps=selected,
+            steps=execution_steps,
             validation=list(parent.validation),
             risks=list(parent.risks),
             completion_criteria=list(subtask.completion_criteria) or list(parent.completion_criteria),
@@ -444,8 +446,24 @@ class Orchestrator:
         skill_approval_callback: Callable[[tuple[str, ...]], bool] | None = None,
         model_switch_approval_callback: Callable[[ModelSwitchRequest], bool] | None = None,
         parallelism_limit: int | None = None,
+        _decomposition_depth: int = 0,
+        _decomposition_budget: list[int] | None = None,
+        _max_decomposition_depth: int = 5,
     ) -> TaskBoard:
-        """Execute approved subtasks with bounded adaptive scheduling and per-subtask Skill consent."""
+        """Execute approved subtasks with bounded adaptive scheduling and recursive fallback."""
+        if type(_decomposition_depth) is not int or _decomposition_depth < 0:
+            raise OrchestrationError("decomposition depth must be a non-negative integer")
+        if type(_max_decomposition_depth) is not int or _max_decomposition_depth < 0:
+            raise OrchestrationError("maximum decomposition depth must be a non-negative integer")
+        if _decomposition_budget is None:
+            _decomposition_budget = [32]
+        if (
+            not isinstance(_decomposition_budget, list)
+            or len(_decomposition_budget) != 1
+            or type(_decomposition_budget[0]) is not int
+            or _decomposition_budget[0] < 0
+        ):
+            raise OrchestrationError("decomposition budget must be a one-item non-negative integer list")
         assessment = AdaptiveIntelligenceEngine().assess(
             parent_task,
             plan_steps=parent_plan.steps,
@@ -810,6 +828,145 @@ class Orchestrator:
                     )
             else:
                 summary = "Subtask completed with evidence; final project verification is deferred to the parent plan."
+            recursive_completed = False
+            recursive_evidence: list[str] = []
+            if result_state.status is not TaskStatus.COMPLETED:
+                final_failure = diagnose_failure(
+                    result_state.events,
+                    result_state.status.value,
+                    fallback_message=f"Subtask stopped with status {result_state.status.value}.",
+                )
+                splittable_failures = {
+                    "model_context_exhausted",
+                    "model_output_truncated",
+                    "iteration_limit",
+                    "model_protocol",
+                    "tool_protocol",
+                    "model_empty_response",
+                }
+                if (
+                    final_failure.category.value in splittable_failures
+                    and _decomposition_depth < _max_decomposition_depth
+                    and _decomposition_budget[0] >= 2
+                ):
+                    # Split the approved objective, never its scope or permissions.
+                    # Multi-step plans are divided into balanced contiguous chunks.
+                    # A single oversized step becomes inspect / smallest-change / verify.
+                    if len(subplan.steps) > 1:
+                        midpoint = max(1, len(subplan.steps) // 2)
+                        chunks = [subplan.steps[:midpoint], subplan.steps[midpoint:]]
+                        phases = [
+                            ("slice_a", "Parte 1", chunks[0]),
+                            ("slice_b", "Parte 2", chunks[1]),
+                        ]
+                    else:
+                        original_step = subplan.steps[0]
+                        phases = [
+                            (
+                                "inspect",
+                                "Inspecionar e isolar",
+                                [f"Inspecione somente o escopo autorizado e identifique a menor alteração necessária para: {subtask.objective}. Não modifique arquivos nesta etapa. Etapa original aprovada: {original_step}"],
+                            ),
+                            (
+                                "implement",
+                                "Executar a menor alteração",
+                                [f"Implemente somente a menor unidade de trabalho identificada para: {subtask.objective}. Não amplie o escopo. Etapa original aprovada: {original_step}"],
+                            ),
+                            (
+                                "verify",
+                                "Verificar a alteração",
+                                [f"Verifique por leitura e testes direcionados se a menor alteração de: {subtask.objective} foi concluída corretamente. Corrija apenas problemas dentro do mesmo escopo autorizado. Etapa original aprovada: {original_step}"],
+                            ),
+                        ]
+                    child_board = TaskBoard()
+                    child_ids: list[str] = []
+                    for index, (suffix, label, steps) in enumerate(phases, start=1):
+                        if not steps:
+                            continue
+                        digest = hashlib.sha256(
+                            f"{subtask.id}:{_decomposition_depth + 1}:{suffix}".encode("utf-8")
+                        ).hexdigest()[:6]
+                        child_id = f"r{_decomposition_depth + 1}_{index}_{digest}"
+                        child_ids.append(child_id)
+                        child_board.add(Subtask(
+                            id=child_id,
+                            title=f"{subtask.title} — {label}",
+                            objective=(
+                                f"{label} da tarefa '{subtask.objective}'. "
+                                "Esta é uma divisão interna da tarefa já aprovada; "
+                                "mantenha exatamente o mesmo escopo e critérios."
+                            ),
+                            role=subtask.role,
+                            scope=tuple(subtask.scope),
+                            dependencies=(child_ids[-2],) if len(child_ids) > 1 else (),
+                            completion_criteria=tuple(subtask.completion_criteria),
+                            plan_steps=tuple(subtask.plan_steps),
+                            execution_steps=tuple(steps),
+                            parent_id=subtask.id,
+                            depth=_decomposition_depth + 1,
+                        ))
+                    if len(child_board.subtasks) >= 2:
+                        _decomposition_budget[0] -= len(child_board.subtasks)
+                        if parent_state is not None:
+                            parent_state.record(
+                                "subtask_recursive_decomposition_started",
+                                "A subtask exceeded the current model's execution budget; it was recursively divided without changing model, approved scope, or permissions.",
+                                subtask_id=subtask.id,
+                                depth=_decomposition_depth + 1,
+                                max_depth=_max_decomposition_depth,
+                                remaining_decomposition_budget=_decomposition_budget[0],
+                                failure_category=final_failure.category.value,
+                                failure_message=final_failure.message,
+                                model=str(getattr(selected_llm, "model", primary_model)),
+                                model_switch_performed=False,
+                                child_board=child_board.as_dict(),
+                            )
+                        try:
+                            child_result = self.execute_approved_plan(
+                                project_root,
+                                f"{parent_task} :: {subtask.objective}",
+                                parent_plan,
+                                child_board,
+                                progress_callback=progress_callback,
+                                parent_state=parent_state,
+                                skill_prompt_sections=combined_skill_sections,
+                                skill_catalog=skill_catalog,
+                                skill_approval_callback=skill_approval_callback,
+                                # A declined switch stays declined for every descendant.
+                                model_switch_approval_callback=None,
+                                parallelism_limit=1,
+                                _decomposition_depth=_decomposition_depth + 1,
+                                _decomposition_budget=_decomposition_budget,
+                                _max_decomposition_depth=_max_decomposition_depth,
+                            )
+                            recursive_completed = child_result.completed
+                            if recursive_completed:
+                                recursive_evidence = [
+                                    f"{child.id}: {child.result or child.title}"
+                                    for child in child_result.subtasks.values()
+                                ]
+                            if parent_state is not None:
+                                parent_state.record(
+                                    "subtask_recursive_decomposition_finished",
+                                    "Recursive child tasks completed." if recursive_completed
+                                    else "Recursive child tasks did not all complete; the parent subtask remains failed.",
+                                    subtask_id=subtask.id,
+                                    depth=_decomposition_depth + 1,
+                                    completed=recursive_completed,
+                                    child_board=child_result.as_dict(),
+                                    model_switch_performed=False,
+                                )
+                        except Exception as exc:
+                            if parent_state is not None:
+                                parent_state.record(
+                                    "subtask_recursive_decomposition_failed",
+                                    "Recursive decomposition failed safely; the original subtask remains incomplete.",
+                                    subtask_id=subtask.id,
+                                    depth=_decomposition_depth + 1,
+                                    error=f"{type(exc).__name__}: {exc}",
+                                    model_switch_performed=False,
+                                )
+
             evidence = [
                 event.data.get("result") or event.message
                 for event in result_state.events
@@ -819,8 +976,9 @@ class Orchestrator:
                     "subtask_recovery",
                 }
             ]
+            evidence.extend(recursive_evidence)
             diagnostic = None
-            if result_state.status is not TaskStatus.COMPLETED:
+            if result_state.status is not TaskStatus.COMPLETED and not recursive_completed:
                 diagnostic = diagnose_failure(
                     result_state.events,
                     result_state.status.value,
@@ -838,8 +996,11 @@ class Orchestrator:
                         "Specialist returned a typed outcome for coordinator reconciliation.",
                         outcome=outcome.as_dict(),
                     )
+            final_status = "completed" if recursive_completed else result_state.status.value
+            if recursive_completed:
+                summary = "Subtask completed through recursively decomposed child tasks; all child evidence was collected."
             return SubtaskExecutionResult(
-                subtask.id, result_state.status.value, summary, evidence[-10:],
+                subtask.id, final_status, summary, evidence[-10:],
                 resume_step=result_state.active_plan_step,
                 diagnostic=diagnostic,
                 specialist_outcome=outcome.as_dict(),
