@@ -127,6 +127,9 @@ class ModelSelectionPlanner:
             measured_messages, removed_ephemeral = self.budget_manager.trim_ephemeral(
                 measured_messages, input_limit=candidate_budget.input_limit
             )
+            measured_messages, _compaction_report = self.budget_manager.compact_optional_context(
+                measured_messages, input_limit=candidate_budget.input_limit
+            )
             measurement = self.budget_manager.measure_for_profile(
                 measured_messages, profile, output_reserve=output_reserve
             )
