@@ -48,11 +48,17 @@ class OllamaClient:
             "effective_output_reserve", budget_info["output_reserve"]
         )
         if effective_output_reserve < 64:
+            compaction = budget_info.get("optional_context_compaction", {})
             raise RuntimeError(
                 f"Ollama model {self.model!r} has insufficient safe output-token headroom "
                 f"({effective_output_reserve} tokens; prompt={budget_info.get('prompt_tokens', 'unknown')}, "
-                f"working_limit={budget_info.get('working_limit', 'unknown')}). "
-                "Reduce optional context or start a fresh conversation."
+                f"input_limit={budget_info.get('input_limit', 'unknown')}, "
+                f"working_limit={budget_info.get('working_limit', 'unknown')}, "
+                f"remaining_overflow={budget_info.get('remaining_overflow_tokens', 'unknown')}, "
+                f"compaction_passes={compaction.get('passes', 'unknown')}). "
+                "The request was blocked before reaching Ollama because required context still exceeds "
+                "the active model budget after optional-context compaction. Reduce optional context or "
+                "resume with a fresh, bounded task context; do not blindly retry or silently switch models."
             )
         options = {
             "temperature": temperature,
