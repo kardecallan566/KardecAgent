@@ -54,7 +54,7 @@ def test_brain_rejects_specialist_outside_registry():
 
 
 def test_brain_rejects_unverified_finish_contract():
-    with pytest.raises(BrainRuntimeError, match="outside the available registry|FINISH"):
+    with pytest.raises(BrainRuntimeError, match="verified completion evidence"):
         CognitiveBrainRuntime(FakeBrain(decision(action="finish", specialist_id=None))).decide(context())
 
 
@@ -106,3 +106,9 @@ def test_lifecycle_load_and_unload_payloads(monkeypatch):
     assert manager.unload("coder:latest").success
     assert calls[0][1]["keep_alive"] == "10m"
     assert calls[1][1]["keep_alive"] == 0
+
+
+def test_brain_allows_finish_only_with_verified_completion():
+    model = FakeBrain(decision(action="finish", specialist_id=None))
+    result = CognitiveBrainRuntime(model).decide(context(verified_completion=True))
+    assert result.action is BrainAction.FINISH
