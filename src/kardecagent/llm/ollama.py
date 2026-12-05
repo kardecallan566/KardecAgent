@@ -131,8 +131,7 @@ class OllamaClient:
             for message in messages
         ):
             payload["format"] = "json"
-        response = httpx.post(
-            f"{self.base_url}/api/chat",
+        response = self._post("/api/chat",
             json=payload,
             timeout=self._request_timeout(deadline),
         )
@@ -152,8 +151,7 @@ class OllamaClient:
         if not content.strip() and payload.get("format") == "json":
             retry_payload = dict(payload)
             retry_payload.pop("format", None)
-            response = httpx.post(
-                f"{self.base_url}/api/chat",
+            response = self._post("/api/chat",
                 json=retry_payload,
                 timeout=self._request_timeout(deadline),
             )
@@ -182,8 +180,7 @@ class OllamaClient:
                     retry_options["num_predict"] = retry_predict
                     retry_payload["options"] = retry_options
                     retry_payload.pop("format", None)
-                    response = httpx.post(
-                        f"{self.base_url}/api/chat",
+                    response = self._post("/api/chat",
                         json=retry_payload,
                         timeout=self._request_timeout(deadline),
                     )
@@ -260,8 +257,7 @@ class OllamaClient:
             "options": options,
         }
         try:
-            response = httpx.post(
-                f"{self.base_url}/api/chat", json=payload, timeout=self._request_timeout(deadline)
+            response = self._post("/api/chat", json=payload, timeout=self._request_timeout(deadline)
             )
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
@@ -553,8 +549,7 @@ class OllamaClient:
 
     def show_model(self, model: str | None = None) -> dict[str, Any]:
         """Return Ollama metadata for a model (family, quantization, context, capabilities)."""
-        response = httpx.post(
-            f"{self.base_url}/api/show",
+        response = self._post("/api/show",
             json={"model": model or self.model},
             timeout=self.timeout,
         )
