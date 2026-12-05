@@ -7,7 +7,6 @@ from typing import Callable, Iterable
 from kardecagent.llm.hardware import HardwareSnapshot
 from kardecagent.llm.model_lifecycle import ModelResidencyResult, OllamaModelLifecycleManager
 from ..specialist_handoff import SpecialistHandoff, SpecialistOutcome
-from .admission_lease import SpecialistAdmissionLeaseCoordinator
 from .brain_runtime import BrainAction, BrainContext, BrainDecision, CognitiveBrainRuntime
 from .contracts import ModelProfile, ResourceBudget, SpecialistProfile
 from .specialist_dispatcher import SpecialistDispatcher, SpecialistDispatchResult
