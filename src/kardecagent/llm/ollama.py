@@ -50,7 +50,9 @@ class OllamaClient:
         url = f"{self.base_url}/{path.lstrip('/')}"
         request = getattr(httpx, method)
         try:
-            return request(url, **kwargs)
+            response = request(url, **kwargs)
+            self._service_recovery_attempted = False
+            return response
         except httpx.ConnectError as exc:
             if self._service_recovery_attempted:
                 raise
@@ -62,7 +64,9 @@ class OllamaClient:
                     + recovery.detail
                 ) from exc
             try:
-                return request(url, **kwargs)
+                response = request(url, **kwargs)
+                self._service_recovery_attempted = False
+                return response
             except httpx.ConnectError as retry_exc:
                 raise RuntimeError(
                     "Ollama was started or detected, but the original API request "
