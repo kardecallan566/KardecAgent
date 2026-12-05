@@ -16,6 +16,8 @@ class GoalManager:
         root = Path(project_root).expanduser().resolve()
         if not root.exists() or not root.is_dir():
             raise ValueError(f"project_root must be an existing directory: {root}")
+        if isinstance(constraints, str) or not isinstance(constraints, (list, tuple)):
+            raise ValueError("constraints must be a list or tuple of non-empty strings")
         return GoalRequest(
             goal=goal.strip() if isinstance(goal, str) else goal,
             project_root=str(root),
