@@ -28,3 +28,12 @@ A execução continua protegida por confirmação: o programa pode acessar arqui
 O Studio procura ESLint e Prettier locais em `node_modules` e Ruff em `.venv` antes de usar ferramentas no PATH. Se a ferramenta não estiver instalada, a saída informa o que falta; o Studio não baixa dependências automaticamente.
 
 **Lint** apenas analisa o arquivo aberto. **Corrigir** pede confirmação e só então executa o modo de correção/formatador. O resultado aparece no painel Output. A IDE não altera silenciosamente arquivos durante a análise.
+
+
+## Renomear símbolo (Python)
+
+O Studio oferece renomeação semântica com Jedi para arquivos Python e stubs .pyi. A operação apresenta um diff de todos os arquivos afetados e só grava alterações após confirmação explícita. O preview é limitado por tamanho, quantidade de arquivos e número de previews pendentes.
+
+A aplicação verifica se o workspace é o mesmo usado na análise, se os arquivos continuam regulares e dentro do projeto, e se conteúdo e identidade dos arquivos permanecem iguais aos do preview. Arquivos simbólicos (symlinks), arquivos substituídos ou modificados depois da análise são recusados; nesses casos, gere um novo preview. A operação não renomeia módulos/arquivos e não instala Jedi automaticamente.
+
+A análise semântica não importa nem executa código do projeto. Renomeações ambíguas ou que atinjam arquivos fora do workspace devem ser canceladas em vez de aplicadas parcialmente.

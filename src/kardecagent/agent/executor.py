@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from dataclasses import replace
 import difflib
 import hashlib
 import json
@@ -13,10 +14,15 @@ from ..config import Settings
 from ..harness import load_registry
 from ..harness.registry import compose_system_prompt
 from ..project import detect_project, discover_command, project_inventory, scan_project, validate_project
+from ..project.post_edit_validation import validate_changed_files
+from ..llm.file_context_optimizer import FileContextOptimizer
+from ..project.impact_analysis import analyze_project_impact
+from ..project.planning_impact import analyze_plan_impact
+from ..project.language_validators import discover_language_commands
 from ..project.dependencies import discover_audit_command, summarize_audit
 from ..project.test_results import format_for_model, parse_test_result
 from ..tools import (
-    ProjectFilesystem, apply_unified_patch, git_diff, git_has_uncommitted_changes,
+    ProjectFilesystem, apply_unified_patch, git_diff, git_has_uncommitted_changes, search_code,
     git_is_repo, git_log, git_status, git_changed_paths, git_changed_fingerprints, run_command, search_text, search_web,
     fetch_web_page,
     WorkspaceSnapshot, git_has_rename_or_copy, rollback_file_changes, verify_recorded_changes,
@@ -36,8 +42,12 @@ from .independent_review import (
 from .state import TaskState, TaskStatus
 from .role_context import build_shared_task_context, build_role_handoff
 from .telemetry import extract_model_usage, process_metrics
-from .tools_schema import GIT_MUTATING_TOOLS, ToolCallError, parse_tool_call, tool_definitions, tool_instructions
+from .tools_schema import GIT_MUTATING_TOOLS, ToolCallError, parse_tool_call, tool_definitions, tool_instructions, compact_tool_instructions
 from .verification import evaluate_completion_evidence, summarize_check_results
+from .quality_intelligence import assess_validation_quality
+from .investigation_guard import find_reusable_investigation_result
+from .tool_failure_guard import count_unrecovered_tool_failures
+from .tool_failure_policy import assess_tool_failure
 
 CHECK_KINDS = ("test", "typecheck", "lint", "build", "validate")
 RISK_RANK = {"normal": 0, "low_risk": 1, "sensitive": 2, "high_risk": 3}
@@ -83,6 +93,108 @@ class AgentExecutor:
             # state and a legitimate reason to rerun the same command/action.
             return False
         return False
+
+    @staticmethod
+    def _reconcile_verified_simple_append(root: Path, task: str, plan: ExecutionPlan, state: TaskState) -> bool:
+        """Finish a one-file literal append when the write is proven but the next model turn failed."""
+        if len(plan.steps) > 2 or not isinstance(task, str):
+            return False
+        # Reconcile only an explicit one-line source expression, not arbitrary
+        # multi-file or multi-step work.
+        patterns = (
+            r"(?<![\w.])[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\s*"
+            r"\((?:[^()\r\n]|\([^()\r\n]*\))*\)",
+            r"(?<![\w.])[A-Za-z_]\w*\s*=\s*[^,\s]+",
+        )
+        candidates = list(dict.fromkeys(
+            match.group(0).strip()
+            for pattern in patterns
+            for match in re.finditer(pattern, task)
+        ))
+        if len(candidates) != 1:
+            return False
+        expected_line = candidates[0]
+        mutation_tools = {
+            "write_file", "append_file", "replace_in_file", "apply_patch",
+            "create_directory", "run_command",
+        } | GIT_MUTATING_TOOLS
+        mutation_events = [
+            event for event in state.events
+            if event.event_type == "tool_result"
+            and event.data.get("tool") in mutation_tools
+        ]
+        if len(mutation_events) != 1:
+            return False
+        event = mutation_events[0]
+        if event.data.get("tool") not in {"append_file", "write_file"}:
+            return False
+        path = event.data.get("path")
+        if not isinstance(path, str) or not path or Path(path).name not in task:
+            return False
+        planned = (plan.impact_analysis or {}).get("planned_paths")
+        if not isinstance(planned, list) or len(planned) != 1 or path not in planned:
+            return False
+        try:
+            result = json.loads(str(event.data.get("result", "")))
+        except (TypeError, ValueError):
+            return False
+        if not isinstance(result, dict) or result.get("ok") is not True:
+            return False
+        # Older persisted task journals predate the readback flag. A missing
+        # flag is acceptable only because this routine independently rereads
+        # the file and rechecks the exact recorded fingerprint below.
+        if result.get("readback_verified") is False:
+            return False
+        fingerprint = result.get("fingerprint")
+        expected_sha = fingerprint.get("sha256") if isinstance(fingerprint, dict) else None
+        if not isinstance(expected_sha, str) or not expected_sha:
+            return False
+        try:
+            filesystem = ProjectFilesystem(root)
+            current_fingerprint = filesystem.file_fingerprint(path)
+            content = filesystem.read_file(path)
+        except (OSError, ValueError, UnicodeError):
+            return False
+        if current_fingerprint.get("sha256") != expected_sha:
+            return False
+        if expected_line not in [line.strip() for line in content.splitlines()]:
+            return False
+        state.record(
+            "delivery_reconciled",
+            "A simple file mutation was already read back and verified; the unavailable follow-up model turn did not invalidate the delivered change.",
+            path=path,
+            tool=event.data.get("tool"),
+            readback_verified=True,
+            sha256=expected_sha,
+            model_followup_failed=True,
+        )
+        if state.status is TaskStatus.RUNNING:
+            state.transition(TaskStatus.VERIFYING, reason="Reconciling a verified single-file delivery after model unavailability.")
+        verification = {
+            "verified": True,
+            "summary": {"total": 1, "available": 1, "passed": 1, "failed": 0, "unavailable": 0, "verified": True},
+            "checks": [{
+                "kind": "file_readback", "available": True, "passed": True,
+                "status": "passed", "path": path,
+                "summary": "The requested literal line is present in the reread file and its SHA-256 matches the successful write result.",
+            }],
+            "reconciled_after_model_failure": True,
+        }
+        state.record("verification", "Single-file delivery verified from filesystem read-back evidence.", verification=verification)
+        if state.status is TaskStatus.VERIFYING:
+            state.transition(TaskStatus.VERIFIED, reason="The requested single-file mutation is verified.")
+        state.record(
+            "completed",
+            "The requested file change was applied and verified; a subsequent model response was not needed to confirm delivery.",
+            verification=verification,
+            changed_paths=[path],
+            readback_paths=[path],
+            model_inference_used=True,
+            model_followup_failed=True,
+        )
+        if state.status is TaskStatus.VERIFIED:
+            state.transition(TaskStatus.COMPLETED, reason="The single-file delivery is complete and independently verified.")
+        return state.status is TaskStatus.COMPLETED
 
     def _scope_allows(self, root: Path, raw_path: str, scope: tuple[str, ...] | None) -> bool:
         if not scope:
@@ -146,11 +258,41 @@ class AgentExecutor:
         return {"kind": kind, "available": parsed.available, "command": command,
                 **format_for_model(parsed)}
 
-    def verify(self, root: Path, *, security_required: bool = False) -> dict:
+    def _run_language_checks(self, root: Path) -> list[dict]:
+        """Run only installed, statically discovered language validators."""
+        checks = []
+        for item in discover_language_commands(root):
+            kind = item["kind"]
+            command = item["command"]
+            working_directory = item.get("working_directory", "")
+            command_root = (root / working_directory).resolve() if working_directory else root
+            try:
+                command_root.relative_to(root.resolve())
+            except ValueError:
+                continue
+            result = run_command(
+                command_root, command,
+                timeout=self.settings.command_timeout_seconds,
+                max_output_chars=self.settings.max_command_output_chars,
+            )
+            parsed = parse_test_result(
+                kind, result.stdout, result.stderr, result.returncode, result.timed_out
+            )
+            checks.append({
+                **format_for_model(parsed),
+                "kind": f"{item['language']}_{kind}",
+                "language": item["language"],
+                "command": command,
+                "working_directory": working_directory or ".",
+            })
+        return checks
+
+    def verify(self, root: Path, *, security_required: bool = False, changed_paths: list[str] | None = None) -> dict:
         checks = [self._run_check(root, kind) for kind in CHECK_KINDS]
         if security_required:
             checks += [self._run_check(root, "security"),
                        self._run_check(root, "dependency_audit")]
+        checks.extend(self._run_language_checks(root))
         summary = summarize_check_results(checks)
         result = {
             "verified": summary["verified"],
@@ -158,6 +300,32 @@ class AgentExecutor:
             "checks": summary["checks"],
             "git": None,
         }
+        if changed_paths:
+            post_edit = validate_changed_files(root, changed_paths)
+            result["post_edit_validation"] = post_edit
+            failed = post_edit["summary"]["failed"]
+            available = post_edit["available"]
+            result["checks"].append({
+                "kind": "post_edit_syntax",
+                "available": available,
+                "passed": failed == 0 if available else None,
+                "status": "failed" if failed else "passed" if available else "skipped",
+                "summary": (
+                    f"{post_edit['summary']['passed']} passed; "
+                    f"{failed} failed; {post_edit['summary']['skipped']} skipped"
+                ),
+                "files": post_edit["files"],
+            })
+            if available:
+                result["summary"]["total"] += 1
+                result["summary"]["available"] += 1
+                if failed:
+                    result["summary"]["failed"] += 1
+                    result["summary"]["verified"] = False
+                    result["verified"] = False
+                else:
+                    result["summary"]["passed"] += 1
+
         profile = detect_project(root)
         if profile.kind in {"web", "static-html"}:
             project_qa = ProjectQAEngine(root).run_static()
@@ -457,21 +625,32 @@ class AgentExecutor:
         current = fs.file_fingerprint(relative_path)["sha256"] if target.is_file() else None
         if state is None:
             return current
+        saw_unfingerprinted_read = False
         for event in reversed(state.events):
-            if event.event_type != "tool_result":
-                continue
             data = event.data or {}
             if data.get("path") != relative_path:
                 continue
+            if event.event_type == "file_read_fingerprint":
+                fingerprint = data.get("sha256")
+                if isinstance(fingerprint, str) and len(fingerprint) == 64:
+                    return fingerprint
+            if event.event_type != "tool_result":
+                continue
             if data.get("tool") == "read_file":
-                content = data.get("result")
-                if isinstance(content, str):
-                    return hashlib.sha256(content.encode("utf-8")).hexdigest()
-                return current
+                # Prefer a raw disk fingerprint; the model-facing result may be clipped.
+                fingerprint = data.get("file_sha256")
+                if isinstance(fingerprint, str) and len(fingerprint) == 64:
+                    return fingerprint
+                saw_unfingerprinted_read = True
+                continue
             if data.get("tool") in {
                 "write_file", "append_file", "replace_in_file", "apply_patch"
             }:
                 return current
+        # Old journals cannot prove which bytes were inspected. Never silently
+        # replace an existing file based on transformed or missing read evidence.
+        if saw_unfingerprinted_read and target.is_file():
+            return None
         return current
 
     @staticmethod
@@ -516,6 +695,83 @@ class AgentExecutor:
         )
         return any(re.search(pattern, command, re.IGNORECASE) for pattern in patterns)
 
+    @staticmethod
+    def _plan_mutation_scope_violations(root: Path, action, plan: ExecutionPlan) -> list[str]:
+        """Return file mutation targets not explicitly covered by the approved plan."""
+        file_mutations = {"write_file", "append_file", "replace_in_file", "apply_patch", "create_directory"}
+        if action.tool not in file_mutations:
+            return []
+        report = plan.impact_analysis or {}
+        approved = report.get("planned_paths", [])
+        if not isinstance(approved, list) or not approved:
+            return [
+                action.arguments.get("path", "<patch sem escopo explícito>")
+                if action.tool != "apply_patch" else "<patch sem escopo explícito>"
+            ]
+
+        fs = ProjectFilesystem(root)
+        approved_paths: set[str] = set()
+        for raw in approved:
+            if not isinstance(raw, str):
+                continue
+            try:
+                approved_paths.add(fs.safe_path(raw).relative_to(fs.root).as_posix())
+            except (OSError, ValueError):
+                continue
+
+        if action.tool == "apply_patch":
+            try:
+                raw_targets = AgentExecutor._patch_paths(action.arguments.get("patch", ""))
+            except ValueError:
+                return ["<patch sem caminhos válidos>"]
+        else:
+            raw_targets = [action.arguments.get("path", "")]
+
+        violations: list[str] = []
+        for raw in raw_targets:
+            try:
+                normalized = fs.safe_path(raw).relative_to(fs.root).as_posix()
+            except (OSError, ValueError):
+                violations.append(str(raw))
+                continue
+            is_approved_directory = (
+                action.tool == "create_directory"
+                and any(path.startswith(normalized.rstrip("/") + "/") for path in approved_paths)
+            )
+            if normalized not in approved_paths and not is_approved_directory and normalized not in violations:
+                violations.append(normalized)
+        return violations
+
+    def _analyze_impact_for_action(self, root: Path, action) -> dict | None:
+        """Collect pre-edit dependency evidence for explicit file mutations."""
+        if action.tool not in {"write_file", "append_file", "replace_in_file", "apply_patch"}:
+            return None
+        try:
+            if action.tool == "apply_patch":
+                paths = self._patch_paths(action.arguments["patch"])
+            else:
+                paths = [action.arguments["path"]]
+            if not paths:
+                return None
+            return analyze_project_impact(root, paths)
+        except Exception as exc:
+            # Impact analysis is advisory. A malformed/incomplete report must
+            # never silently grant permissions or prevent an approved edit.
+            return {
+                "available": False,
+                "complete": False,
+                "read_only": True,
+                "executed_project_code": False,
+                "changed_files": [],
+                "impacted_files": [],
+                "summary": {"direct": 0, "transitive": 0, "total": 0, "diagnostics": 1},
+                "diagnostics": [{
+                    "reason": "analysis_failed",
+                    "error_type": type(exc).__name__,
+                }],
+                "limitations": ["Impact analysis failed; the authorized mutation was not blocked."],
+            }
+
     def _execute_tool(self, root: Path, action, scope: tuple[str, ...] | None, state: TaskState | None = None, subtask_id: str | None = None) -> str:
         args = action.arguments
         fs = ProjectFilesystem(root)
@@ -524,7 +780,27 @@ class AgentExecutor:
         if action.tool == "list_files":
             return json.dumps(fs.list_files(args.get("limit", 500), args.get("path", ".")), ensure_ascii=False)
         if action.tool == "read_file":
-            return fs.read_file(args["path"])
+            relative = fs.safe_path(args["path"]).relative_to(root).as_posix()
+            content = fs.read_file(relative)
+            if state is not None:
+                try:
+                    raw_fingerprint = fs.file_fingerprint(relative)["sha256"]
+                except (OSError, ValueError):
+                    raw_fingerprint = None
+                if isinstance(raw_fingerprint, str):
+                    state.record(
+                        "file_read_fingerprint",
+                        "Raw on-disk SHA-256 captured before optimizing file context for the model.",
+                        path=relative,
+                        sha256=raw_fingerprint,
+                    )
+            return FileContextOptimizer.read(
+                relative,
+                content,
+                start_line=args.get("start_line"),
+                end_line=args.get("end_line"),
+                symbol=args.get("symbol"),
+            )
         if action.tool == "open_file":
             relative = fs.safe_path(args["path"]).relative_to(root).as_posix()
             if state is not None:
@@ -533,6 +809,13 @@ class AgentExecutor:
         if action.tool == "search_files":
             return json.dumps(search_text(root, args["query"], args.get("max_results", 50)),
                               ensure_ascii=False)
+        if action.tool == "search_code":
+            return json.dumps(search_code(
+                root,
+                args["query"],
+                max_results=args.get("max_results", 5),
+                paths=args.get("paths"),
+            ), ensure_ascii=False)
         if action.tool == "search_web":
             return json.dumps(search_web(args["query"], max_results=args.get("max_results", 5),
                 allow_domains=self.settings.web_allow_domains, deny_domains=self.settings.web_deny_domains),
@@ -563,17 +846,22 @@ class AgentExecutor:
                                       sorted(integrity_before.changed_paths(integrity_after)),
                                       tool=action.tool, plan_step=action.plan_step, subtask=bool(scope), subtask_id=subtask_id)
             return json.dumps({"ok": True, "path": args["path"], "method": "full_file",
+                                "readback_verified": True,
                                 "fingerprint": fs.file_fingerprint(args["path"])}, ensure_ascii=False)
         if action.tool == "append_file":
             self._check_scope(root, [args["path"]], scope)
             expected_sha256 = self._expected_write_fingerprint(root, state, args["path"])
             fs.append_file(args["path"], args["content"], expected_sha256=expected_sha256)
+            readback = fs.read_file(args["path"])
+            if not readback.endswith(args["content"]):
+                raise IOError(f"append verification failed for {args['path']}")
             integrity_after = self._workspace_snapshot(root, True)
             if state is not None and integrity_before is not None and integrity_after is not None:
                 self._record_integrity(state, integrity_before, integrity_after,
                                       sorted(integrity_before.changed_paths(integrity_after)),
                                       tool=action.tool, plan_step=action.plan_step, subtask=bool(scope), subtask_id=subtask_id)
             return json.dumps({"ok": True, "path": args["path"], "method": "append",
+                                "readback_verified": True,
                                 "fingerprint": fs.file_fingerprint(args["path"])}, ensure_ascii=False)
         if action.tool == "replace_in_file":
             self._check_scope(root, [args["path"]], scope)
@@ -803,6 +1091,27 @@ class AgentExecutor:
         persistence_callback: Callable[[TaskState, ExecutionPlan], None] | None = None,
         resume_step: int = 1,
     ) -> TaskState:
+        # Persisted plans created before explicit file-scope metadata are
+        # re-evaluated from their approved text; missing/unsafe targets remain
+        # fail-closed at the mutation boundary.
+        if not isinstance(plan.impact_analysis, dict) or "planned_paths" not in plan.impact_analysis:
+            try:
+                plan = replace(plan, impact_analysis=analyze_plan_impact(root, plan))
+            except Exception as exc:
+                plan = replace(plan, impact_analysis={
+                    "available": False,
+                    "complete": False,
+                    "planned_paths": [],
+                    "proposed_files": [],
+                    "impacted_files": [],
+                    "diagnostics": [{"reason": type(exc).__name__}],
+                    "approval_scope_expanded": False,
+                })
+            state.record(
+                "plan_file_scope_initialized",
+                "Explicit file mutation scope was derived from the approved plan before execution.",
+                planned_paths=(plan.impact_analysis or {}).get("planned_paths", []),
+            )
         tracker = PlanTracker.resume_from(plan, resume_step)
 
         def active_step_number() -> int | None:
@@ -860,16 +1169,71 @@ class AgentExecutor:
                            "Do not treat a successful read as implementation, a proposed command as validation, or a claim as evidence. " +
                            "Inspection and analysis steps may complete without workspace mutations when their evidence is sufficient.",
         }
+        # Select prompt verbosity against every configured fallback, not only
+        # the initially active model. A user-approved switch must not inherit
+        # a verbose prompt that was sized for a larger model.
+        configured_clients = getattr(self.llm, "clients", None)
+        budget_clients = configured_clients if isinstance(configured_clients, list) else [self.llm]
+        configured_working_limits: list[int] = []
+        for configured_client in budget_clients:
+            candidate = configured_client
+            for _ in range(3):
+                nested_clients = getattr(candidate, "clients", None)
+                nested_index = getattr(candidate, "active_index", None)
+                if (
+                    isinstance(nested_clients, list)
+                    and isinstance(nested_index, int)
+                    and 0 <= nested_index < len(nested_clients)
+                ):
+                    candidate = nested_clients[nested_index]
+                    continue
+                break
+            budget_manager = getattr(candidate, "context_budget_manager", None)
+            if budget_manager is None:
+                continue
+            try:
+                profile_getter = getattr(candidate, "get_model_capability_profile", None)
+                model_profile = profile_getter() if callable(profile_getter) else None
+                working_limit = (
+                    budget_manager.budget_for_profile(model_profile).working_limit
+                    if model_profile is not None
+                    else budget_manager.small_model_working_limit
+                )
+            except Exception:
+                # Unknown metadata uses the conservative small-model prompt.
+                working_limit = budget_manager.small_model_working_limit
+            if isinstance(working_limit, int):
+                configured_working_limits.append(working_limit)
+        small_model_budget = min(configured_working_limits) if configured_working_limits else None
+        use_compact_prompt = isinstance(small_model_budget, int) and small_model_budget <= 4096
+        skill_sections = list((context or {}).get("skill_prompt_sections", []))
+        if use_compact_prompt:
+            skill_sections = [
+                section[:1200] if isinstance(section, str) else str(section)[:1200]
+                for section in skill_sections[:2]
+            ]
+        execution_instructions = compact_tool_instructions() if use_compact_prompt else tool_instructions()
         messages = [
             {"role": "system", "content": compose_system_prompt(
                 "You are KardecAgent, a local software engineering agent in the implementation phase.",
                 load_registry(root / ".kardecagent" / "harness.json"),
-                phase=tool_instructions() + "\n\n" + "\n\n".join(
-                    (context or {}).get("skill_prompt_sections", [])
-                ),
+                phase=execution_instructions + "\n\n" + "\n\n".join(skill_sections),
             )},
-            {"role": "user", "content": json.dumps(execution_context, ensure_ascii=False)},
+            {"role": "user", "content": json.dumps(execution_context, ensure_ascii=False),
+             "kardecagent_canonical": True},
         ]
+
+        def mark_superseded_execution_feedback() -> None:
+            """Make older tool/step feedback evictable; the task journal remains authoritative."""
+            feedback = [
+                message for message in messages
+                if message.get("kardecagent_context_source") in {
+                    "execution_tool_feedback", "execution_step_feedback"
+                }
+            ]
+            for message in feedback[:-1]:
+                message["kardecagent_ephemeral"] = True
+
         state.record("plan_progress", "Plan execution initialized.", progress=tracker.as_dict(),
                      resume_step=resume_step)
         state.record("execution_started", "Approved plan execution started.",
@@ -959,6 +1323,7 @@ class AgentExecutor:
         task_cpu_started = time.process_time()
         for iteration in range(1, limit + 1):
             state.iteration = iteration
+            mark_superseded_execution_feedback()
             state.record("iteration_started", f"Starting iteration {iteration}.")
             if persistence_callback is not None:
                 persistence_callback(state, plan)
@@ -985,6 +1350,20 @@ class AgentExecutor:
             except Exception as exc:
                 duration = round(time.monotonic() - model_started, 3)
                 error = f"{type(exc).__name__}: {exc}"
+                if self._reconcile_verified_simple_append(root, task, plan, state):
+                    state.record(
+                        "model_request_failed_after_delivery",
+                        "The follow-up model request failed after the requested file mutation had already been read back and verified.",
+                        iteration=iteration,
+                        plan_step=state.active_plan_step,
+                        model=model_name,
+                        duration_seconds=duration,
+                        timeout_seconds=request_timeout,
+                        error=error,
+                    )
+                    if persistence_callback is not None:
+                        persistence_callback(state, plan)
+                    return state
                 state.record(
                     "model_request_failed",
                     "The model request failed before an execution action was returned.",
@@ -1090,6 +1469,13 @@ class AgentExecutor:
                     continue
                 try:
                     proposed = parse_plan(json.dumps(action.arguments["plan"], ensure_ascii=False))
+                    proposed_impact = analyze_plan_impact(root, proposed)
+                    proposed = replace(proposed, impact_analysis=proposed_impact or {
+                        "available": False, "complete": False, "planned_paths": [],
+                        "proposed_files": [], "impacted_files": [],
+                        "diagnostics": [{"reason": "no_safe_plan_paths"}],
+                        "approval_scope_expanded": False,
+                    })
                     required = assess_security(task).level
                     if RISK_RANK[proposed.security_level] < RISK_RANK[required]:
                         raise PlanError("replacement plan security level cannot be lower than task-required level")
@@ -1125,12 +1511,33 @@ class AgentExecutor:
                     persistence_callback(state, plan)
                 continue
 
-            if action.tool in {"list_files", "read_file", "search_files", "write_file", "create_directory", "append_file", "replace_in_file", "apply_patch", "run_command", "run_checks", "open_file", "complete_step"} | GIT_MUTATING_TOOLS:
+            if action.tool in {"list_files", "read_file", "search_files", "search_code", "write_file", "create_directory", "append_file", "replace_in_file", "apply_patch", "run_command", "run_checks", "open_file", "complete_step"} | GIT_MUTATING_TOOLS:
                 if (tracker.completed and not verification_repair_mode) or action.plan_step != tracker.current_step:
+                    future_action_signature = self._action_signature(action)
+                    repeated_future_action = any(
+                        event.event_type == "plan_scope_violation"
+                        and (event.data or {}).get("action_signature") == future_action_signature
+                        for event in state.events
+                    )
+                    if repeated_future_action:
+                        state.record(
+                            "repeated_future_step_action_blocked",
+                            "An identical action for a non-active plan step was blocked after its first rejection.",
+                            tool=action.tool,
+                            requested_step=action.plan_step,
+                            active_step=active_step_number(),
+                            action_signature=future_action_signature,
+                        )
+                        return stop_stalled_execution(
+                            "The model repeated an action for a future plan step instead of completing the active step.",
+                            tool=action.tool,
+                            requested_step=action.plan_step,
+                        )
                     state.record("plan_scope_violation", "Action rejected: outside active approved plan step.",
                                  tool=action.tool, requested_step=action.plan_step,
                                  active_step=active_step_number(),
-                                 active_step_description=active_step_description())
+                                 active_step_description=active_step_description(),
+                                 action_signature=future_action_signature)
                     if register_no_progress("model attempted an action for a different plan step",
                                             tool=action.tool, requested_step=action.plan_step):
                         return stop_stalled_execution("The model repeatedly skipped the active plan step.",
@@ -1266,11 +1673,15 @@ class AgentExecutor:
                              step=step, evidence=action.arguments["evidence"], progress=tracker.as_dict())
                 if persistence_callback is not None:
                     persistence_callback(state, plan)
-                messages += [{"role": "assistant", "content": response.content},
-                             {"role": "user", "content": json.dumps({
-                                 "plan_progress": tracker.as_dict(),
-                                 "instruction": "Continue with the new active plan step.",
-                             })}]
+                messages += [
+                    {"role": "assistant", "content": response.content,
+                     "kardecagent_ephemeral": True,
+                     "kardecagent_context_source": "execution_action"},
+                    {"role": "user", "content": json.dumps({
+                        "plan_progress": tracker.as_dict(),
+                        "instruction": "Continue with the new active plan step.",
+                    }), "kardecagent_context_source": "execution_step_feedback"},
+                ]
                 continue
 
             if action.tool == "finish":
@@ -1372,7 +1783,24 @@ class AgentExecutor:
 
                 security_required = plan.security_level in {"sensitive", "high_risk"}
                 state.transition(TaskStatus.VERIFYING, reason="Completion verification started.")
-                verification = self.verify(root, security_required=security_required)
+                latest_changed: dict[str, str] = {}
+                for event in state.events:
+                    if event.event_type != "file_change":
+                        continue
+                    for item in event.data.get("files", event.data.get("changes", [])):
+                        if isinstance(item, dict) and isinstance(item.get("path"), str):
+                            latest_changed[item["path"]] = item.get("change_kind", "modified")
+                changed_paths = sorted(
+                    path for path, kind in latest_changed.items()
+                    if kind != "deleted"
+                )
+                verification = self.verify(
+                    root, security_required=security_required,
+                    changed_paths=changed_paths,
+                )
+                verification["quality_intelligence"] = assess_validation_quality(
+                    state.events, verification
+                )
                 state.record("verification", "Completion verification executed.", verification=verification)
                 if not verification["verified"]:
                     verification_repair_mode = True
@@ -1462,44 +1890,27 @@ class AgentExecutor:
                 state.transition(TaskStatus.COMPLETED, reason="Approved plan completed and verified.")
                 return state
 
-            investigation_tools = {"list_files", "read_file", "search_files", "search_web", "fetch_web_page", "git_status", "git_diff", "git_log", "run_checks"}
-            investigation_key = json.dumps(
-                {"tool": action.tool, "arguments": action.arguments},
-                sort_keys=True, ensure_ascii=False,
-            )
+            investigation_tools = {
+                "list_files", "read_file", "search_files", "search_code",
+                "search_web", "fetch_web_page", "git_status", "git_diff",
+                "git_log", "git_branches", "git_remotes", "run_checks",
+            }
+            investigation_key = self._action_signature(action)
             if action.tool in investigation_tools:
-                prior = [
-                    event for event in state.events
-                    if event.event_type == "investigation_action"
-                ]
-                previous_match = next(
-                    (index for index, event in enumerate(state.events)
-                     if event.event_type == "investigation_action"
-                     and event.data.get("key") == investigation_key),
-                    None,
+                prior_count = sum(
+                    event.event_type == "investigation_action"
+                    for event in state.events
                 )
                 mutation_tools = {
                     "write_file", "create_directory", "append_file",
                     "replace_in_file", "apply_patch", "run_command",
-                }
-                mutation_since_previous = (
-                    previous_match is not None
-                    and any(
-                        event.event_type == "tool_result"
-                        and event.data.get("tool") in mutation_tools
-                        for event in state.events[previous_match + 1:]
-                    )
+                } | GIT_MUTATING_TOOLS
+                repeated, previous_result = find_reusable_investigation_result(
+                    state.events,
+                    action_signature=investigation_key,
+                    mutation_tools=mutation_tools,
                 )
-                if previous_match is not None and not mutation_since_previous:
-                    previous_result = next(
-                        (
-                            event.data.get("result")
-                            for event in state.events[previous_match + 1:]
-                            if event.event_type == "tool_result"
-                            and event.data.get("tool") == action.tool
-                        ),
-                        None,
-                    )
+                if repeated:
                     state.record("investigation_blocked", "Repeated investigation action was blocked; cached evidence was reused.",
                                  tool=action.tool, key=investigation_key,
                                  plan_step=action.plan_step, cached_result_available=previous_result is not None)
@@ -1523,7 +1934,7 @@ class AgentExecutor:
                         }, ensure_ascii=False)},
                     ]
                     continue
-                if len(prior) >= self.settings.max_investigation_actions:
+                if prior_count >= self.settings.max_investigation_actions:
                     state.record("investigation_budget_exhausted", "Investigation action budget exhausted.",
                                  limit=self.settings.max_investigation_actions)
                     messages += [{"role": "assistant", "content": response.content},
@@ -1549,6 +1960,93 @@ class AgentExecutor:
                 ]
                 continue
 
+            scope_violations = self._plan_mutation_scope_violations(root, action, plan)
+            if scope_violations:
+                scope_error = "subtask scope violation: " + ", ".join(scope_violations[:10])
+                state.record(
+                    "retry_decision",
+                    "Retry denied because the requested mutation exceeds the explicitly approved file scope.",
+                    tool=action.tool,
+                    allowed=False,
+                    reason="permission",
+                    strategy="request_approval_or_stop",
+                    requires_user_approval=True,
+                    blocked_paths=scope_violations[:20],
+                )
+                state.record(
+                    "tool_error",
+                    f"{action.tool} failed: {scope_error}",
+                    tool=action.tool,
+                    error=scope_error,
+                    failure_category="permission",
+                    recovery_strategy="request_approval_or_stop",
+                    retryable=False,
+                    requires_user_approval=True,
+                    action_signature=self._action_signature(action),
+                )
+                state.record(
+                    "plan_scope_expansion_required",
+                    "File mutation blocked because its target is not covered by the currently approved plan.",
+                    tool=action.tool,
+                    requested_paths=scope_violations[:20],
+                    approved_paths=(plan.impact_analysis or {}).get("planned_paths", [])[:20],
+                    approval_required=True,
+                )
+                messages += [
+                    {"role": "assistant", "content": response.content},
+                    {"role": "user", "content": json.dumps({
+                        "error": "plan_scope_expansion_required",
+                        "blocked_paths": scope_violations,
+                        "approved_paths": (plan.impact_analysis or {}).get("planned_paths", []),
+                        "instruction": (
+                            "Do not retry this mutation. The target is outside the explicitly approved file scope. "
+                            "Prepare a complete revised execution plan that names every intended file path in its summary "
+                            "or steps, then call request_plan_change. The revised plan will be shown to the user and "
+                            "requires a fresh explicit approval. Never add dependent files automatically."
+                        ),
+                    }, ensure_ascii=False)},
+                ]
+                continue
+
+            action_signature = self._action_signature(action)
+            prior_failures = count_unrecovered_tool_failures(
+                state.events,
+                action_signature=action_signature,
+            )
+            if prior_failures >= 2:
+                state.record(
+                    "tool_retry_blocked",
+                    "The same tool action was blocked after two unsuccessful attempts without a successful retry.",
+                    tool=action.tool,
+                    action_signature=action_signature,
+                    failed_attempts=prior_failures,
+                    plan_step=action.plan_step,
+                )
+                return stop_stalled_execution(
+                    "The identical tool action failed twice. Execution stopped instead of repeating unchanged arguments; a different strategy or user input is required.",
+                    tool=action.tool,
+                    requested_step=action.plan_step,
+                )
+
+            impact_analysis_report = self._analyze_impact_for_action(root, action)
+            if impact_analysis_report is not None:
+                report_for_state = dict(impact_analysis_report)
+                for field in ("impacted_files", "diagnostics", "changed_files", "analyzed_changed_files"):
+                    values = impact_analysis_report.get(field, [])
+                    if isinstance(values, list):
+                        report_for_state[field] = values[:100]
+                        report_for_state[f"{field}_truncated"] = len(values) > 100
+                # Keep both the journal and model context bounded; retain exact
+                # aggregate counts and explicit truncation metadata.
+                impact_analysis_report = report_for_state
+                state.record(
+                    "impact_analysis",
+                    "Static dependency impact was analyzed before the file mutation.",
+                    tool=action.tool,
+                    plan_step=action.plan_step,
+                    report=report_for_state,
+                )
+
             safe_action_details = {
                 key: action.arguments[key]
                 for key in ("path", "branch", "base", "remote", "number", "title", "kind", "message", "paths", "prune", "set_upstream", "draft", "method")
@@ -1559,10 +2057,23 @@ class AgentExecutor:
             state.record("tool_started", f"Starting {action.tool}.", tool=action.tool,
                          plan_step=action.plan_step, details=safe_action_details)
             try:
-                result = self._execute_tool(root, action, allowed_scope, state, (context or {}).get("subtask", {}).get("id"))
+                execution_scope = allowed_scope
+                if action.tool == "run_command":
+                    approved_paths = (plan.impact_analysis or {}).get("planned_paths", [])
+                    approved_paths = [
+                        path for path in approved_paths
+                        if isinstance(path, str)
+                        and (allowed_scope is None or self._scope_allows(root, path, allowed_scope))
+                    ]
+                    # An explicit sentinel makes run_command's workspace snapshot
+                    # reject and roll back every tracked mutation when the plan
+                    # contains no writable file targets.
+                    execution_scope = tuple(approved_paths) or ("__no_file_mutations_allowed__",)
+                result = self._execute_tool(root, action, execution_scope, state, (context or {}).get("subtask", {}).get("id"))
                 if action.tool in investigation_tools:
                     state.record("investigation_action", "Read-only investigation action recorded.",
                                  tool=action.tool, key=investigation_key,
+                                 action_signature=investigation_key,
                                  plan_step=action.plan_step)
                 parsed_result = None
                 try:
@@ -1572,8 +2083,17 @@ class AgentExecutor:
                 no_op = isinstance(parsed_result, dict) and (
                     parsed_result.get("changed") is False or parsed_result.get("created") is False
                 )
+                read_file_sha256 = None
+                if action.tool == "read_file":
+                    try:
+                        read_file_sha256 = ProjectFilesystem(root).file_fingerprint(
+                            action.arguments["path"]
+                        )["sha256"]
+                    except (OSError, ValueError, KeyError):
+                        read_file_sha256 = None
                 state.record("tool_result", f"{action.tool} executed.", tool=action.tool, result=result,
                              path=action.arguments.get("path"), plan_step=action.plan_step,
+                             file_sha256=read_file_sha256,
                              action_signature=self._action_signature(action), no_op=no_op,
                              duration_seconds=round(time.monotonic() - tool_started_at, 3),
                              output_bytes=len(result.encode("utf-8")) if isinstance(result, str) else None,
@@ -1588,10 +2108,10 @@ class AgentExecutor:
                     no_progress_count = 0
                 next_instruction = (
                     "Continue ONLY with the active_step shown here. For every plan action, including "
-                    "list_files, read_file and search_files, plan_step must exactly equal active_step.number. "
+                    "list_files, read_file, search_files and search_code, plan_step must exactly equal active_step.number. "
                     "Complete the active step with evidence before starting the next one."
                 )
-                if action.tool in {"read_file", "list_files", "search_files"}:
+                if action.tool in {"read_file", "list_files", "search_files", "search_code"}:
                     next_instruction = (
                         "The inspection succeeded and its actual result is included above. Do not repeat "
                         "the same inspection. Analyze the returned evidence. If the active step is to read, "
@@ -1600,31 +2120,66 @@ class AgentExecutor:
                         "an implementation, continue that implementation using the evidence already returned. "
                         "Do not switch models or restart the inspection."
                     )
-                messages += [{"role": "assistant", "content": response.content},
-                             {"role": "user", "content": json.dumps({
+                messages += [
+                    {"role": "assistant", "content": response.content,
+                     "kardecagent_ephemeral": True,
+                     "kardecagent_context_source": "execution_action"},
+                    {"role": "user", "content": json.dumps({
                                  "tool": action.tool, "result": result,
                                  "plan_progress": tracker.as_dict(),
                                  "active_step": {
                                      "number": tracker.current_step,
                                      "description": active_step_description(),
                                  },
+                                 "impact_analysis": impact_analysis_report,
                                  "instruction": next_instruction,
-                             }, ensure_ascii=False)}]
+                             }, ensure_ascii=False),
+                     "kardecagent_context_source": "execution_tool_feedback"},
+                ]
             except Exception as exc:
+                failure_assessment = assess_tool_failure(exc, tool=action.tool)
+                if failure_assessment.category == "permission":
+                    state.record(
+                        "retry_decision",
+                        "Retry denied because the tool failure is a permission or approved-scope violation.",
+                        tool=action.tool,
+                        allowed=False,
+                        reason=failure_assessment.category,
+                        strategy=failure_assessment.strategy,
+                        requires_user_approval=True,
+                    )
                 state.record("tool_error", f"{action.tool} failed: {exc}",
                              tool=action.tool, error=str(exc),
+                             action_signature=action_signature,
+                             failure_category=failure_assessment.category,
+                             recovery_strategy=failure_assessment.strategy,
+                             retryable=failure_assessment.retryable,
+                             requires_user_approval=failure_assessment.requires_user_approval,
                              duration_seconds=round(time.monotonic() - tool_started_at, 3),
                              tool_cpu_seconds=round(max(0.0, time.process_time() - tool_cpu_started), 3),
                              **process_metrics(task_cpu_started))
+                state.record(
+                    "tool_recovery_advice",
+                    "A bounded recovery strategy was selected from the tool failure category.",
+                    tool=action.tool,
+                    action_signature=action_signature,
+                    **failure_assessment.as_dict(),
+                )
                 if register_no_progress("tool execution failed", tool=action.tool):
                     return stop_stalled_execution("The model repeatedly selected actions that failed.",
                         tool=action.tool, requested_step=action.plan_step)
                 messages += [{"role": "assistant", "content": response.content},
                              {"role": "user", "content": json.dumps({
                                  "tool": action.tool, "error": str(exc),
+                                 "failure_assessment": failure_assessment.as_dict(),
                                  "active_plan_step": active_step_number(),
                                  "active_plan_step_description": active_step_description(),
-                                 "instruction": "Diagnose the error, choose a safe correction for the active step, and do not repeat an unchanged failed action.",
+                                 "instruction": (
+                                     "Follow the recovery guidance for this failure category. "
+                                     "Do not repeat an unchanged failed action. Permission failures "
+                                     "must not be bypassed; request approval for any scope change. "
+                                     "Model switching remains subject to the existing approval policy."
+                                 ),
                              }, ensure_ascii=False)}]
 
         state.transition(TaskStatus.MAX_ITERATIONS, reason="Maximum execution iterations reached.")
