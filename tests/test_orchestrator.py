@@ -711,3 +711,197 @@ def test_orchestrator_records_failure_route_without_changing_role(tmp_path):
     recommendation = route_events[0].data["recommendation"]
     assert recommendation["suggested_role"] == "tester"
     assert recommendation["automatic_reassignment"] is False
+
+
+
+def test_rejected_model_switch_recursively_splits_failed_subtask_on_primary_model(
+    tmp_path: Path, monkeypatch
+):
+    from types import SimpleNamespace
+    from kardecagent.agent.loop import AgentLoop
+    from kardecagent.agent.state import TaskState
+    from kardecagent.llm.router import EscalatingLLMClient
+
+    class ModelClient:
+        def __init__(self, model, strengths):
+            self.model = model
+            self.model_capabilities = {"strengths": strengths}
+
+        def chat(self, messages, *, temperature=0.2):
+            raise AssertionError("recursive fallback test must not call model planning")
+
+    primary = ModelClient("small-local-model", ["reasoning"])
+    specialist = ModelClient("large-coder-model", ["coding"])
+    orchestrator = Orchestrator(
+        EscalatingLLMClient(primary, [specialist]),
+        Settings(max_iterations=1, max_parallel_subtasks=1),
+    )
+    board = TaskBoard()
+    board.add(Subtask(
+        "root-work", "Implement feature", "Implement the Python module",
+        role="developer", scope=("src",), plan_steps=(1,),
+    ))
+    parent_state = TaskState("Implement feature", str(tmp_path))
+    parent_state.transition(TaskStatus.RUNNING)
+    approvals = []
+    executions = []
+    persisted_board_ids = []
+
+    def deny_switch(request):
+        approvals.append(request)
+        return False
+
+    orchestrator.llm.set_approval_callback(deny_switch)
+
+    def fake_execute(self, *args, **kwargs):
+        state = args[3]
+        subtask = kwargs["context"]["subtask"]
+        executions.append({
+            "model": self.llm.model,
+            "depth": subtask["depth"],
+            "steps": list(args[2].steps),
+            "scope": kwargs["allowed_scope"],
+        })
+        if subtask["depth"] < 2:
+            state.record(
+                "model_request_failed",
+                "Insufficient safe output-token headroom for the current context window.",
+                error="Insufficient safe output-token headroom for the current context window.",
+            )
+            state.transition(TaskStatus.MAX_ITERATIONS, reason="The small model could not finish this oversized step.")
+            state.record("max_iterations", "Maximum execution iterations reached.")
+            return state
+        state.transition(TaskStatus.VERIFYING, reason="Focused child task verification.")
+        state.transition(TaskStatus.VERIFIED, reason="Focused child task verified.")
+        state.record("completed", "Focused child task completed.", result="child read-back verified")
+        state.transition(TaskStatus.COMPLETED, reason="Focused child task completed.")
+        return state
+
+    monkeypatch.setattr(AgentLoop, "execute_approved_plan", fake_execute)
+    monkeypatch.setattr(
+        orchestrator.recovery,
+        "recover",
+        lambda *args, **kwargs: RecoveryResult(True, resume_step=1),
+    )
+    monkeypatch.setattr(
+        orchestrator.retry_policy,
+        "decide",
+        lambda **kwargs: SimpleNamespace(
+            allowed=False, reason="test disables retries", attempt=1, iteration_limit=1
+        ),
+    )
+
+    result = orchestrator.execute_approved_plan(
+        tmp_path,
+        "Implement feature",
+        make_plan(1),
+        board,
+        parent_state=parent_state,
+        model_switch_approval_callback=deny_switch,
+        progress_callback=lambda current: persisted_board_ids.append(tuple(current.subtasks)),
+    )
+
+    assert result.completed
+    assert len(approvals) == 1
+    assert orchestrator.llm.approval_callback is None
+    assert approvals[0].target_model == "large-coder-model"
+    assert len(executions) == 13  # root + 3 children + 9 grandchildren
+    assert all(item["model"] == "small-local-model" for item in executions)
+    assert all(item["scope"] == ("src",) for item in executions)
+    assert persisted_board_ids and all(ids == ("root-work",) for ids in persisted_board_ids)
+    assert any(event.event_type == "subtask_recursive_progress" for event in parent_state.events)
+    assert [item["depth"] for item in executions].count(0) == 1
+    assert [item["depth"] for item in executions].count(1) == 3
+    assert [item["depth"] for item in executions].count(2) == 9
+    assert [item["depth"] for item in executions] == [
+        0, 1, 2, 2, 2, 1, 2, 2, 2, 1, 2, 2, 2
+    ]
+    assert len({tuple(item["steps"]) for item in executions if item["depth"] == 1}) == 3
+    assert any(
+        event.event_type == "subtask_recursive_decomposition_started"
+        and event.data["model_switch_performed"] is False
+        for event in parent_state.events
+    )
+    assert any(
+        event.event_type == "subtask_recursive_decomposition_finished"
+        and event.data["completed"] is True
+        for event in parent_state.events
+    )
+
+
+
+def test_decomposer_falls_back_to_approved_file_scope_when_model_json_fails(tmp_path: Path):
+    from dataclasses import replace
+
+    plan = replace(
+        make_plan(steps=3),
+        impact_analysis={"planned_paths": ["src/approved.py"]},
+    )
+    orchestrator = Orchestrator(FakeLLM("not valid decomposition JSON"), Settings())
+
+    board = orchestrator.decompose(plan, tmp_path)
+
+    assert list(board.subtasks) == ["fallback_inspect", "fallback_implement", "fallback_verify"]
+    assert all(item.scope == ("src/approved.py",) for item in board.subtasks.values())
+    assert board.get("fallback_inspect").execution_steps
+    assert board.get("fallback_implement").dependencies == ("fallback_inspect",)
+    assert board.get("fallback_verify").dependencies == ("fallback_implement",)
+    assert all(item.plan_steps == (1, 2, 3) for item in board.subtasks.values())
+
+
+def test_should_decompose_can_be_forced_after_model_switch_decline(tmp_path: Path):
+    orchestrator = Orchestrator(FakeLLM("{}"), Settings())
+    assert orchestrator.should_decompose(
+        make_plan(steps=1), tmp_path, project_file_count=1, force=True
+    )
+
+
+
+def test_decomposer_rejects_scope_wider_than_approved_paths_and_uses_safe_fallback(tmp_path: Path):
+    from dataclasses import replace
+
+    broad_scope = '{"subtasks":['
+    broad_scope += '{"id":"1","title":"Edit","objective":"Edit module","scope":["src"],"plan_steps":[1]},'
+    broad_scope += '{"id":"2","title":"Verify","objective":"Verify module","scope":["src"],"plan_steps":[1]}]}'
+    plan = replace(
+        make_plan(steps=1),
+        impact_analysis={"planned_paths": ["src/approved.py"]},
+    )
+    board = Orchestrator(FakeLLM(broad_scope), Settings()).decompose(plan, tmp_path)
+
+    assert all(item.scope == ("src/approved.py",) for item in board.subtasks.values())
+    assert all(item.id.startswith("fallback_") for item in board.subtasks.values())
+
+
+
+def test_refusal_decomposition_does_not_invent_scope_without_approved_paths(tmp_path: Path):
+    orchestrator = Orchestrator(FakeLLM("not valid JSON"), Settings())
+    with pytest.raises(OrchestrationError, match="approved impact_analysis.planned_paths"):
+        orchestrator.decompose(
+            make_plan(steps=1), tmp_path, require_approved_scope=True
+        )
+
+
+
+def test_clearing_switch_consent_preserves_an_already_approved_model():
+    from kardecagent.llm.router import EscalatingLLMClient
+
+    class ModelClient:
+        def __init__(self, model):
+            self.model = model
+
+        def chat(self, messages, *, temperature=0.2):
+            raise AssertionError("model inference is not part of this state test")
+
+    primary = ModelClient("primary")
+    approved = ModelClient("previously-approved")
+    llm = EscalatingLLMClient(primary, [approved])
+    llm.set_approval_callback(lambda _request: True)
+    llm.active_index = 1
+    llm._switch_used = True
+
+    llm.clear_approval_callback()
+
+    assert llm.model == "previously-approved"
+    assert llm._switch_used is True
+    assert llm.approval_callback is None

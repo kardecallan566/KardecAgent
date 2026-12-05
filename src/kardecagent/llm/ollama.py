@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,6 +22,8 @@ class OllamaResponse:
 class OllamaClient:
     """Client for Ollama's native local HTTP API."""
 
+    provider_name = "ollama"
+
     def __init__(
         self,
         base_url: str = "http://127.0.0.1:11434",
@@ -34,23 +37,42 @@ class OllamaClient:
         self.context_budget_manager = context_budget_manager or ContextBudgetManager()
         self._context_profile: dict[str, Any] | None = None
         self._capability_profile: ModelCapabilityProfile | None = None
+        self._model_metadata: dict[str, Any] | None = None
+
+    def _request_timeout(self, deadline: float) -> float:
+        """Return the remaining wall-clock budget shared by all protocol attempts."""
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(
+                f"Ollama model {self.model!r} exceeded the total request deadline "
+                f"of {self.timeout:g} seconds across protocol attempts."
+            )
+        return min(float(self.timeout), remaining)
 
     def chat(
         self,
         messages: list[dict[str, Any]],
         *,
         temperature: float = 0.2,
+        _deadline: float | None = None,
     ) -> OllamaResponse:
+        deadline = _deadline if _deadline is not None else time.monotonic() + self.timeout
         prepared, budget_info = self.prepare_context(messages)
         effective_output_reserve = budget_info.get(
             "effective_output_reserve", budget_info["output_reserve"]
         )
         if effective_output_reserve < 64:
+            compaction = budget_info.get("optional_context_compaction", {})
             raise RuntimeError(
                 f"Ollama model {self.model!r} has insufficient safe output-token headroom "
                 f"({effective_output_reserve} tokens; prompt={budget_info.get('prompt_tokens', 'unknown')}, "
-                f"working_limit={budget_info.get('working_limit', 'unknown')}). "
-                "Reduce optional context or start a fresh conversation."
+                f"input_limit={budget_info.get('input_limit', 'unknown')}, "
+                f"working_limit={budget_info.get('working_limit', 'unknown')}, "
+                f"remaining_overflow={budget_info.get('remaining_overflow_tokens', 'unknown')}, "
+                f"compaction_passes={compaction.get('passes', 'unknown')}). "
+                "The request was blocked before reaching Ollama because required context still exceeds "
+                "the active model budget after optional-context compaction. Reduce optional context or "
+                "resume with a fresh, bounded task context; do not blindly retry or silently switch models."
             )
         options = {
             "temperature": temperature,
@@ -76,7 +98,7 @@ class OllamaClient:
         response = httpx.post(
             f"{self.base_url}/api/chat",
             json=payload,
-            timeout=self.timeout,
+            timeout=self._request_timeout(deadline),
         )
         response.raise_for_status()
         data = response.json()
@@ -97,7 +119,7 @@ class OllamaClient:
             response = httpx.post(
                 f"{self.base_url}/api/chat",
                 json=retry_payload,
-                timeout=self.timeout,
+                timeout=self._request_timeout(deadline),
             )
             response.raise_for_status()
             data = response.json()
@@ -127,7 +149,7 @@ class OllamaClient:
                     response = httpx.post(
                         f"{self.base_url}/api/chat",
                         json=retry_payload,
-                        timeout=self.timeout,
+                        timeout=self._request_timeout(deadline),
                     )
                     response.raise_for_status()
                     data = response.json()
@@ -160,6 +182,10 @@ class OllamaClient:
                     f"(done_reason={done_reason})."
                 )
         data["_kardecagent_context_budget"] = budget_info
+        data["_kardecagent_request_deadline"] = {
+            "configured_seconds": self.timeout,
+            "scope": "native_tool_call_and_all_fallback_attempts",
+        }
         if length_retry is not None:
             data["_kardecagent_length_retry"] = length_retry
         return OllamaResponse(content=content, raw=data)
@@ -172,6 +198,7 @@ class OllamaClient:
         temperature: float = 0.2,
     ) -> OllamaResponse:
         """Use Ollama's native function-calling interface and normalize its first call."""
+        deadline = time.monotonic() + self.timeout
         prepared, budget_info = self.prepare_context(messages)
         effective_output_reserve = budget_info.get(
             "effective_output_reserve", budget_info["output_reserve"]
@@ -198,13 +225,13 @@ class OllamaClient:
         }
         try:
             response = httpx.post(
-                f"{self.base_url}/api/chat", json=payload, timeout=self.timeout
+                f"{self.base_url}/api/chat", json=payload, timeout=self._request_timeout(deadline)
             )
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
             detail = str(getattr(exc.response, "text", "")).casefold()
             if exc.response.status_code in {400, 422} and "tool" in detail:
-                return self.chat(messages, temperature=temperature)
+                return self.chat(messages, temperature=temperature, _deadline=deadline)
             raise
         data = response.json()
         message = data.get("message") or {}
@@ -273,7 +300,9 @@ class OllamaClient:
                         ),
                     },
                 ]
-                fallback = self.chat(retry_messages, temperature=temperature)
+                fallback = self.chat(
+                    retry_messages, temperature=temperature, _deadline=deadline
+                )
                 try:
                     fallback_payload = extract_json_payload(fallback.content)
                 except Exception as exc:
@@ -292,12 +321,20 @@ class OllamaClient:
                         "after native tool calling and one protocol fallback."
                     )
                 fallback.raw["_kardecagent_context_budget"] = budget_info
+                fallback.raw["_kardecagent_request_deadline"] = {
+                    "configured_seconds": self.timeout,
+                    "scope": "native_tool_call_and_all_fallback_attempts",
+                }
                 fallback.raw["_kardecagent_tool_fallback"] = {
                     "reason": "native_tool_call_missing_or_non_executable_content",
                     "attempts": 1,
                 }
                 return fallback
         data["_kardecagent_context_budget"] = budget_info
+        data["_kardecagent_request_deadline"] = {
+            "configured_seconds": self.timeout,
+            "scope": "native_tool_call_and_all_fallback_attempts",
+        }
         return OllamaResponse(content=content, raw=data)
 
     def prepare_context(
@@ -325,6 +362,10 @@ class OllamaClient:
         measurement = self.context_budget_manager.measure_for_profile(structured_messages, capability_profile)
         prepared, removed = self.context_budget_manager.trim_ephemeral(
             structured_messages,
+            input_limit=measurement.budget.input_limit,
+        )
+        prepared, compaction_report = self.context_budget_manager.compact_optional_context(
+            prepared,
             input_limit=measurement.budget.input_limit,
         )
         final_measurement = self.context_budget_manager.measure_for_profile(prepared, capability_profile)
@@ -364,6 +405,7 @@ class OllamaClient:
             "context_window_source": profile.get("context_window_source"),
             "parameter_billions": profile.get("parameter_billions"),
             "metadata_available": profile.get("metadata_available", False),
+            "ollama_template_status": profile.get("ollama_template_status", "unknown"),
             "prompt_tokens": final_measurement.prompt_tokens,
             "count_kind": final_measurement.count_kind,
             "working_limit": final_measurement.budget.working_limit,
@@ -376,10 +418,14 @@ class OllamaClient:
             "effective_output_reserve": effective_output_reserve,
             "available_output_tokens": available_output_tokens,
             "safety_margin": final_measurement.budget.safety_margin,
+            "initial_overflow_tokens": initial_measurement.overflow_tokens,
             "overflow_tokens": final_measurement.overflow_tokens,
+            "remaining_overflow_tokens": final_measurement.overflow_tokens,
             "removed_ephemeral_message_indexes": list(removed),
             "removed_ephemeral_sources": removed_sources,
             "source_budget_reports": source_budget_reports,
+            "optional_context_compaction": compaction_report,
+            "compaction_overflow_tokens": compaction_report["overflow_tokens"],
         }
         return api_messages, info
 
@@ -405,6 +451,14 @@ class OllamaClient:
             "context_window_source": evidence.get("context_window", "unknown"),
             "parameter_billions": profile.parameter_billions,
             "metadata_available": profile.metadata_available,
+            # This is Ollama's /api/show Modelfile template field, not proof
+            # that the model manifest contains tokenizer.chat_template.
+            "ollama_template_status": (
+                "unknown" if self._model_metadata is None
+                else "available" if isinstance(self._model_metadata.get("template"), str)
+                and bool(self._model_metadata["template"].strip())
+                else "missing"
+            ),
         }
 
     def list_models(self) -> list[dict[str, Any]]:
@@ -447,8 +501,10 @@ class OllamaClient:
         try:
             metadata = self.show_model()
         except Exception:
+            self._model_metadata = None
             profile = ModelCapabilityProfile.unknown(self.model)
         else:
+            self._model_metadata = metadata
             profile = ModelCapabilityProfile.from_ollama_show(self.model, metadata)
         self._capability_profile = profile
         return profile
