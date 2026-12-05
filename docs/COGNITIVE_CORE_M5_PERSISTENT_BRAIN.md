@@ -26,7 +26,11 @@ Esta entrega acrescenta a ponte de dispatch: KIP, admissão M4, lease, lifecycle
 - [x] Liberar modelo e lease em `finally`, inclusive quando o executor existente falha.
 - [x] Retornar fallback por decomposição quando faltar aprovação, recursos, perfil de modelo ou carregamento.
 - [x] Adicionar `CognitiveCoordinator`: mantém o cérebro residente, solicita uma decisão compacta e encaminha `DELEGATE` ao dispatcher com o especialista selecionado pelo próprio cérebro.
-- [ ] Integrar `CognitiveCoordinator` ao ciclo real de eventos do CognitiveCore/Gateway para ativação automática nas tarefas.
+- [x] Integrar a decisão cognitiva ao `AgentLoop.run()` depois da aprovação explícita do plano e antes da escolha entre execução direta e decomposição.
+- [x] Registrar apenas ação, reason code, modelo e identidade do executor; não persistir chain-of-thought nem histórico conversacional no contexto cerebral.
+- [x] Manter o cérebro residente com `keep_alive=-1` antes da decisão e preservar o executor único do AgentLoop.
+- [x] Falha de residência/inferência/schema do cérebro retorna ao fluxo adaptativo determinístico sem abandonar a tarefa.
+- [ ] Ligar o registry persistente de especialistas/modelos ao Studio e habilitar delegação real KIP no ciclo automático.
 - [ ] Validar integração end-to-end e CI antes de habilitar por padrão.
 
 ## Política de fallback
@@ -49,3 +53,18 @@ Se não houver especialista elegível, lease, recurso ou aprovação, o dispatch
 ## Cérebro -> dispatcher
 
 `CognitiveCoordinator.coordinate()` mantém o modelo cerebral com `keep_alive=-1`, chama `CognitiveBrainRuntime.decide()` e interpreta a decisão validada. Para `DELEGATE`, encaminha exatamente o `specialist_id` selecionado pelo cérebro ao dispatcher, que ainda revalida perfil, papel, capacidades, recursos, lease e aprovação. Para `EXECUTE`, `DECOMPOSE`, `INVESTIGATE`, `WAIT`, `REQUEST_APPROVAL`, `RECOVER` e `FINISH`, apenas devolve a decisão ao chamador; não executa ações nem altera permissões.
+
+
+## M5.3 — ativação no fluxo real de tarefas
+
+O runtime do AgentLoop agora pode ativar a decisão cognitiva automaticamente após a aprovação do plano. A configuração é explícita e inicialmente opt-in para manter a inicialização do Studio resiliente em máquinas sem Ollama ou sem o modelo cerebral instalado:
+
+- `KARDECAGENT_COGNITIVE_BRAIN_ENABLED=true` ativa o cérebro quando o provider principal é Ollama.
+- `KARDECAGENT_COGNITIVE_BRAIN_MODEL` escolhe o modelo persistente; vazio usa o modelo principal configurado (por padrão, `qwen3.5:4b`).
+- O cérebro recebe somente objetivo, resumo/etapas aprovadas, metadados compactos do projeto, modelo autorizado e restrições. Não recebe transcript, ferramentas ou permissões.
+- `decompose` e `investigate` solicitam decomposição pelo Orchestrator existente; `execute` mantém a execução direta. Outras ações não autorizam ações adicionais e deixam o fluxo adaptativo existente decidir.
+- A recusa de troca de modelo continua prevalecendo sobre qualquer decisão do cérebro e sempre força decomposição com o modelo autorizado.
+- Residência indisponível, timeout, resposta inválida ou erro de inferência gera evento observável e fallback para o comportamento determinístico existente.
+- A delegação automática ainda aguarda a integração do registry persistente de especialistas/modelos ao runtime do Studio; nenhum especialista é inventado ou autorizado implicitamente nesta fatia.
+
+A ativação permanece opt-in até que a integração do registry e os testes end-to-end de delegação estejam concluídos. Isso evita transformar a indisponibilidade de um modelo auxiliar em indisponibilidade do agente.
