@@ -17,6 +17,11 @@ from .contracts import (
     SpecialistProfile,
     SpecialistRegistrySnapshot,
 )
+from .resource_admission import (
+    SpecialistCandidateAssessment,
+    SpecialistResourceAdmission,
+    SpecialistSelection,
+)
 
 __all__ = [
     "CONTRACT_VERSION",
@@ -34,4 +39,7 @@ __all__ = [
     "ResourceRequirements",
     "SpecialistProfile",
     "SpecialistRegistrySnapshot",
+    "SpecialistCandidateAssessment",
+    "SpecialistResourceAdmission",
+    "SpecialistSelection",
 ]
