@@ -11,6 +11,8 @@ from .context_budget import ContextBudgetManager
 from .context_compiler import ContextCompiler
 from .cleaner import extract_json_payload
 from .model_capabilities import ModelCapabilityProfile
+from .hardware import HardwareSnapshot, ModelFitEstimate, estimate_model_fit
+from .runtime_telemetry import OllamaRuntimeSnapshot, parse_ollama_ps_response
 
 
 @dataclass
@@ -460,6 +462,40 @@ class OllamaClient:
                 else "missing"
             ),
         }
+
+    def list_running_models(self) -> dict[str, Any]:
+        """Return the live Ollama /api/ps payload without caching stale observations."""
+        response = httpx.get(f"{self.base_url}/api/ps", timeout=self.timeout)
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, dict) or not isinstance(data.get("models"), list):
+            raise RuntimeError("Ollama returned an invalid running-model list.")
+        return data
+
+    def get_runtime_memory_snapshot(self) -> OllamaRuntimeSnapshot:
+        """Measure loaded-model memory and context from the local Ollama daemon."""
+        return parse_ollama_ps_response(self.list_running_models())
+
+    def get_model_fit_estimate(
+        self,
+        hardware: HardwareSnapshot,
+        *,
+        context_tokens: int | None = None,
+        kv_cache_type: str = "f16",
+    ) -> ModelFitEstimate:
+        """Combine reported model metadata with hardware and optional KV-cache estimate."""
+        profile = self.get_model_capability_profile()
+        model_info = (
+            self._model_metadata.get("model_info")
+            if isinstance(self._model_metadata, dict) else None
+        )
+        return estimate_model_fit(
+            profile,
+            hardware,
+            context_tokens=context_tokens,
+            model_info=model_info,
+            kv_cache_type=kv_cache_type,
+        )
 
     def list_models(self) -> list[dict[str, Any]]:
         response = httpx.get(f"{self.base_url}/api/tags", timeout=self.timeout)
