@@ -17,6 +17,11 @@ from .contracts import (
     SpecialistProfile,
     SpecialistRegistrySnapshot,
 )
+from .admission_lease import (
+    AdmissionLeaseResult,
+    SpecialistAdmissionLease,
+    SpecialistAdmissionLeaseCoordinator,
+)
 from .resource_admission import (
     SpecialistCandidateAssessment,
     SpecialistResourceAdmission,
@@ -42,4 +47,7 @@ __all__ = [
     "SpecialistCandidateAssessment",
     "SpecialistResourceAdmission",
     "SpecialistSelection",
+    "AdmissionLeaseResult",
+    "SpecialistAdmissionLease",
+    "SpecialistAdmissionLeaseCoordinator",
 ]
