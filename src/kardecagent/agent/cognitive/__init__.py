@@ -1,5 +1,6 @@
 """Cognitive Core contracts and stable public interfaces."""
 
+from .kip_adapter import KIPAdapterError, KIPSpecialistAdapter
 from .contracts import (
     CONTRACT_VERSION,
     ContractError,
@@ -21,6 +22,8 @@ __all__ = [
     "EvidenceRef",
     "GoalRequest",
     "KIPEnvelope",
+    "KIPAdapterError",
+    "KIPSpecialistAdapter",
     "KIPMessageType",
     "ResourceBudget",
     "TaskAggregate",
