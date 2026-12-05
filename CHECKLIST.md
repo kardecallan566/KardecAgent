@@ -424,11 +424,11 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 
 - [x] Resolve one uniquely named Python function, async function, method or class through AST source ranges.
 - [x] Include decorators and preserve unrelated source when removing a symbol.
-- [x] Replace one top-level function/class from one user-supplied fenced Python snippet with the same symbol name.
+- [x] Replace one top-level function/class from one user-supplied fenced Python snippet with the same symbol name.\n- [x] Insert one new top-level function/class before or after a unique AST anchor.
 - [x] Require explicit plan approval, exact SHA-256 snapshot, source-span revalidation and read-back.
 - [x] Parse the complete Python file before and after structural mutation.
 - [x] Reject duplicate names, mismatched snippets, invalid syntax and concurrent edits.
-- [ ] Add insertion before/after a named symbol and bounded block-level replace/remove operations.
+- [ ] Add bounded block-level replace/remove operations and multi-symbol edit transactions.
 - [ ] Add multi-edit transactions with one aggregate diff and approval.
 - [ ] Surface structured diff previews and syntax diagnostics directly in the Studio approval UI.
 - [ ] Extend structural editing to other languages through language-specific parsers, never regex-only guessing.
