@@ -25,7 +25,7 @@ DEFAULT_ALLOWED_COMMANDS = {
     "python", "python3", "py", "pip", "pip3",
     "pytest", "ruff", "mypy",
     "node", "npm", "pnpm", "yarn", "npx",
-    "tsc", "eslint", "prettier", "git",
+    "tsc", "eslint", "prettier", "cargo", "git",
 }
 
 # These executables would turn the terminal into a general-purpose shell.
