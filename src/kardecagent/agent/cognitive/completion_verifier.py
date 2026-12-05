@@ -53,6 +53,13 @@ class CompletionVerifier:
                 "status": state.status.value,
                 "verification_event_sequence": None,
             }
+        if latest.sequence >= verified_transition:
+            return {
+                "verified": False,
+                "reason": "verification evidence was recorded after the verified lifecycle transition",
+                "status": state.status.value,
+                "verification_event_sequence": latest.sequence,
+            }
 
         payload = latest.data["verification"]
         summary = payload.get("summary")
