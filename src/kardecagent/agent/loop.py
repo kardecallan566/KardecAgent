@@ -1696,13 +1696,14 @@ class AgentLoop:
                 model_switch_performed=False,
             )
         should_decompose = (
-            brain_forces_decomposition
+            model_switch_declined
+            or brain_forces_decomposition
             or (
                 not brain_forces_single_executor
                 and orchestrator.should_decompose(
                     plan, root, assessment=adaptive_assessment,
                     project_file_count=inventory["total_files"],
-                    force=model_switch_declined,
+                    force=False,
                 )
             )
         )
