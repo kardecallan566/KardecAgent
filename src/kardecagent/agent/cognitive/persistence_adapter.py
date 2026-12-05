@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterable
 
-from ..persistence import TaskJournal, TaskStore, task_id
+from ..persistence import TaskJournal, TaskStore, replay_journal_cursor, task_id
 from .contracts import DecisionRecord, TaskAggregate
 from .persistence import CognitiveSnapshotError, CognitiveSnapshotStore
 
@@ -42,6 +42,7 @@ class CognitivePersistenceAdapter:
         records = journal.read()
         if records and any(record.get("task") != aggregate.goal.goal for record in records):
             raise CognitiveSnapshotError("journal contains events for a different task")
+        self._validate_aggregate_cursor(aggregate, records)
         return self.snapshots.save(
             aggregate,
             decisions=decisions,
@@ -63,4 +64,19 @@ class CognitivePersistenceAdapter:
         records = TaskJournal(self.task_store.journal_path_for(goal)).read()
         if records and any(record.get("task") != goal for record in records):
             raise CognitiveSnapshotError("journal contains events for a different task")
-        return self.snapshots.load(identifier, journal_sequence=len(records))
+        restored = self.snapshots.load(identifier, journal_sequence=len(records))
+        if restored is not None:
+            self._validate_aggregate_cursor(restored[0], records)
+        return restored
+
+    @staticmethod
+    def _validate_aggregate_cursor(aggregate: TaskAggregate, records: list[dict]) -> None:
+        cursor = replay_journal_cursor(records)
+        if aggregate.active_plan_step != cursor["plan_step"]:
+            raise CognitiveSnapshotError(
+                "aggregate plan cursor does not match authoritative TaskJournal"
+            )
+        if aggregate.active_subtask_id != cursor["subtask_id"]:
+            raise CognitiveSnapshotError(
+                "aggregate subtask cursor does not match authoritative TaskJournal"
+            )
