@@ -107,3 +107,12 @@ def test_snapshot_rejects_other_project_identity(tmp_path):
 
     with pytest.raises(CognitiveSnapshotError, match="does not match"):
         other_store.save(aggregate, journal_sequence=1)
+
+
+def test_snapshot_ahead_of_journal_is_corruption_not_cache_miss(tmp_path):
+    store = CognitiveSnapshotStore(tmp_path)
+    aggregate = make_aggregate(tmp_path)
+    store.save(aggregate, journal_sequence=6)
+
+    with pytest.raises(CognitiveSnapshotError, match="ahead"):
+        store.load(aggregate.task_id, journal_sequence=5)
