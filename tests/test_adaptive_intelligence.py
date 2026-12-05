@@ -42,3 +42,21 @@ def test_invalid_inputs_are_rejected():
     with pytest.raises(ValueError): AdaptiveIntelligenceEngine(max_parallelism=5)
     with pytest.raises(ValueError): AdaptiveIntelligenceEngine().assess("")
     with pytest.raises(ValueError): AdaptiveIntelligenceEngine().assess("task", project_file_count=-1)
+
+
+
+def test_multi_step_calculator_creation_is_decomposed_even_when_targeting_one_file():
+    task = "basicamente criar uma calculadora em python e colocar dentro do arquivo loucura.py"
+    result = AdaptiveIntelligenceEngine().assess(
+        task,
+        plan_steps=[
+            "Inspecionar loucura.py",
+            "Implementar a calculadora e validar o arquivo",
+        ],
+        project_file_count=1,
+    )
+
+    assert result.level == "medium"
+    assert result.recommend_decomposition is True
+    assert result.recommended_parallelism >= 2
+    assert "multi-step application artifact in a single file" in result.factors
