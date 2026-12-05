@@ -119,6 +119,44 @@ class ContextBudgetManager:
             model_parameter_billions=parameter_billions,
         )
 
+    def budget_for_profile(
+        self,
+        profile: Any,
+        *,
+        output_reserve: int | None = None,
+    ) -> ContextBudget:
+        """Build a conservative budget from an evidence-backed capability profile.
+
+        Profiles may be provider-specific, but must expose normalized fields.
+        Missing metadata remains unknown and therefore uses the conservative
+        configured working limit; no model-name heuristics are applied.
+        """
+        context_window = getattr(profile, "context_window", None)
+        parameter_billions = getattr(profile, "parameter_billions", None)
+        return self.budget(
+            context_window=context_window,
+            parameter_billions=parameter_billions,
+            output_reserve=output_reserve,
+        )
+
+    def measure_for_profile(
+        self,
+        messages: list[Mapping[str, Any]],
+        profile: Any,
+        *,
+        output_reserve: int | None = None,
+    ) -> ContextMeasurement:
+        budget = self.budget_for_profile(profile, output_reserve=output_reserve)
+        count, kind = self.count_messages(messages)
+        result = ContextMeasurement(
+            prompt_tokens=count,
+            count_kind=kind,
+            budget=budget,
+            overflow_tokens=max(0, count - budget.input_limit),
+        )
+        self._last_measurement = result
+        return result
+
     def count_messages(self, messages: Iterable[Mapping[str, Any]]) -> tuple[int, str]:
         total = 0
         kind = "exact" if self.tokenizer else "estimated"

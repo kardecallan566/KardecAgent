@@ -812,3 +812,50 @@ def test_ollama_capability_profile_can_be_refreshed(monkeypatch):
     assert second.tool_calling is False
     assert second.vision is True
     assert len(calls) == 2
+
+
+def test_context_and_capability_views_share_one_authoritative_metadata_profile(monkeypatch):
+    client = OllamaClient(model="qwen3.5:4b")
+    calls = []
+    monkeypatch.setattr(
+        client,
+        "show_model",
+        lambda model=None: calls.append(model) or {
+            "details": {
+                "family": "qwen",
+                "parameter_size": "4B",
+                "quantization_level": "Q4_K_M",
+            },
+            "model_info": {"qwen.context_length": 32768},
+            "capabilities": ["tools", "completion"],
+        },
+    )
+
+    context = client.get_context_profile()
+    capabilities = client.get_model_capability_profile()
+
+    assert context["context_window"] == capabilities.context_window == 32768
+    assert context["parameter_billions"] == capabilities.parameter_billions == 4
+    assert context["context_window_source"] == "ollama_model_info"
+    assert calls == [None]
+
+
+def test_context_profile_refresh_invalidates_the_shared_capability_profile(monkeypatch):
+    client = OllamaClient()
+    calls = []
+    monkeypatch.setattr(
+        client,
+        "show_model",
+        lambda model=None: calls.append(model) or {
+            "details": {"parameter_size": "3B" if len(calls) == 1 else "14B"},
+            "model_info": {"model.context_length": 8192 if len(calls) == 1 else 65536},
+        },
+    )
+
+    first = client.get_context_profile()
+    second = client.get_context_profile(refresh=True)
+
+    assert first["parameter_billions"] == 3
+    assert second["parameter_billions"] == 14
+    assert second["context_window"] == 65536
+    assert calls == [None, None]
