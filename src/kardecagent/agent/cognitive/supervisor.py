@@ -51,7 +51,6 @@ class TaskSupervisor:
         resource_budget: ResourceBudget | None = None,
         **run_options,
     ) -> CognitiveRunResult:
-        task_id = self.goal_manager.aggregate_from_state
         from ..persistence import task_id as make_task_id
         from pathlib import Path as FilePath
         identifier = make_task_id(goal.goal, FilePath(goal.project_root))
