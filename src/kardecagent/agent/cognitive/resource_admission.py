@@ -126,7 +126,11 @@ class SpecialistResourceAdmission:
                         )
 
         requirements = specialist.resource_requirements
-        ram_available = hardware.physical_memory_available_bytes
+        raw_ram = hardware.physical_memory_available_bytes
+        ram_available = (
+            raw_ram if isinstance(raw_ram, int) and not isinstance(raw_ram, bool) and raw_ram >= 0
+            else None
+        )
         vram_values = [
             gpu.memory_free_bytes for gpu in hardware.gpus
             if isinstance(gpu.memory_free_bytes, int)
@@ -134,8 +138,17 @@ class SpecialistResourceAdmission:
             and gpu.memory_free_bytes >= 0
         ]
         vram_available = sum(vram_values) if vram_values else None
-        cpu_available = hardware.logical_cores
+        raw_cpu = hardware.logical_cores
+        cpu_available = (
+            raw_cpu if isinstance(raw_cpu, int) and not isinstance(raw_cpu, bool) and raw_cpu > 0
+            else None
+        )
 
+        # No RAM/VRAM estimate means there is no basis for a memory admission
+        # decision. Do not interpret an all-null requirements record as zero.
+        if requirements.ram_bytes is None and requirements.vram_bytes is None:
+            unknown = True
+            reasons.append("specialist RAM/VRAM requirements are not declared")
         if requirements.ram_bytes is not None:
             if ram_available is None:
                 unknown = True
@@ -199,6 +212,9 @@ class SpecialistResourceAdmission:
         if len({item.specialist_id for item in profiles}) != len(profiles):
             raise ValueError("specialist identifiers must be unique")
         models = tuple(model_profiles)
+        model_ids = [item.profile_id for item in models]
+        if len(model_ids) != len(set(model_ids)):
+            raise ValueError("model profile identifiers must be unique")
         assessments = tuple(
             self.assess(
                 specialist,
