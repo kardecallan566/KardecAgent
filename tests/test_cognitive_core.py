@@ -51,6 +51,11 @@ def test_goal_manager_rejects_missing_project_directory(tmp_path):
         GoalManager().create_request("Do work", tmp_path / "missing")
 
 
+def test_goal_manager_rejects_scalar_constraints(tmp_path):
+    with pytest.raises(ValueError, match="constraints must be a list or tuple"):
+        GoalManager().create_request("Do work", tmp_path, constraints="not a list")
+
+
 def test_completion_verifier_accepts_verified_completed_state(tmp_path):
     result = CompletionVerifier().verify(_verified_state(tmp_path))
     assert result["verified"] is True
