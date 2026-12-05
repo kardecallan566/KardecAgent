@@ -337,3 +337,77 @@ def test_small_brain_non_delegate_decision_does_not_dispatch(monkeypatch):
     assert result.decision.action.value == "decompose"
     assert result.dispatch is None
     assert [call[1]["keep_alive"] for call in calls] == [-1]
+
+
+
+def test_unload_failure_is_reported_without_retrying_completed_subtask(monkeypatch):
+    calls = []
+
+    def fake_post(url, *, json, timeout):
+        calls.append(json)
+        if json.get("keep_alive") == 0:
+            raise httpx.ConnectError("unload failed")
+        return FakeResponse()
+
+    monkeypatch.setattr("kardecagent.llm.model_lifecycle.httpx.post", fake_post)
+    manager = OllamaModelLifecycleManager(brain_model="brain:4b")
+    leases = SpecialistAdmissionLeaseCoordinator()
+    dispatcher = SpecialistDispatcher(lease_coordinator=leases, lifecycle=manager)
+    specialists, models = make_profiles()
+
+    result = dispatcher.dispatch(
+        make_handoff(),
+        specialists=specialists,
+        model_profiles=models,
+        hardware_provider=make_hardware,
+        budget=ResourceBudget(),
+        execute_existing=lambda current_handoff, kip: SpecialistOutcome.validate(
+            current_handoff,
+            subtask_id=current_handoff.subtask_id,
+            status="completed",
+            summary="Subtask completed",
+            evidence=("tests passed",),
+        ),
+        approval_granted=True,
+    )
+
+    assert result.status == "reported_cleanup_warning"
+    assert result.outcome.status == "completed"
+    assert result.should_decompose is False
+    assert result.reason == "specialist_model_unload_failed"
+    assert result.lease_released is True
+    assert calls == [{"model": "coder:7b", "prompt": "", "stream": False, "keep_alive": "10m"},
+                     {"model": "coder:7b", "prompt": "", "stream": False, "keep_alive": 0}]
+
+
+def test_non_ollama_provider_falls_back_before_model_load(monkeypatch):
+    manager, calls = lifecycle(monkeypatch)
+    dispatcher = SpecialistDispatcher(
+        lease_coordinator=SpecialistAdmissionLeaseCoordinator(),
+        lifecycle=manager,
+    )
+    specialists, models = make_profiles()
+    unsupported = (ModelProfile(
+        profile_id=models[0].profile_id,
+        provider="openai",
+        model_id=models[0].model_id,
+        display_name="Remote coder",
+        metadata_source="registry",
+        context_length=8192,
+        capabilities=("tools",),
+    ),)
+
+    result = dispatcher.dispatch(
+        make_handoff(),
+        specialists=specialists,
+        model_profiles=unsupported,
+        hardware_provider=make_hardware,
+        budget=ResourceBudget(),
+        execute_existing=lambda *args: pytest.fail("executor must not run"),
+        approval_granted=True,
+    )
+
+    assert result.status == "fallback"
+    assert result.reason == "specialist_provider_is_not_supported_by_ollama_lifecycle"
+    assert result.lease_released is True
+    assert calls == []
