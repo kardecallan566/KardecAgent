@@ -1,7 +1,8 @@
 """Persistent, tool-free cognitive brain for bounded task coordination.
 
 The brain produces decisions only. It never executes tools, grants permissions,
-or replaces the existing AgentLoop executor.
+or replaces the existing AgentLoop executor. The runtime is opt-in until the
+KIP and existing executor adapters are wired in a later integration slice.
 """
 from __future__ import annotations
 
