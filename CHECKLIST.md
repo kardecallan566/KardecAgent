@@ -419,3 +419,16 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Preserve unrelated file content and verify the final file by exact read-back.
 - [x] Reject ambiguous and duplicate line matches instead of guessing.
 - [ ] Validate the new flow against real local models and Studio approval UX.
+
+## M10 / Semantic and Structural Python Editing
+
+- [x] Resolve one uniquely named Python function, async function, method or class through AST source ranges.
+- [x] Include decorators and preserve unrelated source when removing a symbol.
+- [x] Replace one top-level function/class from one user-supplied fenced Python snippet with the same symbol name.
+- [x] Require explicit plan approval, exact SHA-256 snapshot, source-span revalidation and read-back.
+- [x] Parse the complete Python file before and after structural mutation.
+- [x] Reject duplicate names, mismatched snippets, invalid syntax and concurrent edits.
+- [ ] Add insertion before/after a named symbol and bounded block-level replace/remove operations.
+- [ ] Add multi-edit transactions with one aggregate diff and approval.
+- [ ] Surface structured diff previews and syntax diagnostics directly in the Studio approval UI.
+- [ ] Extend structural editing to other languages through language-specific parsers, never regex-only guessing.
