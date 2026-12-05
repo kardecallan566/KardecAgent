@@ -408,3 +408,14 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Return an advisory recommendation with explicit approval requirement; never switch models automatically.
 - [ ] Connect recommendations to the Studio approval UX and persist user decisions.
 - [ ] Calibrate thresholds using repeated behavioral and agentic runs on locally installed models.
+
+## M9 / Intent-aware Safe File Editing
+
+- [x] Extract a single literal source line without copying natural-language instructions into the file.
+- [x] Recognize explicit delete/remove intents and resolve a uniquely matching line in the named file.
+- [x] Resolve "remove the command just added" only from a unique recent user-supplied literal line.
+- [x] Require explicit plan approval with the exact path, operation and line before mutation.
+- [x] Guard edits with the approved SHA-256 fingerprint and refuse concurrent overwrites.
+- [x] Preserve unrelated file content and verify the final file by exact read-back.
+- [x] Reject ambiguous and duplicate line matches instead of guessing.
+- [ ] Validate the new flow against real local models and Studio approval UX.
