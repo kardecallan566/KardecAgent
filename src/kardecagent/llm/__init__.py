@@ -2,6 +2,13 @@ from .cleaner import extract_json_payload, strip_thinking
 from .client import LLMResponse, LocalLLMClient
 from .ollama import OllamaClient, OllamaResponse
 from .model_capabilities import ModelCapabilityProfile
+from .model_registry import CapabilityAssessment, ModelCapabilityRegistry, ModelRequirements
+from .provider_contract import (
+    ProviderContractError,
+    ProviderContractReport,
+    inspect_chat_response,
+    validate_chat_response,
+)
 from .evaluation import (
     CapabilityObservation,
     ModelEvaluationProfile,
@@ -10,6 +17,12 @@ from .evaluation import (
     recommend_model_for_task,
 )
 from .context_compiler import ContextCompilation, ContextCompiler
+from .task_capabilities import TaskCapabilityAnalysis, TaskCapabilityAnalyzer
+from .model_selection import (
+    ModelCandidateAssessment,
+    ModelSelectionPlan,
+    ModelSelectionPlanner,
+)
 from .benchmark import (
     BehavioralBenchmarkCache,
     BehavioralBenchmarkReport,
@@ -29,6 +42,13 @@ __all__ = [
     "OllamaClient",
     "OllamaResponse",
     "ModelCapabilityProfile",
+    "CapabilityAssessment",
+    "ModelCapabilityRegistry",
+    "ModelRequirements",
+    "ProviderContractError",
+    "ProviderContractReport",
+    "inspect_chat_response",
+    "validate_chat_response",
     "CapabilityObservation",
     "ModelEvaluationProfile",
     "ModelRecommendation",
@@ -36,6 +56,11 @@ __all__ = [
     "build_model_evaluation_profiles",
     "ContextCompilation",
     "ContextCompiler",
+    "TaskCapabilityAnalysis",
+    "TaskCapabilityAnalyzer",
+    "ModelCandidateAssessment",
+    "ModelSelectionPlan",
+    "ModelSelectionPlanner",
     "BehavioralBenchmarkCache",
     "BehavioralBenchmarkReport",
     "BehavioralProbe",

@@ -139,3 +139,46 @@ def test_recover_interrupted_subtasks_preserves_individual_cursors(tmp_path: Pat
     assert [task.id for task in board.ready()] == ["1", "2"]
     assert board.get("1").current_step == 2
     assert board.get("2").current_step == 3
+
+
+
+def test_recursive_subtask_metadata_and_execution_steps_are_preserved(tmp_path: Path):
+    manager = SubtaskManager(tmp_path, max_depth=5)
+    board = manager.parse_decomposition({
+        "subtasks": [{
+            "id": "child-1",
+            "title": "Focused edit",
+            "objective": "Apply one small edit",
+            "scope": ["src/module.py"],
+            "plan_steps": [1],
+            "execution_steps": ["Inspect the target", "Apply the exact edit"],
+            "parent_id": "parent-1",
+            "depth": 2,
+        }, {
+            "id": "child-2",
+            "title": "Focused tests",
+            "objective": "Verify the focused edit",
+            "scope": ["tests/test_module.py"],
+            "plan_steps": [1],
+            "parent_id": "parent-1",
+            "depth": 2,
+        }]
+    })
+
+    child = board.get("child-1")
+    assert child.execution_steps == ("Inspect the target", "Apply the exact edit")
+    assert child.parent_id == "parent-1"
+    assert child.depth == 2
+    assert child.as_dict()["execution_steps"] == ["Inspect the target", "Apply the exact edit"]
+
+
+@pytest.mark.parametrize("depth", [-1, 6, True, "2"])
+def test_recursive_subtask_rejects_invalid_depth(tmp_path: Path, depth):
+    manager = SubtaskManager(tmp_path, max_depth=5)
+    with pytest.raises(ValueError, match="depth"):
+        manager.parse_decomposition({
+            "subtasks": [
+                {"id": "1", "title": "A", "objective": "A", "depth": depth},
+                {"id": "2", "title": "B", "objective": "B"},
+            ]
+        })

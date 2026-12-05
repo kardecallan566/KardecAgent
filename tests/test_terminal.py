@@ -55,3 +55,10 @@ def test_run_does_not_use_shell(tmp_path: Path):
             f'python -c "open(\'{marker}\', \'w\').write(\'x\')" && echo bypass',
         )
     assert not marker.exists()
+
+
+def test_cargo_validation_commands_are_allowlisted_without_shell_syntax():
+    assert is_command_allowed("cargo check --offline")
+    assert is_command_allowed("cargo test --offline")
+    assert is_command_allowed("cargo fmt --all -- --check")
+    assert not is_command_allowed("cargo test --offline && whoami")

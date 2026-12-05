@@ -463,9 +463,10 @@ def test_executor_stops_repeated_future_step_actions_instead_of_burning_iteratio
     assert result.status is TaskStatus.FAILED
     assert not (tmp_path / "teste.py").exists()
     assert sum(event.event_type == "iteration_started" for event in result.events) == 3
+    assert any(event.event_type == "repeated_future_step_action_blocked" for event in result.events)
     stalled = next(event for event in result.events if event.event_type == "plan_execution_stalled")
     assert stalled.data["active_step"] == 1
-    assert stalled.data["consecutive_no_progress"] == 3
+    assert stalled.data["consecutive_no_progress"] == 1
     assert any(event.event_type == "plan_scope_violation" for event in result.events)
     assert any(event.event_type == "execution_no_progress" for event in result.events)
 
@@ -583,8 +584,8 @@ def test_subtask_defers_global_verification_until_parent_integration(tmp_path: P
     ])
     loop = AgentLoop(llm, Settings(max_iterations=4))
     plan = ExecutionPlan(
-        "Implement component",
-        ["Implement component"],
+        "Implement component.py",
+        ["Implement component.py"],
         ["Run full project tests"],
         [],
         ["component exists"],
@@ -618,6 +619,7 @@ def test_finish_rejects_tampered_artifact_then_allows_verified_repair(tmp_path: 
                 '{"tool":"write_file","arguments":{"path":"index.html","content":' + __import__("json").dumps(page) + '},"plan_step":1}',
                 '{"tool":"complete_step","arguments":{"step":1,"evidence":"Page created."},"plan_step":1}',
                 '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":[{"criterion":"Page contains expected content","evidence":"Read back index.html."}]}}',
+                '{"tool":"read_file","arguments":{"path":"index.html"},"plan_step":1}',
                 '{"tool":"write_file","arguments":{"path":"index.html","content":' + __import__("json").dumps(page) + '},"plan_step":1}',
                 '{"tool":"finish","arguments":{"reason":"repaired and verified","criteria_evidence":[{"criterion":"Page contains expected content","evidence":"Read back index.html after repair."}]}}',
             ])
@@ -679,7 +681,9 @@ def test_complete_step_requires_disk_verification_and_repairs_mismatch(tmp_path:
             self.responses = iter([
                 '{"tool":"write_file","arguments":{"path":"artifact.txt","content":"expected"},"plan_step":1}',
                 '{"tool":"complete_step","arguments":{"step":1,"evidence":"created"},"plan_step":1}',
+                '{"tool":"read_file","arguments":{"path":"artifact.txt"},"plan_step":1}',
                 '{"tool":"write_file","arguments":{"path":"artifact.txt","content":"expected"},"plan_step":1}',
+                '{"tool":"read_file","arguments":{"path":"artifact.txt"},"plan_step":1}',
                 '{"tool":"complete_step","arguments":{"step":1,"evidence":"re-read after repair"},"plan_step":1}',
                 '{"tool":"finish","arguments":{"reason":"done","criteria_evidence":[{"criterion":"artifact exists","evidence":"disk fingerprint verified"}]}}',
             ])
@@ -692,7 +696,7 @@ def test_complete_step_requires_disk_verification_and_repairs_mismatch(tmp_path:
             return LLMResponse(next(self.responses), {})
 
     loop = AgentLoop(TamperingLLM(), Settings(max_iterations=8))
-    plan = ExecutionPlan("Create artifact", ["Create artifact"], ["Check artifact"], [], ["artifact exists"])
+    plan = ExecutionPlan("Create artifact.txt", ["Create artifact.txt"], ["Check artifact.txt"], [], ["artifact exists"])
 
     result = loop.execute_approved_plan(
         tmp_path, "create artifact", plan, make_state(tmp_path),
@@ -727,7 +731,7 @@ def test_write_file_does_not_overwrite_changes_since_agent_read(tmp_path: Path):
             return LLMResponse(next(self.responses), {})
 
     loop = AgentLoop(ConcurrentLLM(), Settings(max_iterations=2))
-    plan = ExecutionPlan("Update shared file", ["Update shared file"], ["Read back"], [], ["file updated"])
+    plan = ExecutionPlan("Update shared.txt", ["Update shared.txt"], ["Read back shared.txt"], [], ["file updated"])
 
     result = loop.execute_approved_plan(
         tmp_path, "update shared file", plan, make_state(tmp_path),
@@ -976,3 +980,167 @@ def test_bound_messages_preserves_compacted_evidence_summary_as_canonical(tmp_pa
     assert summary["kardecagent_context_source"] == "execution_evidence"
     assert "recent_evidence" in summary["content"]
     assert "kardecagent_ephemeral" not in summary
+
+
+def test_executor_stops_before_third_identical_tool_failure(tmp_path: Path):
+    action = '{"tool":"read_file","arguments":{"path":"missing.py"},"plan_step":1}'
+    llm = FakeLLM([action, action, action])
+    loop = AgentLoop(llm, Settings(max_iterations=3))
+    plan = ExecutionPlan(
+        "Inspect missing file",
+        ["Read missing.py and report its contents"],
+        [],
+        [],
+        ["The file inspection result was reported"],
+    )
+
+    result = loop.execute_approved_plan(
+        tmp_path, "Inspect missing.py", plan, make_state(tmp_path)
+    )
+
+    failures = [event for event in result.events if event.event_type == "tool_error"]
+    blocked = [event for event in result.events if event.event_type == "tool_retry_blocked"]
+    assert result.status is TaskStatus.FAILED
+    assert len(failures) == 2
+    assert len(blocked) == 1
+    assert blocked[0].data["failed_attempts"] == 2
+
+
+def test_verified_single_file_append_is_reported_complete_if_followup_model_fails(tmp_path: Path):
+    import hashlib
+    import json
+
+    target = tmp_path / "loucura.py"
+    content = '# arquivo de teste\nprinto("kaka")\n'
+    target.write_text(content, encoding="utf-8")
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    plan = ExecutionPlan(
+        "Append one literal line",
+        ["Append the requested line", "Read the file back"],
+        ["Confirm the requested line exists"],
+        completion_criteria=["The requested line is present in loucura.py"],
+        impact_analysis={"planned_paths": ["loucura.py"]},
+    )
+    state = make_state(tmp_path)
+    state.transition(TaskStatus.RUNNING, reason="A model tool call already changed the file.")
+    state.record(
+        "tool_result",
+        "append_file executed.",
+        tool="append_file",
+        path="loucura.py",
+        result=json.dumps({
+            "ok": True,
+            "path": "loucura.py",
+            "method": "append",
+            "readback_verified": True,
+            "fingerprint": {"sha256": digest},
+        }),
+    )
+
+    reconciled = AgentExecutor._reconcile_verified_simple_append(
+        tmp_path,
+        'coloque o comando printo("kaka") dentro do arquivo loucura.py',
+        plan,
+        state,
+    )
+
+    assert reconciled is True
+    assert state.status is TaskStatus.COMPLETED
+    assert any(event.event_type == "delivery_reconciled" for event in state.events)
+    assert any(event.event_type == "completed" for event in state.events)
+
+
+def test_verified_append_is_not_reconciled_if_file_changed_after_tool_result(tmp_path: Path):
+    import hashlib
+    import json
+
+    target = tmp_path / "loucura.py"
+    target.write_text('printo("kaka")\n# user edit\n', encoding="utf-8")
+    stale_digest = hashlib.sha256(b'printo("kaka")\n').hexdigest()
+    plan = ExecutionPlan(
+        "Append one literal line", ["Append", "Read back"], [],
+        impact_analysis={"planned_paths": ["loucura.py"]},
+    )
+    state = make_state(tmp_path)
+    state.transition(TaskStatus.RUNNING, reason="A model tool call already changed the file.")
+    state.record(
+        "tool_result", "append_file executed.", tool="append_file", path="loucura.py",
+        result=json.dumps({
+            "ok": True, "readback_verified": True,
+            "fingerprint": {"sha256": stale_digest},
+        }),
+    )
+
+    reconciled = AgentExecutor._reconcile_verified_simple_append(
+        tmp_path, 'coloque printo("kaka") no arquivo loucura.py', plan, state
+    )
+
+    assert reconciled is False
+    assert state.status is TaskStatus.RUNNING
+
+
+def test_executor_returns_completed_after_verified_append_when_next_model_call_fails(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("# arquivo de teste\n", encoding="utf-8")
+
+    import json
+
+    class WriteThenFail:
+        model = "lfm3:latest"
+
+        def __init__(self):
+            self.calls = 0
+
+        def chat(self, _messages):
+            self.calls += 1
+            if self.calls == 1:
+                action = {
+                    "tool": "append_file",
+                    "arguments": {"path": "loucura.py", "content": 'printo("kaka")\n'},
+                    "plan_step": 1,
+                }
+                return LLMResponse(json.dumps(action), {})
+            raise RuntimeError("model_context_exhausted")
+    plan = ExecutionPlan(
+        "Append requested line",
+        ["Append the requested line", "Read back loucura.py"],
+        ["Confirm exact line is present"],
+        completion_criteria=["The requested line is present in loucura.py"],
+        impact_analysis={"planned_paths": ["loucura.py"]},
+    )
+    result = AgentExecutor(WriteThenFail(), Settings(max_iterations=3)).execute(
+        tmp_path,
+        'coloque o comando printo("kaka") dentro do arquivo loucura.py',
+        plan,
+        make_state(tmp_path),
+    )
+
+    assert result.status is TaskStatus.COMPLETED
+    assert target.read_text(encoding="utf-8") == '# arquivo de teste\nprinto("kaka")\n'
+    assert any(event.event_type == "model_request_failed_after_delivery" for event in result.events)
+    assert any(event.event_type == "delivery_reconciled" for event in result.events)
+
+
+def test_delivery_reconciliation_supports_legacy_persisted_write_event_with_fresh_readback(tmp_path: Path):
+    import hashlib
+    import json
+
+    content = 'printo("kaka")\n'
+    (tmp_path / "loucura.py").write_text(content, encoding="utf-8")
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    plan = ExecutionPlan(
+        "Append one literal line", ["Append", "Read back"], [],
+        impact_analysis={"planned_paths": ["loucura.py"]},
+    )
+    state = make_state(tmp_path)
+    state.transition(TaskStatus.RUNNING, reason="Legacy persisted write event has no readback flag.")
+    state.record(
+        "tool_result", "append_file executed by an older Core version.",
+        tool="append_file", path="loucura.py",
+        result=json.dumps({"ok": True, "fingerprint": {"sha256": digest}}),
+    )
+
+    assert AgentExecutor._reconcile_verified_simple_append(
+        tmp_path, 'coloque printo("kaka") no arquivo loucura.py', plan, state
+    ) is True
+    assert state.status is TaskStatus.COMPLETED

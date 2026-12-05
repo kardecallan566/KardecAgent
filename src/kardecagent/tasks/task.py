@@ -31,6 +31,9 @@ class Subtask:
     evidence: list[str] = field(default_factory=list)
     iterations: int = 0
     current_step: int = 1
+    execution_steps: tuple[str, ...] = ()
+    parent_id: str | None = None
+    depth: int = 0
 
     def as_dict(self) -> dict:
         return {
@@ -42,6 +45,9 @@ class Subtask:
             "dependencies": list(self.dependencies),
             "completion_criteria": list(self.completion_criteria),
             "plan_steps": list(self.plan_steps),
+            "execution_steps": list(self.execution_steps),
+            "parent_id": self.parent_id,
+            "depth": self.depth,
             "status": self.status.value,
             "result": self.result,
             "evidence": list(self.evidence),
