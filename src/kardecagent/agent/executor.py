@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from dataclasses import replace
 import difflib
 import hashlib
 import json
@@ -13,6 +14,10 @@ from ..config import Settings
 from ..harness import load_registry
 from ..harness.registry import compose_system_prompt
 from ..project import detect_project, discover_command, project_inventory, scan_project, validate_project
+from ..project.post_edit_validation import validate_changed_files
+from ..project.impact_analysis import analyze_project_impact
+from ..project.planning_impact import analyze_plan_impact
+from ..project.language_validators import discover_language_commands
 from ..project.dependencies import discover_audit_command, summarize_audit
 from ..project.test_results import format_for_model, parse_test_result
 from ..tools import (
@@ -38,6 +43,7 @@ from .role_context import build_shared_task_context, build_role_handoff
 from .telemetry import extract_model_usage, process_metrics
 from .tools_schema import GIT_MUTATING_TOOLS, ToolCallError, parse_tool_call, tool_definitions, tool_instructions
 from .verification import evaluate_completion_evidence, summarize_check_results
+from .quality_intelligence import assess_validation_quality
 
 CHECK_KINDS = ("test", "typecheck", "lint", "build", "validate")
 RISK_RANK = {"normal": 0, "low_risk": 1, "sensitive": 2, "high_risk": 3}
@@ -146,11 +152,41 @@ class AgentExecutor:
         return {"kind": kind, "available": parsed.available, "command": command,
                 **format_for_model(parsed)}
 
-    def verify(self, root: Path, *, security_required: bool = False) -> dict:
+    def _run_language_checks(self, root: Path) -> list[dict]:
+        """Run only installed, statically discovered language validators."""
+        checks = []
+        for item in discover_language_commands(root):
+            kind = item["kind"]
+            command = item["command"]
+            working_directory = item.get("working_directory", "")
+            command_root = (root / working_directory).resolve() if working_directory else root
+            try:
+                command_root.relative_to(root.resolve())
+            except ValueError:
+                continue
+            result = run_command(
+                command_root, command,
+                timeout=self.settings.command_timeout_seconds,
+                max_output_chars=self.settings.max_command_output_chars,
+            )
+            parsed = parse_test_result(
+                kind, result.stdout, result.stderr, result.returncode, result.timed_out
+            )
+            checks.append({
+                **format_for_model(parsed),
+                "kind": f"{item['language']}_{kind}",
+                "language": item["language"],
+                "command": command,
+                "working_directory": working_directory or ".",
+            })
+        return checks
+
+    def verify(self, root: Path, *, security_required: bool = False, changed_paths: list[str] | None = None) -> dict:
         checks = [self._run_check(root, kind) for kind in CHECK_KINDS]
         if security_required:
             checks += [self._run_check(root, "security"),
                        self._run_check(root, "dependency_audit")]
+        checks.extend(self._run_language_checks(root))
         summary = summarize_check_results(checks)
         result = {
             "verified": summary["verified"],
@@ -158,6 +194,32 @@ class AgentExecutor:
             "checks": summary["checks"],
             "git": None,
         }
+        if changed_paths:
+            post_edit = validate_changed_files(root, changed_paths)
+            result["post_edit_validation"] = post_edit
+            failed = post_edit["summary"]["failed"]
+            available = post_edit["available"]
+            result["checks"].append({
+                "kind": "post_edit_syntax",
+                "available": available,
+                "passed": failed == 0 if available else None,
+                "status": "failed" if failed else "passed" if available else "skipped",
+                "summary": (
+                    f"{post_edit['summary']['passed']} passed; "
+                    f"{failed} failed; {post_edit['summary']['skipped']} skipped"
+                ),
+                "files": post_edit["files"],
+            })
+            if available:
+                result["summary"]["total"] += 1
+                result["summary"]["available"] += 1
+                if failed:
+                    result["summary"]["failed"] += 1
+                    result["summary"]["verified"] = False
+                    result["verified"] = False
+                else:
+                    result["summary"]["passed"] += 1
+
         profile = detect_project(root)
         if profile.kind in {"web", "static-html"}:
             project_qa = ProjectQAEngine(root).run_static()
@@ -516,6 +578,83 @@ class AgentExecutor:
         )
         return any(re.search(pattern, command, re.IGNORECASE) for pattern in patterns)
 
+    @staticmethod
+    def _plan_mutation_scope_violations(root: Path, action, plan: ExecutionPlan) -> list[str]:
+        """Return file mutation targets not explicitly covered by the approved plan."""
+        file_mutations = {"write_file", "append_file", "replace_in_file", "apply_patch", "create_directory"}
+        if action.tool not in file_mutations:
+            return []
+        report = plan.impact_analysis or {}
+        approved = report.get("planned_paths", [])
+        if not isinstance(approved, list) or not approved:
+            return [
+                action.arguments.get("path", "<patch sem escopo explícito>")
+                if action.tool != "apply_patch" else "<patch sem escopo explícito>"
+            ]
+
+        fs = ProjectFilesystem(root)
+        approved_paths: set[str] = set()
+        for raw in approved:
+            if not isinstance(raw, str):
+                continue
+            try:
+                approved_paths.add(fs.safe_path(raw).relative_to(fs.root).as_posix())
+            except (OSError, ValueError):
+                continue
+
+        if action.tool == "apply_patch":
+            try:
+                raw_targets = AgentExecutor._patch_paths(action.arguments.get("patch", ""))
+            except ValueError:
+                return ["<patch sem caminhos válidos>"]
+        else:
+            raw_targets = [action.arguments.get("path", "")]
+
+        violations: list[str] = []
+        for raw in raw_targets:
+            try:
+                normalized = fs.safe_path(raw).relative_to(fs.root).as_posix()
+            except (OSError, ValueError):
+                violations.append(str(raw))
+                continue
+            is_approved_directory = (
+                action.tool == "create_directory"
+                and any(path.startswith(normalized.rstrip("/") + "/") for path in approved_paths)
+            )
+            if normalized not in approved_paths and not is_approved_directory and normalized not in violations:
+                violations.append(normalized)
+        return violations
+
+    def _analyze_impact_for_action(self, root: Path, action) -> dict | None:
+        """Collect pre-edit dependency evidence for explicit file mutations."""
+        if action.tool not in {"write_file", "append_file", "replace_in_file", "apply_patch"}:
+            return None
+        try:
+            if action.tool == "apply_patch":
+                paths = self._patch_paths(action.arguments["patch"])
+            else:
+                paths = [action.arguments["path"]]
+            if not paths:
+                return None
+            return analyze_project_impact(root, paths)
+        except Exception as exc:
+            # Impact analysis is advisory. A malformed/incomplete report must
+            # never silently grant permissions or prevent an approved edit.
+            return {
+                "available": False,
+                "complete": False,
+                "read_only": True,
+                "executed_project_code": False,
+                "changed_files": [],
+                "impacted_files": [],
+                "summary": {"direct": 0, "transitive": 0, "total": 0, "diagnostics": 1},
+                "diagnostics": [{
+                    "reason": "analysis_failed",
+                    "error_type": type(exc).__name__,
+                }],
+                "limitations": ["Impact analysis failed; the authorized mutation was not blocked."],
+            }
+
     def _execute_tool(self, root: Path, action, scope: tuple[str, ...] | None, state: TaskState | None = None, subtask_id: str | None = None) -> str:
         args = action.arguments
         fs = ProjectFilesystem(root)
@@ -803,6 +942,27 @@ class AgentExecutor:
         persistence_callback: Callable[[TaskState, ExecutionPlan], None] | None = None,
         resume_step: int = 1,
     ) -> TaskState:
+        # Persisted plans created before explicit file-scope metadata are
+        # re-evaluated from their approved text; missing/unsafe targets remain
+        # fail-closed at the mutation boundary.
+        if not isinstance(plan.impact_analysis, dict) or "planned_paths" not in plan.impact_analysis:
+            try:
+                plan = replace(plan, impact_analysis=analyze_plan_impact(root, plan))
+            except Exception as exc:
+                plan = replace(plan, impact_analysis={
+                    "available": False,
+                    "complete": False,
+                    "planned_paths": [],
+                    "proposed_files": [],
+                    "impacted_files": [],
+                    "diagnostics": [{"reason": type(exc).__name__}],
+                    "approval_scope_expanded": False,
+                })
+            state.record(
+                "plan_file_scope_initialized",
+                "Explicit file mutation scope was derived from the approved plan before execution.",
+                planned_paths=(plan.impact_analysis or {}).get("planned_paths", []),
+            )
         tracker = PlanTracker.resume_from(plan, resume_step)
 
         def active_step_number() -> int | None:
@@ -1090,6 +1250,13 @@ class AgentExecutor:
                     continue
                 try:
                     proposed = parse_plan(json.dumps(action.arguments["plan"], ensure_ascii=False))
+                    proposed_impact = analyze_plan_impact(root, proposed)
+                    proposed = replace(proposed, impact_analysis=proposed_impact or {
+                        "available": False, "complete": False, "planned_paths": [],
+                        "proposed_files": [], "impacted_files": [],
+                        "diagnostics": [{"reason": "no_safe_plan_paths"}],
+                        "approval_scope_expanded": False,
+                    })
                     required = assess_security(task).level
                     if RISK_RANK[proposed.security_level] < RISK_RANK[required]:
                         raise PlanError("replacement plan security level cannot be lower than task-required level")
@@ -1372,7 +1539,24 @@ class AgentExecutor:
 
                 security_required = plan.security_level in {"sensitive", "high_risk"}
                 state.transition(TaskStatus.VERIFYING, reason="Completion verification started.")
-                verification = self.verify(root, security_required=security_required)
+                latest_changed: dict[str, str] = {}
+                for event in state.events:
+                    if event.event_type != "file_change":
+                        continue
+                    for item in event.data.get("files", event.data.get("changes", [])):
+                        if isinstance(item, dict) and isinstance(item.get("path"), str):
+                            latest_changed[item["path"]] = item.get("change_kind", "modified")
+                changed_paths = sorted(
+                    path for path, kind in latest_changed.items()
+                    if kind != "deleted"
+                )
+                verification = self.verify(
+                    root, security_required=security_required,
+                    changed_paths=changed_paths,
+                )
+                verification["quality_intelligence"] = assess_validation_quality(
+                    state.events, verification
+                )
                 state.record("verification", "Completion verification executed.", verification=verification)
                 if not verification["verified"]:
                     verification_repair_mode = True
@@ -1549,6 +1733,51 @@ class AgentExecutor:
                 ]
                 continue
 
+            scope_violations = self._plan_mutation_scope_violations(root, action, plan)
+            if scope_violations:
+                state.record(
+                    "plan_scope_expansion_required",
+                    "File mutation blocked because its target is not covered by the currently approved plan.",
+                    tool=action.tool,
+                    requested_paths=scope_violations[:20],
+                    approved_paths=(plan.impact_analysis or {}).get("planned_paths", [])[:20],
+                    approval_required=True,
+                )
+                messages += [
+                    {"role": "assistant", "content": response.content},
+                    {"role": "user", "content": json.dumps({
+                        "error": "plan_scope_expansion_required",
+                        "blocked_paths": scope_violations,
+                        "approved_paths": (plan.impact_analysis or {}).get("planned_paths", []),
+                        "instruction": (
+                            "Do not retry this mutation. The target is outside the explicitly approved file scope. "
+                            "Prepare a complete revised execution plan that names every intended file path in its summary "
+                            "or steps, then call request_plan_change. The revised plan will be shown to the user and "
+                            "requires a fresh explicit approval. Never add dependent files automatically."
+                        ),
+                    }, ensure_ascii=False)},
+                ]
+                continue
+
+            impact_analysis_report = self._analyze_impact_for_action(root, action)
+            if impact_analysis_report is not None:
+                report_for_state = dict(impact_analysis_report)
+                for field in ("impacted_files", "diagnostics", "changed_files", "analyzed_changed_files"):
+                    values = impact_analysis_report.get(field, [])
+                    if isinstance(values, list):
+                        report_for_state[field] = values[:100]
+                        report_for_state[f"{field}_truncated"] = len(values) > 100
+                # Keep both the journal and model context bounded; retain exact
+                # aggregate counts and explicit truncation metadata.
+                impact_analysis_report = report_for_state
+                state.record(
+                    "impact_analysis",
+                    "Static dependency impact was analyzed before the file mutation.",
+                    tool=action.tool,
+                    plan_step=action.plan_step,
+                    report=report_for_state,
+                )
+
             safe_action_details = {
                 key: action.arguments[key]
                 for key in ("path", "branch", "base", "remote", "number", "title", "kind", "message", "paths", "prune", "set_upstream", "draft", "method")
@@ -1559,7 +1788,19 @@ class AgentExecutor:
             state.record("tool_started", f"Starting {action.tool}.", tool=action.tool,
                          plan_step=action.plan_step, details=safe_action_details)
             try:
-                result = self._execute_tool(root, action, allowed_scope, state, (context or {}).get("subtask", {}).get("id"))
+                execution_scope = allowed_scope
+                if action.tool == "run_command":
+                    approved_paths = (plan.impact_analysis or {}).get("planned_paths", [])
+                    approved_paths = [
+                        path for path in approved_paths
+                        if isinstance(path, str)
+                        and (allowed_scope is None or self._scope_allows(root, path, allowed_scope))
+                    ]
+                    # An explicit sentinel makes run_command's workspace snapshot
+                    # reject and roll back every tracked mutation when the plan
+                    # contains no writable file targets.
+                    execution_scope = tuple(approved_paths) or ("__no_file_mutations_allowed__",)
+                result = self._execute_tool(root, action, execution_scope, state, (context or {}).get("subtask", {}).get("id"))
                 if action.tool in investigation_tools:
                     state.record("investigation_action", "Read-only investigation action recorded.",
                                  tool=action.tool, key=investigation_key,
@@ -1608,6 +1849,7 @@ class AgentExecutor:
                                      "number": tracker.current_step,
                                      "description": active_step_description(),
                                  },
+                                 "impact_analysis": impact_analysis_report,
                                  "instruction": next_instruction,
                              }, ensure_ascii=False)}]
             except Exception as exc:
