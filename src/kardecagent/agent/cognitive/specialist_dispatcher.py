@@ -118,6 +118,8 @@ class SpecialistDispatcher:
             )
             if profile is None:
                 reason = "admitted_specialist_has_no_registered_model_profile"
+            elif profile.provider.strip().casefold() != "ollama":
+                reason = "specialist_provider_is_not_supported_by_ollama_lifecycle"
             elif profile.model_id == self._lifecycle.brain_model:
                 reason = "specialist_model_cannot_alias_the_persistent_brain"
             else:
@@ -138,8 +140,15 @@ class SpecialistDispatcher:
                     status = "reported"
         finally:
             if model_loaded and model_id is not None:
-                residency.append(self._lifecycle.unload(model_id))
+                unload_result = self._lifecycle.unload(model_id)
+                residency.append(unload_result)
+                if not unload_result.success:
+                    status = "reported_cleanup_warning" if status == "reported" else status
+                    reason = "specialist_model_unload_failed"
             lease_released = self._leases.release(lease)
+            if not lease_released:
+                status = "reported_cleanup_warning" if status == "reported" else status
+                reason = "specialist_admission_lease_release_failed"
 
         return SpecialistDispatchResult(
             status, reason, acquired.selection, dispatch_message, report_message,
