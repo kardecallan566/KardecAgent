@@ -2,6 +2,7 @@ from .cleaner import extract_json_payload, strip_thinking
 from .client import LLMResponse, LocalLLMClient
 from .ollama import OllamaClient, OllamaResponse
 from .model_capabilities import ModelCapabilityProfile
+from .hardware import GPUDevice, HardwareSnapshot, ModelFitEstimate, detect_hardware, estimate_model_fit
 from .evaluation import (
     CapabilityObservation,
     ModelEvaluationProfile,
@@ -29,6 +30,11 @@ __all__ = [
     "OllamaClient",
     "OllamaResponse",
     "ModelCapabilityProfile",
+    "GPUDevice",
+    "HardwareSnapshot",
+    "ModelFitEstimate",
+    "detect_hardware",
+    "estimate_model_fit",
     "CapabilityObservation",
     "ModelEvaluationProfile",
     "ModelRecommendation",
