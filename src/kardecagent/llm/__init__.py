@@ -2,6 +2,13 @@ from .cleaner import extract_json_payload, strip_thinking
 from .client import LLMResponse, LocalLLMClient
 from .ollama import OllamaClient, OllamaResponse
 from .model_capabilities import ModelCapabilityProfile
+from .hardware import (
+    GPUDevice,
+    HardwareSnapshot,
+    ModelFitEstimate,
+    detect_hardware,
+    estimate_model_fit,
+)
 from .model_registry import CapabilityAssessment, ModelCapabilityRegistry, ModelRequirements
 from .provider_contract import (
     ProviderContractError,
@@ -42,6 +49,11 @@ __all__ = [
     "OllamaClient",
     "OllamaResponse",
     "ModelCapabilityProfile",
+    "GPUDevice",
+    "HardwareSnapshot",
+    "ModelFitEstimate",
+    "detect_hardware",
+    "estimate_model_fit",
     "CapabilityAssessment",
     "ModelCapabilityRegistry",
     "ModelRequirements",
