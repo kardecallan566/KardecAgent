@@ -82,11 +82,23 @@ def test_lifecycle_never_unloads_persistent_brain(monkeypatch):
     assert result.detail == "persistent_brain_model_cannot_be_unloaded"
 
 
-def test_lifecycle_protects_brain_from_load_side_effects(monkeypatch):
+def test_lifecycle_keeps_brain_resident_indefinitely(monkeypatch):
+    calls = []
+
+    class Response:
+        def raise_for_status(self): pass
+        def json(self): return {"done": True}
+
+    def fake_post(url, *, json, timeout):
+        calls.append((url, json, timeout))
+        return Response()
+
+    monkeypatch.setattr("kardecagent.llm.model_lifecycle.httpx.post", fake_post)
     manager = OllamaModelLifecycleManager(brain_model="qwen3.5:4b")
     result = manager.load("qwen3.5:4b")
     assert result.success
-    assert result.detail == "persistent_brain_model_protected"
+    assert result.operation == "retain_brain"
+    assert calls[0][1]["keep_alive"] == -1
 
 
 def test_lifecycle_load_and_unload_payloads(monkeypatch):
