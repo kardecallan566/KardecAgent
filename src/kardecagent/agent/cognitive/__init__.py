@@ -1,5 +1,8 @@
 """Cognitive Core contracts and stable public interfaces."""
 
+from .persistence import CognitiveSnapshotError, CognitiveSnapshotStore
+from .persistence_adapter import CognitivePersistenceAdapter
+
 from .contracts import (
     CONTRACT_VERSION,
     ContractError,
@@ -26,6 +29,9 @@ __all__ = [
     "KIPMessageType",
     "ResourceBudget",
     "TaskAggregate",
+    "CognitiveSnapshotError",
+    "CognitiveSnapshotStore",
+    "CognitivePersistenceAdapter",
     "CognitiveSnapshotError",
     "CognitiveSnapshotStore",
 ]
