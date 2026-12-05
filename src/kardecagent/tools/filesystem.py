@@ -3,7 +3,10 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
+import uuid
 from pathlib import Path
+
+from .transaction_journal import FileTransactionJournal
 
 
 _UNSET = object()
@@ -19,6 +22,7 @@ class ProjectFilesystem:
 
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
+        self.recovery_conflicts = FileTransactionJournal(self.root).recover_pending()
 
     def safe_path(self, relative_path: str) -> Path:
         if not isinstance(relative_path, str) or not relative_path or chr(0) in relative_path:
@@ -135,6 +139,149 @@ class ProjectFilesystem:
         if not path.is_dir():
             raise IOError(f"directory verification failed for {relative_path}")
         return created
+
+    def write_files_transaction(self, changes: list[dict]) -> dict:
+        """Commit coordinated replacements with crash-recoverable rollback.
+
+        A durable prepared journal containing original and replacement bytes
+        is fsynced before any destination is replaced. Startup recovery rolls
+        back interrupted commits without overwriting unrelated external edits.
+        """
+        if not isinstance(changes, list) or not changes:
+            raise ValueError("transaction requires at least one file change")
+        prepared = []
+        seen = set()
+        for change in changes:
+            if not isinstance(change, dict) or set(change) != {"path", "content", "expected_sha256"}:
+                raise ValueError("transaction change has an invalid shape")
+            relative = change["path"]
+            content = change["content"]
+            expected = change["expected_sha256"]
+            if (
+                not isinstance(relative, str) or not relative
+                or not isinstance(content, str)
+                or not isinstance(expected, str)
+                or len(expected) != 64
+                or any(char not in "0123456789abcdef" for char in expected)
+            ):
+                raise ValueError("transaction change contains invalid values")
+            path = self.safe_path(relative)
+            key = path.as_posix()
+            if key in seen:
+                raise ValueError("transaction contains duplicate file paths")
+            seen.add(key)
+            if not path.is_file():
+                raise FileNotFoundError(relative)
+            original = path.read_bytes()
+            if self._digest(original) != expected:
+                raise RuntimeError(f"file changed concurrently before transaction: {relative}")
+            original.decode("utf-8")
+            encoded = content.encode("utf-8")
+            temporary = path.parent / (
+                f".{path.name}.{uuid.uuid4().hex}.kardecagent-tmp"
+            )
+            prepared.append({
+                "relative": relative,
+                "path": path,
+                "original": original,
+                "expected_sha256": expected,
+                "encoded": encoded,
+                "mode": path.stat().st_mode,
+                "temporary": temporary,
+            })
+
+        journal = FileTransactionJournal(self.root)
+        transaction_id = None
+        try:
+            # Persist the rollback material and deterministic staging paths
+            # before creating or replacing any workspace destination.
+            transaction_id = journal.prepare([
+                {
+                    "path": item["path"],
+                    "temporary": item["temporary"],
+                    "original": item["original"],
+                    "replacement": item["encoded"],
+                    "mode": item["mode"],
+                }
+                for item in prepared
+            ])
+
+            for item in prepared:
+                with item["temporary"].open("xb") as stream:
+                    stream.write(item["encoded"])
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.chmod(item["temporary"], item["mode"])
+
+            # Recheck every source before the first replacement and again
+            # immediately before each replacement to preserve concurrent edits.
+            for item in prepared:
+                if (
+                    not item["path"].is_file()
+                    or self._digest(item["path"].read_bytes()) != item["expected_sha256"]
+                ):
+                    raise RuntimeError(
+                        f"file changed concurrently before transaction commit: {item['relative']}"
+                    )
+
+            for item in prepared:
+                if (
+                    not item["path"].is_file()
+                    or self._digest(item["path"].read_bytes()) != item["expected_sha256"]
+                ):
+                    raise RuntimeError(
+                        f"file changed concurrently during transaction: {item['relative']}"
+                    )
+                os.replace(item["temporary"], item["path"])
+                self._fsync_parent(item["path"].parent)
+
+            for item in prepared:
+                if item["path"].read_bytes() != item["encoded"]:
+                    raise IOError(
+                        f"transaction read-back verification failed for {item['relative']}"
+                    )
+
+            # If the process stops after this durable marker, startup recovery
+            # only removes the journal; it never rolls back committed content.
+            journal.finish(transaction_id)
+            return {
+                "committed": True,
+                "transaction_id": transaction_id,
+                "changed_paths": [item["relative"] for item in prepared],
+                "file_count": len(prepared),
+                "sha256": {
+                    item["relative"]: self._digest(item["encoded"])
+                    for item in prepared
+                },
+            }
+        except Exception as exc:
+            if transaction_id is not None:
+                try:
+                    journal.rollback(transaction_id)
+                except Exception as rollback_exc:
+                    raise RuntimeError(
+                        f"file transaction failed ({exc}); durable recovery is pending: {rollback_exc}"
+                    ) from exc
+            raise
+        finally:
+            for item in prepared:
+                try:
+                    item["temporary"].unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    @staticmethod
+    def _fsync_parent(directory: Path) -> None:
+        if os.name == "nt":
+            return
+        try:
+            descriptor = os.open(directory, os.O_RDONLY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+        except OSError:
+            pass
 
     def append_file(self, relative_path: str, content: str, *, expected_sha256=_UNSET) -> None:
         if not isinstance(content, str):
