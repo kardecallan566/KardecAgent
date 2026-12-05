@@ -154,3 +154,27 @@ def test_ollama_client_reads_live_running_models_endpoint(monkeypatch):
     assert calls[0][1]["timeout"] == client.timeout
     assert snapshot.models[0].name == "qwen3.5:4b"
     assert snapshot.total_vram_bytes == 700
+
+
+def test_ollama_model_fit_estimate_uses_cached_show_architecture(monkeypatch):
+    from kardecagent.llm.hardware import GPUDevice, HardwareSnapshot
+    from kardecagent.llm.model_capabilities import ModelCapabilityProfile
+
+    client = OllamaClient(model="llama-test")
+    profile = ModelCapabilityProfile(
+        model="llama-test", parameter_billions=3.0, quantization="Q4_K_M"
+    )
+    monkeypatch.setattr(client, "get_model_capability_profile", lambda: profile)
+    client._model_metadata = {"model_info": _architecture()}
+    hardware = HardwareSnapshot(
+        cpu_model="test", logical_cores=8,
+        physical_memory_total_bytes=32_000_000_000,
+        physical_memory_available_bytes=24_000_000_000,
+        disk_free_bytes=None,
+        gpus=(GPUDevice("test", "NVIDIA", 8_000_000_000, 7_000_000_000),),
+    )
+
+    result = client.get_model_fit_estimate(hardware, context_tokens=4096)
+
+    assert result.estimated_kv_cache_bytes == 536870912
+    assert result.context_tokens == 4096
