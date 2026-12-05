@@ -15,7 +15,7 @@ from .admission_lease import (
 )
 from .contracts import ModelProfile, ResourceBudget
 from .kip_adapter import KIPSpecialistAdapter
-from .resource_admission import SpecialistResourceAdmission, SpecialistSelection
+from .resource_admission import SpecialistSelection
 from ..llm.model_lifecycle import ModelResidencyResult, OllamaModelLifecycleManager
 from ..specialist_handoff import SpecialistHandoff, SpecialistOutcome
 from .contracts import SpecialistProfile
@@ -45,7 +45,6 @@ class SpecialistDispatcher:
         *,
         lease_coordinator: SpecialistAdmissionLeaseCoordinator,
         lifecycle: OllamaModelLifecycleManager,
-        admission: SpecialistResourceAdmission | None = None,
         kip: type[KIPSpecialistAdapter] = KIPSpecialistAdapter,
     ) -> None:
         if not isinstance(lease_coordinator, SpecialistAdmissionLeaseCoordinator):
@@ -54,7 +53,6 @@ class SpecialistDispatcher:
             raise TypeError("lifecycle must be an OllamaModelLifecycleManager")
         self._leases = lease_coordinator
         self._lifecycle = lifecycle
-        self._admission = admission or SpecialistResourceAdmission()
         self._kip = kip
 
     def dispatch(
@@ -99,52 +97,48 @@ class SpecialistDispatcher:
 
         lease = acquired.lease
         residency: list[ModelResidencyResult] = []
-        model_loaded = False
         report_message = None
         outcome = None
         status = "fallback"
         reason: str | None = None
         lease_released = False
+        model_id: str | None = None
+        model_loaded = False
         try:
+            selected_profile = next(
+                (item for item in specialist_snapshot if item.specialist_id == lease.specialist_id),
+                None,
+            )
             profile = next(
                 (item for item in model_snapshot
-                 if item.profile_id == next(
-                     candidate.model_profile_id for candidate in specialist_snapshot
-                     if candidate.specialist_id == lease.specialist_id
-                 )),
+                 if selected_profile is not None
+                 and selected_profile.model_profile_id is not None
+                 and item.profile_id == selected_profile.model_profile_id),
                 None,
             )
             if profile is None:
                 reason = "admitted_specialist_has_no_registered_model_profile"
-                return SpecialistDispatchResult(
-                    status, reason, acquired.selection, dispatch_message, None, None,
-                    tuple(residency), False,
-                )
-            if profile.model_id == self._lifecycle.brain_model:
+            elif profile.model_id == self._lifecycle.brain_model:
                 reason = "specialist_model_cannot_alias_the_persistent_brain"
-                return SpecialistDispatchResult(
-                    status, reason, acquired.selection, dispatch_message, None, None,
-                    tuple(residency), False,
-                )
-            loaded = self._lifecycle.load(profile.model_id)
-            residency.append(loaded)
-            if not loaded.success:
-                reason = "specialist_model_load_failed"
-                return SpecialistDispatchResult(
-                    status, reason, acquired.selection, dispatch_message, None, None,
-                    tuple(residency), False,
-                )
-            model_loaded = True
-            outcome = execute_existing(handoff, dispatch_message)
-            if not isinstance(outcome, SpecialistOutcome):
-                raise TypeError("existing executor callback must return a SpecialistOutcome")
-            report_message = self._kip.report(handoff, outcome)
-            outcome = self._kip.read_report(handoff, report_message)
-            status = "reported"
-            reason = None
+            else:
+                model_id = profile.model_id
+                loaded = self._lifecycle.load(model_id)
+                residency.append(loaded)
+                if not loaded.success:
+                    reason = "specialist_model_load_failed"
+                else:
+                    model_loaded = True
+                    outcome = execute_existing(handoff, dispatch_message)
+                    if not isinstance(outcome, SpecialistOutcome):
+                        raise TypeError(
+                            "existing executor callback must return a SpecialistOutcome"
+                        )
+                    report_message = self._kip.report(handoff, outcome)
+                    outcome = self._kip.read_report(handoff, report_message)
+                    status = "reported"
         finally:
-            if model_loaded:
-                residency.append(self._lifecycle.unload(profile.model_id))
+            if model_loaded and model_id is not None:
+                residency.append(self._lifecycle.unload(model_id))
             lease_released = self._leases.release(lease)
 
         return SpecialistDispatchResult(
