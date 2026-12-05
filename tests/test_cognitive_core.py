@@ -101,6 +101,13 @@ def test_decision_engine_emits_finish_only_with_independent_evidence(tmp_path):
     assert verification["verified"] is True
 
 
+def test_decision_engine_can_request_bounded_decomposition(tmp_path):
+    state = TaskState("Implement a complex feature", str(tmp_path))
+    state.transition(TaskStatus.RUNNING)
+    decision, _ = DecisionEngine().decide(state, needs_decomposition=True)
+    assert decision.action is DecisionAction.DECOMPOSE
+
+
 def test_decision_engine_routes_failures_to_bounded_recovery(tmp_path):
     state = TaskState("Implement feature", str(tmp_path))
     state.transition(TaskStatus.RUNNING)
@@ -131,6 +138,7 @@ def test_cognitive_core_runs_through_single_legacy_adapter(tmp_path):
     assert len(runner.calls) == 1
     assert result.completed is True
     assert result.next_action is DecisionAction.FINISH
+    assert result.progress.status == "completed"
     assert result.aggregate.goal.goal == "Implement feature"
 
 
