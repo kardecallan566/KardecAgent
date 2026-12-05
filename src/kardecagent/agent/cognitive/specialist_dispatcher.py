@@ -16,7 +16,7 @@ from .admission_lease import (
 from .contracts import ModelProfile, ResourceBudget
 from .kip_adapter import KIPSpecialistAdapter
 from .resource_admission import SpecialistSelection
-from ..llm.model_lifecycle import ModelResidencyResult, OllamaModelLifecycleManager
+from kardecagent.llm.model_lifecycle import ModelResidencyResult, OllamaModelLifecycleManager
 from ..specialist_handoff import SpecialistHandoff, SpecialistOutcome
 from .contracts import SpecialistProfile
 
