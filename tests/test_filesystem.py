@@ -147,3 +147,120 @@ def test_replace_rejects_stale_read_without_losing_external_edit(tmp_path: Path)
             expected_sha256=expected,
         )
     assert fs.read_file("shared.txt") == "value = 1\n# user note\n"
+
+
+def test_write_files_transaction_commits_all_files_after_validation(tmp_path: Path):
+    import hashlib
+
+    fs = ProjectFilesystem(tmp_path)
+    fs.write_file("one.py", "value = 1\n")
+    fs.write_file("nested/two.py", "value = 2\n")
+    result = fs.write_files_transaction([
+        {
+            "path": "one.py", "content": "value = 10\n",
+            "expected_sha256": hashlib.sha256(b"value = 1\n").hexdigest(),
+        },
+        {
+            "path": "nested/two.py", "content": "value = 20\n",
+            "expected_sha256": hashlib.sha256(b"value = 2\n").hexdigest(),
+        },
+    ])
+
+    assert result["committed"] is True
+    assert result["file_count"] == 2
+    assert result["changed_paths"] == ["one.py", "nested/two.py"]
+    assert fs.read_file("one.py") == "value = 10\n"
+    assert fs.read_file("nested/two.py") == "value = 20\n"
+
+
+def test_write_files_transaction_validates_every_fingerprint_before_writing(tmp_path: Path):
+    import hashlib
+
+    fs = ProjectFilesystem(tmp_path)
+    fs.write_file("one.py", "value = 1\n")
+    fs.write_file("two.py", "value = 2\n")
+    (tmp_path / "two.py").write_text("user edit\n", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="changed concurrently"):
+        fs.write_files_transaction([
+            {
+                "path": "one.py", "content": "agent edit\n",
+                "expected_sha256": hashlib.sha256(b"value = 1\n").hexdigest(),
+            },
+            {
+                "path": "two.py", "content": "agent edit\n",
+                "expected_sha256": hashlib.sha256(b"value = 2\n").hexdigest(),
+            },
+        ])
+
+    assert fs.read_file("one.py") == "value = 1\n"
+    assert fs.read_file("two.py") == "user edit\n"
+
+
+def test_write_files_transaction_rejects_duplicate_paths_and_invalid_shapes(tmp_path: Path):
+    import hashlib
+
+    fs = ProjectFilesystem(tmp_path)
+    fs.write_file("one.py", "value = 1\n")
+    change = {
+        "path": "one.py", "content": "value = 2\n",
+        "expected_sha256": hashlib.sha256(b"value = 1\n").hexdigest(),
+    }
+    with pytest.raises(ValueError, match="duplicate"):
+        fs.write_files_transaction([change, change])
+    with pytest.raises(ValueError, match="invalid shape"):
+        fs.write_files_transaction([{"path": "one.py", "content": "x"}])
+    assert fs.read_file("one.py") == "value = 1\n"
+
+
+def test_write_files_transaction_rejects_path_escape_without_mutation(tmp_path: Path):
+    import hashlib
+
+    fs = ProjectFilesystem(tmp_path)
+    fs.write_file("one.py", "value = 1\n")
+    with pytest.raises(ValueError, match="escapes"):
+        fs.write_files_transaction([
+            {
+                "path": "one.py", "content": "value = 2\n",
+                "expected_sha256": hashlib.sha256(b"value = 1\n").hexdigest(),
+            },
+            {
+                "path": "../outside.py", "content": "unsafe",
+                "expected_sha256": "0" * 64,
+            },
+        ])
+    assert fs.read_file("one.py") == "value = 1\n"
+
+
+def test_write_files_transaction_rolls_back_prior_replacements_on_commit_failure(tmp_path: Path, monkeypatch):
+    import hashlib
+    import kardecagent.tools.filesystem as filesystem_module
+
+    fs = ProjectFilesystem(tmp_path)
+    fs.write_file("one.py", "one = 1\n")
+    fs.write_file("two.py", "two = 2\n")
+    original_replace = filesystem_module.os.replace
+    calls = {"count": 0}
+
+    def fail_second_replace(source, destination):
+        calls["count"] += 1
+        if calls["count"] == 2:
+            raise OSError("simulated second-file commit failure")
+        return original_replace(source, destination)
+
+    monkeypatch.setattr(filesystem_module.os, "replace", fail_second_replace)
+    with pytest.raises(OSError, match="simulated"):
+        fs.write_files_transaction([
+            {
+                "path": "one.py", "content": "one = 10\n",
+                "expected_sha256": hashlib.sha256(b"one = 1\n").hexdigest(),
+            },
+            {
+                "path": "two.py", "content": "two = 20\n",
+                "expected_sha256": hashlib.sha256(b"two = 2\n").hexdigest(),
+            },
+        ])
+
+    assert fs.read_file("one.py") == "one = 1\n"
+    assert fs.read_file("two.py") == "two = 2\n"
+    assert not list(tmp_path.rglob("*.kardecagent-tmp"))
