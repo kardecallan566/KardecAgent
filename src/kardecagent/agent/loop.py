@@ -1675,6 +1675,144 @@ class AgentLoop:
         store.save(result, plan=plan, approved=True)
         return result
 
+    def execute_specialist_handoff(
+        self,
+        project_root: Path,
+        parent_plan: ExecutionPlan,
+        parent_state: TaskState,
+        handoff,
+        *,
+        max_iterations: int = 12,
+        approval_callback=None,
+        high_risk_approval_callback=None,
+        persistence_callback=None,
+    ):
+        """Run an admitted specialist handoff through this AgentLoop's existing executor.
+
+        The dispatcher owns model admission and residency. This method owns no
+        second executor: it derives a bounded child plan and delegates to
+        execute_approved_plan(), preserving the existing tool and scope guards.
+        """
+        from .specialist_handoff import SpecialistHandoff, SpecialistOutcome
+
+        if not isinstance(handoff, SpecialistHandoff):
+            raise TypeError("handoff must be a SpecialistHandoff")
+        if not isinstance(parent_plan, ExecutionPlan):
+            raise TypeError("parent_plan must be an ExecutionPlan")
+        if not isinstance(parent_state, TaskState):
+            raise TypeError("parent_state must be a TaskState")
+        if type(max_iterations) is not int or max_iterations < 1:
+            raise ValueError("max_iterations must be a positive integer")
+        root = Path(project_root).resolve()
+        if Path(parent_state.project_root).resolve() != root:
+            raise ValueError("specialist handoff project root does not match the parent task")
+        if handoff.parent_task != parent_state.task:
+            raise ValueError("specialist handoff parent task identity does not match")
+        if parent_state.status not in {TaskStatus.RUNNING, TaskStatus.RESUMING}:
+            raise ValueError("specialist handoff requires an active approved parent task")
+
+        selected_steps = []
+        for step_number in handoff.approved_plan_steps:
+            if type(step_number) is not int or step_number < 1 or step_number > len(parent_plan.steps):
+                raise ValueError("handoff references a step outside the approved parent plan")
+            selected_steps.append(parent_plan.steps[step_number - 1])
+        if not selected_steps:
+            raise ValueError("specialist handoff must include approved parent plan steps")
+
+        child_plan = ExecutionPlan(
+            summary=f"Specialist subtask: {handoff.objective}",
+            steps=selected_steps,
+            validation=list(parent_plan.validation),
+            risks=list(parent_plan.risks),
+            completion_criteria=list(parent_plan.completion_criteria),
+            security_level=parent_plan.security_level,
+            security_requirements=list(parent_plan.security_requirements),
+        )
+        child_state = TaskState(handoff.objective, str(root))
+        child_state.transition(
+            TaskStatus.RUNNING,
+            reason="Admitted specialist execution started through the existing AgentLoop.",
+            subtask_id=handoff.subtask_id,
+            handoff_id=handoff.handoff_id,
+        )
+        parent_state.record(
+            "specialist_subtask_started",
+            "Specialist handoff entered the existing approved-plan executor.",
+            subtask_id=handoff.subtask_id,
+            handoff_id=handoff.handoff_id,
+            role=handoff.role,
+            approved_plan_steps=list(handoff.approved_plan_steps),
+            allowed_paths=list(handoff.allowed_paths),
+            executor="AgentLoop.execute_approved_plan",
+        )
+
+        child_state = self.execute_approved_plan(
+            root,
+            handoff.objective,
+            child_plan,
+            child_state,
+            context={
+                "subtask": handoff.as_dict(),
+                "parent_task": handoff.parent_task,
+                "subtask_id": handoff.subtask_id,
+                "specialist_role": handoff.role,
+            },
+            allowed_scope=handoff.allowed_paths,
+            max_iterations=min(max_iterations, self.settings.max_iterations),
+            allow_plan_changes=False,
+            approval_callback=approval_callback,
+            high_risk_approval_callback=high_risk_approval_callback,
+            persistence_callback=persistence_callback,
+            resume_step=1,
+        )
+
+        evidence = []
+        summary = f"Specialist execution ended with status {child_state.status.value}."
+        for event in child_state.events:
+            if event.event_type == "completed":
+                summary = event.message
+                criteria = event.data.get("criteria_evidence", [])
+                if isinstance(criteria, (list, tuple)):
+                    evidence.extend(
+                        str(item).strip() for item in criteria
+                        if isinstance(item, str) and item.strip()
+                    )
+            elif event.event_type == "verification":
+                verification = event.data.get("verification", {})
+                if isinstance(verification, dict) and verification.get("verified") is True:
+                    evidence.append("Parent-independent subtask verification passed.")
+            elif event.event_type == "file_change":
+                for item in event.data.get("files", []):
+                    if isinstance(item, dict) and isinstance(item.get("path"), str):
+                        evidence.append(f"Changed file recorded: {item['path']}")
+
+        terminal_status = child_state.status.value
+        if terminal_status == TaskStatus.COMPLETED.value and evidence:
+            report_status = "completed"
+        elif terminal_status in {TaskStatus.FAILED.value, TaskStatus.MAX_ITERATIONS.value}:
+            report_status = "failed"
+        else:
+            report_status = "blocked"
+        if terminal_status == TaskStatus.COMPLETED.value and not evidence:
+            summary = "Subtask reached a completed state but did not produce reportable evidence."
+        outcome = SpecialistOutcome.validate(
+            handoff,
+            subtask_id=handoff.subtask_id,
+            status=report_status,
+            summary=summary,
+            evidence=tuple(dict.fromkeys(evidence)),
+        )
+        parent_state.record(
+            "specialist_subtask_finished",
+            "Specialist execution returned a terminal result from the existing AgentLoop.",
+            subtask_id=handoff.subtask_id,
+            handoff_id=handoff.handoff_id,
+            status=outcome.status,
+            evidence=list(outcome.evidence),
+            child_event_count=len(child_state.events),
+        )
+        return outcome
+
     def resume(self, project_root: Path, task: str, *, event_callback=None,
                model_switch_approval_callback=None, specialist_reassignment: dict | None = None) -> TaskState:
         """Resume an approved persisted task without creating a new plan or approval gate."""

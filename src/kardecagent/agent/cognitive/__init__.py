@@ -22,6 +22,9 @@ from .admission_lease import (
     SpecialistAdmissionLease,
     SpecialistAdmissionLeaseCoordinator,
 )
+from .kip_adapter import KIPAdapterError, KIPSpecialistAdapter
+from .coordinator import CognitiveCoordinationResult, CognitiveCoordinator
+from .specialist_dispatcher import SpecialistDispatcher, SpecialistDispatchResult
 from .resource_admission import (
     SpecialistCandidateAssessment,
     SpecialistResourceAdmission,
@@ -50,4 +53,10 @@ __all__ = [
     "AdmissionLeaseResult",
     "SpecialistAdmissionLease",
     "SpecialistAdmissionLeaseCoordinator",
+    "KIPAdapterError",
+    "KIPSpecialistAdapter",
+    "SpecialistDispatcher",
+    "SpecialistDispatchResult",
+    "CognitiveCoordinationResult",
+    "CognitiveCoordinator",
 ]
