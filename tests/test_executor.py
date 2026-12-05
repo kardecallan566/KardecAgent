@@ -976,3 +976,27 @@ def test_bound_messages_preserves_compacted_evidence_summary_as_canonical(tmp_pa
     assert summary["kardecagent_context_source"] == "execution_evidence"
     assert "recent_evidence" in summary["content"]
     assert "kardecagent_ephemeral" not in summary
+
+
+def test_executor_stops_before_third_identical_tool_failure(tmp_path: Path):
+    action = '{"tool":"read_file","arguments":{"path":"missing.py"},"plan_step":1}'
+    llm = FakeLLM([action, action, action])
+    loop = AgentLoop(llm, Settings(max_iterations=3))
+    plan = ExecutionPlan(
+        "Inspect missing file",
+        ["Read missing.py and report its contents"],
+        [],
+        [],
+        ["The file inspection result was reported"],
+    )
+
+    result = loop.execute_approved_plan(
+        tmp_path, "Inspect missing.py", plan, make_state(tmp_path)
+    )
+
+    failures = [event for event in result.events if event.event_type == "tool_error"]
+    blocked = [event for event in result.events if event.event_type == "tool_retry_blocked"]
+    assert result.status is TaskStatus.FAILED
+    assert len(failures) == 2
+    assert len(blocked) == 1
+    assert blocked[0].data["failed_attempts"] == 2

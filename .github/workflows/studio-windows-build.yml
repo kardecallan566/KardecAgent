@@ -3,8 +3,6 @@ name: Studio Windows build
 on:
   workflow_dispatch:
   pull_request:
-    branches:
-      - main
     paths:
       - "frontend/**"
       - "src/**"
@@ -16,8 +14,6 @@ on:
   push:
     branches:
       - main
-      - "feat/**"
-      - "fix/**"
     tags:
       - "studio-v*"
     paths:
