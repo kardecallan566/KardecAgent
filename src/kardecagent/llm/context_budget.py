@@ -54,9 +54,11 @@ class ContextBudgetManager:
     def estimate_tokens(text: str) -> int:
         if not text:
             return 0
-        # UTF-8 byte length is a deliberately high fallback bound when tokenizer
-        # identity is unknown; it is still labelled estimated, never exact.
-        return max(1, len(text.encode("utf-8")))
+        # A byte-for-token estimate wastes most of a small model's prompt budget,
+        # especially for Portuguese prose. 2.5 UTF-8 bytes/token is a conservative
+        # multilingual/code heuristic; it remains explicitly labelled estimated.
+        byte_length = len(text.encode("utf-8"))
+        return max(1, (byte_length * 2 + 4) // 5)
 
     def count_text(self, text: str) -> tuple[int, str]:
         if self.tokenizer is None:
@@ -159,13 +161,38 @@ class ContextBudgetManager:
         self._last_measurement = result
         return result
 
+    @staticmethod
+    def _text_count_representation(value: Any) -> str:
+        """Represent multimodal content without counting encoded binary payloads as prose."""
+        def sanitize(item: Any) -> Any:
+            if isinstance(item, list):
+                return [sanitize(part) for part in item]
+            if isinstance(item, Mapping):
+                kind = str(item.get("type", "")).casefold()
+                if kind in {"image", "image_url", "input_image"} or any(key in item for key in ("image", "images", "image_url")):
+                    return {"type": "image", "payload": "[image payload omitted from text estimate]"}
+                result = {}
+                for key, child in item.items():
+                    if key in {"data", "b64_json", "base64"} and isinstance(child, str) and len(child) > 256:
+                        result[key] = "[binary payload omitted from text estimate]"
+                    else:
+                        result[key] = sanitize(child)
+                return result
+            return item
+
+        if isinstance(value, str):
+            return value
+        try:
+            return json.dumps(sanitize(value), ensure_ascii=False, separators=(",", ":"), default=str)
+        except (TypeError, ValueError):
+            return str(sanitize(value))
+
     def count_messages(self, messages: Iterable[Mapping[str, Any]]) -> tuple[int, str]:
         total = 0
         kind = "exact" if self.tokenizer else "estimated"
         for message in messages:
             role = str(message.get("role", ""))
-            content = message.get("content", "")
-            text = content if isinstance(content, str) else repr(content)
+            text = self._text_count_representation(message.get("content", ""))
             count, item_kind = self.count_text(role + "\n" + text)
             total += count + 4
             if item_kind != "exact":
@@ -306,6 +333,92 @@ class ContextBudgetManager:
                 message["content"] = json.dumps(payload, ensure_ascii=False)
 
         return result, reports
+
+    def compact_optional_context(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        input_limit: int,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """Progressively compact nested optional context while preserving task contracts.
+
+        Also handles execution payloads nested under parent_context; source
+        trimming previously missed those fields entirely. The latest task,
+        approved plan, scope, system policy and tool evidence are preserved.
+        """
+        if isinstance(input_limit, bool) or not isinstance(input_limit, int) or input_limit < 0:
+            raise ValueError("input_limit must be a non-negative integer")
+        result = [dict(message) for message in messages]
+        removed: dict[str, int] = {}
+        list_sources = (
+            "conversation_history", "available_skills", "skill_prompt_sections",
+            "project_files", "project_symbols",
+        )
+
+        def compact(value: Any) -> bool:
+            changed = False
+            if isinstance(value, list):
+                for item in value:
+                    changed = compact(item) or changed
+                return changed
+            if not isinstance(value, dict):
+                return False
+            for key, child in list(value.items()):
+                if key in list_sources and isinstance(child, list) and len(child) > 1:
+                    value[key] = child[-1:] if key == "conversation_history" else child[:1]
+                    removed[key] = removed.get(key, 0) + len(child) - 1
+                    changed = True
+                elif key == "project_symbols" and isinstance(child, dict) and len(child) > 12:
+                    retained_keys = list(child)[:12]
+                    value[key] = {name: child[name] for name in retained_keys}
+                    removed[key] = removed.get(key, 0) + len(child) - len(retained_keys)
+                    changed = True
+                elif key == "active_editor" and isinstance(child, dict):
+                    for text_key in ("selection", "selected_text", "content", "text"):
+                        text_value = child.get(text_key)
+                        if isinstance(text_value, str) and len(text_value) > 1200:
+                            child[text_key] = text_value[:1200] + "\n[editor context compacted; read the file for remaining content]"
+                            removed["active_editor_chars"] = removed.get("active_editor_chars", 0) + len(text_value) - 1200
+                            changed = True
+                elif key in {"project_memory", "project_brief"} and isinstance(child, dict):
+                    for nested_key, nested_value in list(child.items()):
+                        if isinstance(nested_value, list) and len(nested_value) > 8:
+                            child[nested_key] = nested_value[:8]
+                            removed[key] = removed.get(key, 0) + len(nested_value) - 8
+                            changed = True
+                changed = compact(child) or changed
+            return changed
+
+        before, _ = self.count_messages(result)
+        passes = 0
+        while self.count_messages(result)[0] > input_limit and passes < 4:
+            changed = False
+            for message in result:
+                if message.get("role") != "user" or not isinstance(message.get("content"), str):
+                    continue
+                try:
+                    payload = json.loads(message["content"])
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(payload, dict):
+                    continue
+                local_changed = compact(payload)
+                if local_changed:
+                    message["content"] = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+                    changed = True
+                if self.count_messages(result)[0] <= input_limit:
+                    break
+            if not changed:
+                break
+            passes += 1
+
+        after, count_kind = self.count_messages(result)
+        return result, {
+            "before_tokens": before, "after_tokens": after,
+            "input_limit": input_limit, "overflow_tokens": max(0, after - input_limit),
+            "count_kind": count_kind, "passes": passes,
+            "removed": removed, "compacted": bool(removed),
+        }
 
     def trim_ephemeral(
         self,

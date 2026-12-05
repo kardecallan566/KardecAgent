@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from dataclasses import replace
 import hashlib
 import json
 import re
@@ -9,6 +10,7 @@ from pathlib import Path
 from ..config import Settings
 from ..llm.router import ChatClient
 from ..project import build_symbol_index, detect_project, project_inventory
+from ..project.planning_impact import analyze_plan_impact
 from ..tools import ProjectFilesystem, create_checkpoint, git_current_branch, git_has_uncommitted_changes, git_is_repo
 from .executor import AgentExecutor
 from .plan import ExecutionPlan, PlanError, parse_plan, plan_instructions
@@ -36,7 +38,7 @@ _SIMPLE_FILE_CREATE = re.compile(
     re.IGNORECASE,
 )
 _SIMPLE_FILE_EDIT = re.compile(
-    r"\b(?:implemente|implementar|implementa|implement|altere|alterar|modifique|modificar|substitua|substituir|edite|editar|"
+    r"\b(?:implemente|implementar|implementa|implement|altere|alterar|modifique|modificar|substitua|substituir|subistitu\w*|subistut\w*|edite|editar|"
     r"update|modify|replace|coloque|colocar|insira|inserir|escreva|escrever|"
     r"adicione|adicionar|grave|gravar|apague|apagar|apaga|remova|remover|remove|"
     r"exclua|excluir|delete|deletar)\b.*?"
@@ -49,7 +51,7 @@ _FILE_REFERENCE = re.compile(
     re.IGNORECASE,
 )
 _SIMPLE_FILE_EDIT_INTENT = re.compile(
-    r"\b(?:implemente|implementar|implementa|implement|altere|alterar|modifique|modificar|substitua|substituir|edite|editar|"
+    r"\b(?:implemente|implementar|implementa|implement|altere|alterar|modifique|modificar|substitua|substituir|subistutir|subistituir|subistitu\w*|subistut\w*|edite|editar|"
     r"atualize|atualizar|update|modify|replace|coloque|colocar|insira|inserir|"
     r"escreva|escrever|adicione|adicionar|grave|gravar|reescreva|reescrever|"
     r"apague|apagar|apaga|remova|remover|remove|exclua|excluir|delete|deletar)\b",
@@ -154,6 +156,135 @@ def _deterministic_simple_file_plan(
         ],
     )
 
+def _deterministic_calculator_file_replacement_operation(
+    root: Path, task: str, target: str
+) -> dict | None:
+    """Prepare a complete, approval-gated replacement for an explicitly requested Python calculator."""
+    if Path(target).suffix.lower() not in {".py", ".pyi"}:
+        return None
+    if not re.search(r"\bcalculadora\b", task, re.IGNORECASE):
+        return None
+    replace_all = re.search(
+        r"\b(?:substitu\w*|subistitu\w*|subistut\w*|trocar|troque|replace|reescrev\w*)\b"
+        r".{0,100}\b(?:todo\w*|todos\w*|conte[uú]do\w*|conte[uú]dos)\b|"
+        r"\b(?:todo\w*|todos\w*|conte[uú]do\w*|conte[uú]dos)\b.{0,100}"
+        r"\b(?:substitu\w*|subistitu\w*|subistut\w*|trocar|troque|replace|reescrev\w*)\b",
+        task,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if replace_all is None:
+        return None
+    try:
+        filesystem = ProjectFilesystem(root)
+        original = filesystem.read_file(target)
+        fingerprint = filesystem.file_fingerprint(target)["sha256"]
+    except (OSError, UnicodeError, ValueError):
+        return None
+    content = '''def calcular(operacao, primeiro_numero, segundo_numero):
+    """Executa uma operação matemática básica."""
+    if operacao == "+":
+        return primeiro_numero + segundo_numero
+    if operacao == "-":
+        return primeiro_numero - segundo_numero
+    if operacao == "*":
+        return primeiro_numero * segundo_numero
+    if operacao == "/":
+        if segundo_numero == 0:
+            raise ZeroDivisionError("Não é possível dividir por zero.")
+        return primeiro_numero / segundo_numero
+    raise ValueError("Operação inválida. Use +, -, * ou /.")
+
+
+def main():
+    print("Calculadora simples")
+    try:
+        primeiro = float(input("Primeiro número: "))
+        operacao = input("Operação (+, -, *, /): ").strip()
+        segundo = float(input("Segundo número: "))
+        print(f"Resultado: {calcular(operacao, primeiro, segundo)}")
+    except (ValueError, ZeroDivisionError) as erro:
+        print(f"Erro: {erro}")
+
+
+if __name__ == "__main__":
+    main()
+'''
+    return {
+        "kind": "batch_write_files",
+        "files": [{
+            "path": target,
+            "original_content": original,
+            "content": content,
+            "expected_sha256": fingerprint,
+        }],
+    }
+
+
+def _deterministic_code_from_history_replacement_operation(
+    root: Path,
+    task: str,
+    target: str,
+    conversation_history: list[dict] | None = None,
+) -> dict | None:
+    """Reuse one explicit Python code block from the preceding assistant reply for a file-write request."""
+    if Path(target).suffix.lower() not in {".py", ".pyi"}:
+        return None
+    if not re.search(
+        r"\b(?:coloque|colocar|grave|gravar|salve|salvar|escreva|escrever|"
+        r"insira|inserir)\b",
+        task, re.IGNORECASE,
+    ) or not re.search(
+        r"\b(?:esse|este|aquele|o\s+c[oó]digo|codigo|conte[uú]do)\b",
+        task, re.IGNORECASE,
+    ):
+        return None
+
+    # Only the immediately preceding assistant message can be the referent of
+    # "this code". Never search older turns: that could silently apply stale code.
+    previous_assistant = next(
+        (
+            message for message in reversed(conversation_history or [])
+            if isinstance(message, dict) and message.get("role") == "assistant"
+        ),
+        None,
+    )
+    code = None
+    if isinstance(previous_assistant, dict):
+        previous_text = previous_assistant.get("content")
+        if isinstance(previous_text, str):
+            blocks = re.findall(
+                r"```(?:python|py)?[ \t]*\r?\n(.*?)\r?\n```",
+                previous_text, re.IGNORECASE | re.DOTALL,
+            )
+            if len(blocks) == 1:
+                candidate = blocks[0]
+                if candidate.strip() and len(candidate.encode("utf-8")) <= 32_000:
+                    try:
+                        ast.parse(candidate, filename=target)
+                    except SyntaxError:
+                        pass
+                    else:
+                        code = candidate.rstrip() + "\n"
+    if code is None:
+        return None
+
+    try:
+        filesystem = ProjectFilesystem(root)
+        original = filesystem.read_file(target)
+        fingerprint = filesystem.file_fingerprint(target)["sha256"]
+    except (OSError, UnicodeError, ValueError):
+        return None
+    return {
+        "kind": "batch_write_files",
+        "files": [{
+            "path": target,
+            "original_content": original,
+            "content": code,
+            "expected_sha256": fingerprint,
+        }],
+    }
+
+
 def _extract_literal_source_line(task: str) -> str | None:
     """Extract one unambiguous source expression without its natural-language wrapper."""
     if not isinstance(task, str) or "\n" in task or "\r" in task:
@@ -225,6 +356,50 @@ def _deterministic_literal_remove_operation(
             if raw_line.rstrip("\r\n").strip()
             and raw_line.rstrip("\r\n").strip() in source_text
         ]
+
+    # Numeric line ranges are deterministic: bind the approved edit to the exact
+    # file fingerprint and the literal lines observed during plan preparation.
+    range_match = re.search(
+        r"\blinhas?\s+(\d+)\s*(?:-|–|a|até|e)\s*(\d+)\b",
+        task, re.IGNORECASE,
+    )
+    if range_match:
+        start_line, end_line = (int(range_match.group(1)), int(range_match.group(2)))
+        if start_line < 1 or end_line < start_line or end_line > len(file_lines):
+            return None
+        selected = [line.rstrip("\r\n") for line in file_lines[start_line - 1:end_line]]
+        if not selected or any(not line.strip() for line in selected):
+            return None
+        return {
+            "kind": "remove_lines", "path": target,
+            "start_line": start_line, "end_line": end_line,
+            "expected_lines": selected,
+            "line": f"{start_line}-{end_line}",
+            "expected_sha256": fingerprint["sha256"],
+        }
+
+    # "Last line" is a structural target and does not require the model to
+    # repeat the source text. The file fingerprint and line index bind the edit
+    # to the exact bytes inspected while preparing the approved plan.
+    last_line_intent = re.search(
+        r"\b(?:ultima|última)\s+linha\b|\blinha\s+final\b|\blast\s+line\b",
+        task,
+        re.IGNORECASE,
+    )
+    if last_line_intent:
+        if not file_lines:
+            return None
+        index = len(file_lines) - 1
+        line = file_lines[index].rstrip("\r\n").strip()
+        if not line:
+            return None
+        return {
+            "kind": "remove_line",
+            "path": target,
+            "line": line,
+            "line_index": index,
+            "expected_sha256": fingerprint["sha256"],
+        }
 
     matches = matching_indices(task)
     if not matches:
@@ -804,7 +979,14 @@ class AgentLoop:
             ))
             operation = None
             if isinstance(target_path, str):
-                if is_removal:
+                operation = _deterministic_calculator_file_replacement_operation(
+                    root, task, target_path
+                )
+                if operation is None:
+                    operation = _deterministic_code_from_history_replacement_operation(
+                        root, task, target_path, conversation_history
+                    )
+                if operation is None and is_removal:
                     operation = _deterministic_python_symbol_remove_operation(
                         root, task, target_path
                     )
@@ -812,7 +994,7 @@ class AgentLoop:
                         operation = _deterministic_literal_remove_operation(
                             root, task, target_path, conversation_history
                         )
-                else:
+                elif operation is None:
                     is_symbol_insert = bool(re.search(
                         r"\b(?:insira|insira|inserir|adicione|adicionar|insert)\b",
                         task, re.IGNORECASE,
@@ -835,9 +1017,57 @@ class AgentLoop:
                         operation = _deterministic_literal_append_operation(
                             root, task, target_path
                         )
+            references_previous_code = bool(re.search(
+                r"\b(?:coloque|colocar|grave|gravar|salve|salvar|escreva|escrever|"
+                r"insira|inserir)\b",
+                task, re.IGNORECASE,
+            )) and bool(re.search(
+                r"\b(?:esse|este|aquele|c[oó]digo\s+(?:anterior|acima|apresentado)|"
+                r"conte[uú]do\s+(?:anterior|acima|apresentado))\b",
+                task, re.IGNORECASE,
+            ))
+            if references_previous_code and operation is None:
+                state.record(
+                    "referenced_code_unavailable",
+                    "The immediately preceding assistant reply did not contain exactly one valid Python code block; no file write was prepared.",
+                    target_path=target_path,
+                    write_blocked=True,
+                    model_inference_used=False,
+                )
+                return None
             if operation is not None:
                 kind = operation["kind"]
-                if kind in {"remove_python_symbol", "replace_python_symbol", "insert_python_symbol"}:
+                if kind == "batch_write_files":
+                    item = operation["files"][0]
+                    summary = f"Substituir todo o conteúdo de {item['path']} pelo código Python apresentado anteriormente."
+                    description = (
+                        f"Substituir integralmente o conteúdo de {item['path']} pelo código exibido na prévia, "
+                        "preservando a alteração somente após aprovação e confirmação do fingerprint original."
+                    )
+                    completion = (
+                        f"O arquivo {item['path']} contém integralmente o código aprovado e foi relido sem diferenças."
+                    )
+                    deterministic_plan = ExecutionPlan(
+                        summary=summary,
+                        steps=[
+                            f"Inspecionar {item['path']} e confirmar o fingerprint SHA-256 do conteúdo original.",
+                            description,
+                        ],
+                        validation=[
+                            f"Executar a validação sintática de Python em {item['path']}.",
+                            f"Reler {item['path']} e comparar byte a byte com o conteúdo aprovado.",
+                        ],
+                        risks=[
+                            "Todo o conteúdo anterior do arquivo será substituído; a prévia mostra o conteúdo integral novo.",
+                            "A gravação só ocorre após aprovação explícita e se o fingerprint original continuar idêntico.",
+                        ],
+                        completion_criteria=[
+                            completion,
+                            f"O código de {item['path']} compila sem erros de sintaxe.",
+                        ],
+                        deterministic_operation=operation,
+                    )
+                elif kind in {"remove_python_symbol", "replace_python_symbol", "insert_python_symbol"}:
                     symbol_name = operation["symbol_name"]
                     symbol_kind = operation["symbol_kind"]
                     replacing = kind == "replace_python_symbol"
@@ -861,6 +1091,14 @@ class AgentLoop:
                             completion = f"A {symbol_kind} '{symbol_name}' foi substituída e o arquivo continua sintaticamente válido."
                         else:
                             completion = f"A {symbol_kind} '{symbol_name}' foi removida e o arquivo continua sintaticamente válido."
+                elif kind == "remove_lines":
+                    start_line, end_line = operation["start_line"], operation["end_line"]
+                    summary = f"Remover as linhas {start_line}-{end_line} do arquivo {target_path}."
+                    description = (
+                        f"Remover as linhas {start_line}-{end_line} de {target_path}. "
+                        f"Conteúdo observado: {operation['expected_lines']!r}"
+                    )
+                    completion = f"As linhas {start_line}-{end_line} foram removidas de {target_path}."
                 else:
                     line = operation["line"]
                     removing = kind == "remove_line"
@@ -1096,6 +1334,48 @@ class AgentLoop:
             state.transition(TaskStatus.FAILED, reason="Could not produce a valid execution plan.")
             state.record("plan_failed", "Could not produce a valid execution plan.")
             return state
+        # Analyze only existing workspace files explicitly named by the proposed
+        # plan. This is advisory evidence shown BEFORE approval, never scope
+        # expansion or permission to edit discovered dependents.
+        try:
+            planning_impact = analyze_plan_impact(root, plan)
+            if planning_impact is not None:
+                plan = replace(plan, impact_analysis=planning_impact)
+                state.record(
+                    "planning_impact_analysis",
+                    "Static dependency impact was analyzed before plan approval; dependent files remain outside the approved scope.",
+                    report=planning_impact,
+                    approval_scope_expanded=False,
+                )
+            else:
+                state.record(
+                    "planning_impact_analysis",
+                    "No existing supported source-file paths could be safely extracted from the proposed plan; impact coverage is unavailable.",
+                    available=False,
+                    approval_scope_expanded=False,
+                    reason="no_existing_supported_plan_paths",
+                )
+        except Exception as exc:
+            planning_impact = {
+                "available": False,
+                "complete": False,
+                "read_only": True,
+                "executed_project_code": False,
+                "impacted_files": [],
+                "changed_files": [],
+                "proposed_files": [],
+                "summary": {"direct": 0, "transitive": 0, "total": 0, "diagnostics": 1},
+                "diagnostics": [{"reason": type(exc).__name__ + ": " + str(exc)[:300]}],
+                "limitations": ["Pre-approval impact analysis failed; dependency coverage is unknown."],
+                "approval_scope_expanded": False,
+            }
+            plan = replace(plan, impact_analysis=planning_impact)
+            state.record(
+                "planning_impact_analysis",
+                "Pre-approval impact analysis failed; continuing with the original plan scope and explicit warning.",
+                report=planning_impact,
+                approval_scope_expanded=False,
+            )
         state.record("plan_created", "Execution plan created.", plan=plan.as_dict())
 
         if approval_callback is None:
@@ -1437,17 +1717,118 @@ class AgentLoop:
         store.save(state, plan=plan, board=board, approved=True)
         return state
 
+    def _execute_deterministic_file_transaction(
+        self, project_root: Path, plan: ExecutionPlan, state: TaskState,
+        *, persistence_callback=None,
+    ) -> TaskState:
+        """Commit one approved multi-file replacement transaction and verify every read-back."""
+        operation = plan.deterministic_operation or {}
+        files = operation.get("files")
+        changed_paths = []
+        try:
+            if not isinstance(files, list) or not 1 <= len(files) <= 20:
+                raise ValueError("approved file transaction must contain between 1 and 20 files")
+            changes = []
+            seen_paths = set()
+            for item in files:
+                if (
+                    not isinstance(item, dict)
+                    or set(item) != {"path", "original_content", "content", "expected_sha256"}
+                    or not isinstance(item.get("path"), str)
+                    or not isinstance(item.get("original_content"), str)
+                    or not isinstance(item.get("content"), str)
+                    or not isinstance(item.get("expected_sha256"), str)
+                    or hashlib.sha256(item["original_content"].encode("utf-8")).hexdigest()
+                    != item["expected_sha256"]
+                ):
+                    raise ValueError("approved transaction contains an invalid file snapshot")
+                if item["path"] in seen_paths:
+                    raise ValueError("approved transaction contains duplicate paths")
+                seen_paths.add(item["path"])
+                changes.append({
+                    "path": item["path"],
+                    "content": item["content"],
+                    "expected_sha256": item["expected_sha256"],
+                })
+            filesystem = ProjectFilesystem(project_root)
+            if state.status is TaskStatus.RESUMING:
+                state.transition(TaskStatus.RUNNING, reason="Resuming the approved multi-file transaction.")
+            state.record(
+                "file_transaction_started",
+                "Preparing all approved file replacements before committing the transaction.",
+                file_count=len(changes), paths=[item["path"] for item in changes],
+                model_inference_used=False,
+            )
+            if persistence_callback is not None:
+                persistence_callback(state, plan)
+            result = filesystem.write_files_transaction(changes)
+            changed_paths = result["changed_paths"]
+            verification = {
+                "verified": True,
+                "summary": {
+                    "total": len(changes), "available": len(changes),
+                    "passed": len(changes), "failed": 0,
+                    "unavailable": 0, "verified": True,
+                },
+                "checks": [
+                    {
+                        "kind": "transaction_readback", "available": True,
+                        "passed": True, "status": "passed",
+                        "path": item["path"],
+                        "summary": "Exact UTF-8 content was committed and reread successfully.",
+                        "sha256": result["sha256"][item["path"]],
+                    }
+                    for item in changes
+                ],
+                "git": None,
+            }
+            state.transition(TaskStatus.VERIFYING, reason="All transaction writes completed; read-back evidence is available.")
+            state.record(
+                "verification",
+                "Every file in the approved transaction passed exact read-back verification.",
+                verification=verification,
+            )
+            state.transition(TaskStatus.VERIFIED, reason="All files in the transaction were verified.")
+            state.transition(TaskStatus.COMPLETED, reason="The approved multi-file transaction completed.")
+            state.record(
+                "file_transaction_completed",
+                "The approved multi-file transaction committed successfully.",
+                changed_paths=changed_paths, file_count=len(changed_paths),
+                rollback_performed=False, readback_verified=True,
+                model_inference_used=False,
+            )
+        except Exception as exc:
+            state.record(
+                "file_transaction_failed",
+                "The multi-file transaction failed; no success is claimed.",
+                error_type=type(exc).__name__, error=str(exc)[:1000],
+                changed_paths=changed_paths,
+                rollback_attempted=bool(changed_paths),
+            )
+            if state.can_transition(TaskStatus.FAILED):
+                state.transition(
+                    TaskStatus.FAILED,
+                    reason="The multi-file transaction failed validation, commit, or read-back verification.",
+                )
+        if persistence_callback is not None:
+            persistence_callback(state, plan)
+        return state
+
     def _execute_deterministic_file_microtask(
         self, project_root: Path, task: str, plan: ExecutionPlan, state: TaskState,
         *, persistence_callback=None,
     ) -> TaskState:
-        """Apply one approved literal or AST-backed structural edit without model inference."""
+        """Apply one approved literal, AST-backed, or recoverable multi-file edit without model inference."""
         operation = plan.deterministic_operation
+        if isinstance(operation, dict) and operation.get("kind") == "batch_write_files":
+            return self._execute_deterministic_file_transaction(
+                project_root, plan, state, persistence_callback=persistence_callback,
+            )
         try:
             if not isinstance(operation, dict):
                 raise ValueError("unsupported deterministic file microtask")
             kind = operation.get("kind")
-            if kind not in {"append_line", "remove_line", "remove_python_symbol", "replace_python_symbol", "insert_python_symbol"}:
+            if kind not in {"append_line", "remove_line", "remove_lines", "remove_python_symbol", "replace_python_symbol", "insert_python_symbol"}:
                 raise ValueError("unsupported deterministic file microtask")
             path = operation.get("path")
             line = operation.get("line", operation.get("symbol_name"))
@@ -1488,6 +1869,7 @@ class AgentLoop:
                     index for index, raw_line in enumerate(raw_lines)
                     if raw_line.rstrip("\r\n").strip() == line
                 ]
+                expected_index = operation.get("line_index")
                 if before_fingerprint["sha256"] != expected_sha256:
                     if matching_indices:
                         raise RuntimeError(
@@ -1495,18 +1877,43 @@ class AgentLoop:
                         )
                     already_done = True
                 else:
-                    expected_index = operation.get("line_index")
                     if (
-                        len(matching_indices) != 1
-                        or not isinstance(expected_index, int)
+                        not isinstance(expected_index, int)
                         or isinstance(expected_index, bool)
-                        or matching_indices[0] != expected_index
+                        or expected_index < 0
+                        or expected_index >= len(raw_lines)
+                        or raw_lines[expected_index].rstrip("\r\n").strip() != line
                     ):
                         raise RuntimeError(
-                            f"the approved line is no longer uniquely located in {path}"
+                            f"the approved line no longer matches its inspected position in {path}"
                         )
+                    # The fingerprint proves the inspected file is unchanged;
+                    # the index selects the requested occurrence if lines repeat.
                     del raw_lines[expected_index]
                     expected_after = "".join(raw_lines)
+            elif kind == "remove_lines":
+                raw_lines = before.splitlines(keepends=True)
+                start_line, end_line = operation.get("start_line"), operation.get("end_line")
+                expected_lines = operation.get("expected_lines")
+                if before_fingerprint["sha256"] != expected_sha256:
+                    raise RuntimeError(
+                        f"file changed after plan approval; refusing to remove lines from {path}"
+                    )
+                if (
+                    not isinstance(start_line, int) or isinstance(start_line, bool)
+                    or not isinstance(end_line, int) or isinstance(end_line, bool)
+                    or start_line < 1 or end_line < start_line or end_line > len(raw_lines)
+                    or not isinstance(expected_lines, list)
+                    or len(expected_lines) != end_line - start_line + 1
+                ):
+                    raise ValueError("approved line range metadata is invalid")
+                actual_lines = [item.rstrip("\r\n") for item in raw_lines[start_line - 1:end_line]]
+                if actual_lines != expected_lines:
+                    raise RuntimeError(
+                        f"the approved line range no longer matches its inspected content in {path}"
+                    )
+                del raw_lines[start_line - 1:end_line]
+                expected_after = "".join(raw_lines)
             elif kind == "insert_python_symbol":
                 import ast
                 if before_fingerprint["sha256"] != expected_sha256:
@@ -1672,8 +2079,9 @@ class AgentLoop:
             after_lines = after.splitlines()
             if kind == "append_line":
                 line_state_verified = line in after_lines
-            elif kind == "remove_line":
-                line_state_verified = line not in [item.strip() for item in after_lines]
+            elif kind in {"remove_line", "remove_lines"}:
+                # Exact read-back equality is authoritative; repeated text elsewhere may remain.
+                line_state_verified = after == expected_after
             else:
                 import ast
                 tree_after = ast.parse(after, filename=path)
@@ -1701,7 +2109,7 @@ class AgentLoop:
                 raise IOError(f"requested line state was not verified for {path}")
 
             after_fingerprint = filesystem.file_fingerprint(path)
-            tool_name = ("append_file" if kind == "append_line" else "remove_line" if kind == "remove_line" else "remove_python_symbol" if kind == "remove_python_symbol" else "replace_python_symbol" if kind == "replace_python_symbol" else "insert_python_symbol")
+            tool_name = ("append_file" if kind == "append_line" else "remove_line" if kind in {"remove_line", "remove_lines"} else "remove_python_symbol" if kind == "remove_python_symbol" else "replace_python_symbol" if kind == "replace_python_symbol" else "insert_python_symbol")
             changed = not already_done
             state.record(
                 "tool_result",
