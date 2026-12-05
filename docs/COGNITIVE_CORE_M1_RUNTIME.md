@@ -24,6 +24,8 @@ create a parallel plan engine, duplicate task store, or new model-selection path
 - `CompletionVerifier`: refuses FINISH unless the task reached VERIFIED then
   COMPLETED and the latest structured verification contains available, passing
   checks with no failed summary.
+- `ProgressEvaluator`: derives completed steps/subtasks and progress only from
+  observed events. Unknown totals and ratios remain null instead of being guessed.
 - `AgentLoopAdapter`: forwards the existing execution API without altering
   approvals, callbacks, model-switch policy or recovery behavior.
 
