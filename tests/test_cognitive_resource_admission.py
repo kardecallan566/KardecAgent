@@ -26,7 +26,7 @@ def specialist(
         capabilities=capabilities,
         input_schema_versions=(1,),
         output_schema_versions=(1,),
-        resource_requirements=resources or ResourceRequirements(),
+        resource_requirements=resources if resources is not None else ResourceRequirements(ram_bytes=1_000_000_000),
         model_profile_id=model_profile_id,
         max_concurrency=max_concurrency,
         requires_approval=requires_approval,
@@ -195,3 +195,30 @@ def test_registry_selection_rejects_duplicate_ids_and_bad_budget():
         )
     with pytest.raises(TypeError, match="budget"):
         selector.select((candidate,), hardware=hardware(), budget={})
+
+
+
+def test_undeclared_memory_requirements_are_not_treated_as_zero():
+    candidate = specialist(resources=ResourceRequirements())
+
+    result = SpecialistResourceAdmission().select(
+        (candidate,), hardware=hardware(), budget=ResourceBudget()
+    )
+
+    assert result.selected_specialist_id is None
+    assert result.candidates[0].status == "insufficient_data"
+    assert "RAM/VRAM requirements are not declared" in result.candidates[0].reasons[0]
+
+
+def test_duplicate_model_profile_ids_are_rejected():
+    candidate = specialist(model_profile_id="model-1")
+    model = ModelProfile(
+        profile_id="model-1", provider="ollama", model_id="coder",
+        display_name="Coder", metadata_source="test",
+    )
+    import pytest
+    with pytest.raises(ValueError, match="model profile identifiers"):
+        SpecialistResourceAdmission().select(
+            (candidate,), hardware=hardware(), budget=ResourceBudget(),
+            model_profiles=(model, model),
+        )
