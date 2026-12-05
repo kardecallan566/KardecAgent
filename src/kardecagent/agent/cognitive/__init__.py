@@ -1,6 +1,6 @@
 """Cognitive Core contracts and stable public interfaces."""
 
-from .resource_admission import (\n    SpecialistCandidateAssessment,\n    SpecialistResourceAdmission,\n    SpecialistSelection,\n)\nfrom .contracts import (
+from .contracts import (
     CONTRACT_VERSION,
     ContractError,
     DecisionAction,
@@ -16,6 +16,11 @@ from .resource_admission import (\n    SpecialistCandidateAssessment,\n    Speci
     ResourceRequirements,
     SpecialistProfile,
     SpecialistRegistrySnapshot,
+)
+from .resource_admission import (
+    SpecialistCandidateAssessment,
+    SpecialistResourceAdmission,
+    SpecialistSelection,
 )
 
 __all__ = [
@@ -33,5 +38,8 @@ __all__ = [
     "ModelRegistrySnapshot",
     "ResourceRequirements",
     "SpecialistProfile",
-    "SpecialistRegistrySnapshot",\n    "SpecialistCandidateAssessment",\n    "SpecialistResourceAdmission",\n    "SpecialistSelection",
+    "SpecialistRegistrySnapshot",
+    "SpecialistCandidateAssessment",
+    "SpecialistResourceAdmission",
+    "SpecialistSelection",
 ]
