@@ -86,7 +86,7 @@ class GoalRequest:
         _text(self.goal, "goal", maximum=12000)
         _text(self.project_root, "project_root", maximum=2048)
         _text(self.request_id, "request_id", maximum=128)
-        _strings(self.constraints, "constraints")
+        object.__setattr__(self, "constraints", _strings(self.constraints, "constraints"))
         _timestamp(self.requested_at, "requested_at")
         _version(self.schema_version)
 
