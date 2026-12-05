@@ -1255,7 +1255,7 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                     },
                 })
             continue
-        if message.get("schema_version") == 1 and message.get("type") in {"files.restore.preview", "files.restore.apply", "files.restore.cancel", "files.restore.undo"}:
+        if message.get("schema_version") == 1 and message.get("type") in {"files.restore.preview", "files.restore.apply", "files.restore.cancel", "files.restore.undo", "files.transaction.recovery.status"}:
             command_identifier = message.get("command_id")
             payload = message.get("payload")
             payload = payload if isinstance(payload, dict) else {}
@@ -1265,6 +1265,7 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 "files.restore.apply": "files.restore.apply.response",
                 "files.restore.cancel": "files.restore.cancel.response",
                 "files.restore.undo": "files.restore.undo.response",
+                "files.transaction.recovery.status": "files.transaction.recovery.status.response",
             }[command_type]
             if not isinstance(command_identifier, str) or not command_identifier.strip():
                 _write({"type": response_type, "schema_version": 1, "payload": {"available": False, "message": "command_id is required."}})
@@ -1283,7 +1284,16 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                     workspace_matches = False
                 if not workspace_matches:
                     raise ValueError("project_root does not match the active runtime workspace.")
-                if command_type == "files.restore.preview":
+                if command_type == "files.transaction.recovery.status":
+                    # Constructing the workspace filesystem runs fail-closed
+                    # startup recovery and returns only unresolved conflicts.
+                    from .tools.filesystem import ProjectFilesystem
+                    filesystem = ProjectFilesystem(root)
+                    result = {
+                        "conflicts": filesystem.recovery_conflicts,
+                        "conflict_count": len(filesystem.recovery_conflicts),
+                    }
+                elif command_type == "files.restore.preview":
                     change = payload.get("change")
                     if not isinstance(change, dict):
                         raise ValueError("A recorded file change is required.")
