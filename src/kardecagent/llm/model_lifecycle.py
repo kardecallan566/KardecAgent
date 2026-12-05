@@ -42,11 +42,19 @@ class OllamaModelLifecycleManager:
     def load(self, model: str, *, keep_alive: str = "10m") -> ModelResidencyResult:
         model = self._model_name(model)
         if model == self.brain_model:
-            return ModelResidencyResult(model, "load", True, "persistent_brain_model_protected")
+            return self.retain_brain()
         if not isinstance(keep_alive, str) or not keep_alive.strip():
             raise ValueError("keep_alive must be a non-empty Ollama duration")
         return self._request(
             model, "load", {"model": model, "prompt": "", "stream": False, "keep_alive": keep_alive}
+        )
+
+    def retain_brain(self) -> ModelResidencyResult:
+        """Load the configured brain and ask Ollama to keep it resident indefinitely."""
+        return self._request(
+            self.brain_model,
+            "retain_brain",
+            {"model": self.brain_model, "prompt": "", "stream": False, "keep_alive": -1},
         )
 
     def unload(self, model: str) -> ModelResidencyResult:
