@@ -27,6 +27,7 @@ class DecisionEngine:
         waiting_for_resource: bool = False,
         approval_required: bool = False,
         ready_subtasks: bool = False,
+        needs_decomposition: bool = False,
     ) -> tuple[DecisionRecord, dict[str, Any] | None]:
         evidence = self._evidence_from_state(state)
         verification = None
@@ -47,6 +48,9 @@ class DecisionEngine:
         elif state.status in {TaskStatus.FAILED, TaskStatus.MAX_ITERATIONS}:
             action = DecisionAction.RECOVER
             rationale = "Execution stopped unsuccessfully; bounded recovery is required."
+        elif needs_decomposition:
+            action = DecisionAction.DECOMPOSE
+            rationale = "The approved task requires bounded decomposition before execution."
         elif ready_subtasks:
             action = DecisionAction.DELEGATE
             rationale = "Approved, dependency-ready subtasks are available for scoped delegation."
