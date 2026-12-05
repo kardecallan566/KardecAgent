@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import time
+from pathlib import Path
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
@@ -35,6 +36,27 @@ class OllamaServiceManager:
             "127.0.0.1", "localhost", "::1"
         }
 
+    @staticmethod
+    def _find_executable() -> str | None:
+        located = shutil.which("ollama")
+        if located:
+            return located
+        if os.name == "nt":
+            candidates = []
+            local_app_data = os.environ.get("LOCALAPPDATA")
+            program_files = os.environ.get("ProgramFiles")
+            program_files_x86 = os.environ.get("ProgramFiles(x86)")
+            if local_app_data:
+                candidates.append(Path(local_app_data) / "Programs" / "Ollama" / "ollama.exe")
+            if program_files:
+                candidates.append(Path(program_files) / "Ollama" / "ollama.exe")
+            if program_files_x86:
+                candidates.append(Path(program_files_x86) / "Ollama" / "ollama.exe")
+            for candidate in candidates:
+                if candidate.is_file():
+                    return str(candidate)
+        return None
+
     def _healthy(self, timeout: float = 0.5) -> bool:
         try:
             response = httpx.get(f"{self.base_url}/api/tags", timeout=timeout)
@@ -49,7 +71,7 @@ class OllamaServiceManager:
                                         "Automatic startup is restricted to localhost Ollama endpoints.")
         if self._healthy():
             return OllamaRecoveryResult(False, True, True, "Ollama API is already responding.")
-        executable = shutil.which("ollama")
+        executable = self._find_executable()
         if not executable:
             return OllamaRecoveryResult(False, False, False,
                                         "Ollama executable was not found in PATH.")
