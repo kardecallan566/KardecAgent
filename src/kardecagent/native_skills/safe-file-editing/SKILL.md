@@ -38,3 +38,7 @@ Use esta skill para criar, editar, renomear ou excluir arquivos dentro do worksp
 - A aprovação deve mostrar o caminho, símbolo, intervalo de linhas e implementação proposta. O arquivo deve continuar idêntico ao snapshot aprovado antes da gravação.
 - Após gravar, releia o arquivo, valide novamente com AST e confirme que o símbolo final corresponde exatamente à operação aprovada.
 - Se a sintaxe resultante for inválida, o nome não for único, o arquivo mudar ou o snippet não corresponder ao símbolo, não grave.
+
+- Para inserir uma nova função/classe antes ou depois de uma definição, resolva uma única âncora de nível superior via AST e exija um único bloco de código fornecido pelo usuário.
+- Recuse inserções quando o nome do símbolo novo já existir, a âncora for ambígua, o bloco não for uma única definição ou a sintaxe resultante for inválida.
+- Mostre na aprovação o nome da nova definição, a âncora, a posição (antes/depois) e o bloco exato a inserir.
