@@ -71,3 +71,53 @@ def test_preview_rejects_paths_outside_workspace(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="inside the workspace"):
         manager.preview(str(root), str(outside), "value = 1\n", 1, 0, "renamed")
+
+
+def test_preview_rejects_symlinked_workspace_files(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    actual = root / "actual.py"
+    actual.write_text("value = 1\\n", encoding="utf-8")
+    alias = root / "alias.py"
+    try:
+        alias.symlink_to(actual)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlinks are unavailable on this platform.")
+
+    manager = RenamePreviewManager()
+    with pytest.raises(ValueError, match="symlinks"):
+        manager.preview(str(root), "alias.py", "value = 1\\n", 1, 0, "renamed")
+
+
+def test_apply_rejects_replaced_file_even_when_content_matches(tmp_path: Path) -> None:
+    pytest.importorskip("jedi")
+    root = tmp_path / "project"
+    root.mkdir()
+    source = "def greet():\\n    return 'hello'\\n"
+    active = root / "main.py"
+    active.write_text(source, encoding="utf-8")
+    manager = RenamePreviewManager()
+    preview = manager.preview(str(root), "main.py", source, 1, 5, "welcome")
+
+    replacement = root / "replacement.py"
+    replacement.write_text(source, encoding="utf-8")
+    replacement.replace(active)
+
+    with pytest.raises(RuntimeError, match="replaced after preview"):
+        manager.apply(str(root), preview["preview_id"])
+    assert active.read_text(encoding="utf-8") == source
+
+
+def test_apply_rejects_preview_from_another_workspace(tmp_path: Path) -> None:
+    pytest.importorskip("jedi")
+    root = tmp_path / "project"
+    other_root = tmp_path / "other"
+    root.mkdir()
+    other_root.mkdir()
+    source = "def greet():\\n    return 'hello'\\n"
+    (root / "main.py").write_text(source, encoding="utf-8")
+    manager = RenamePreviewManager()
+    preview = manager.preview(str(root), "main.py", source, 1, 5, "welcome")
+
+    with pytest.raises(ValueError, match="different workspace"):
+        manager.apply(str(other_root), preview["preview_id"])
