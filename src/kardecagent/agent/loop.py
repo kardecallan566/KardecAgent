@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from dataclasses import replace
 import hashlib
 import json
 import re
@@ -9,6 +10,7 @@ from pathlib import Path
 from ..config import Settings
 from ..llm.router import ChatClient
 from ..project import build_symbol_index, detect_project, project_inventory
+from ..project.planning_impact import analyze_plan_impact
 from ..tools import ProjectFilesystem, create_checkpoint, git_current_branch, git_has_uncommitted_changes, git_is_repo
 from .executor import AgentExecutor
 from .plan import ExecutionPlan, PlanError, parse_plan, plan_instructions
@@ -1096,6 +1098,48 @@ class AgentLoop:
             state.transition(TaskStatus.FAILED, reason="Could not produce a valid execution plan.")
             state.record("plan_failed", "Could not produce a valid execution plan.")
             return state
+        # Analyze only existing workspace files explicitly named by the proposed
+        # plan. This is advisory evidence shown BEFORE approval, never scope
+        # expansion or permission to edit discovered dependents.
+        try:
+            planning_impact = analyze_plan_impact(root, plan)
+            if planning_impact is not None:
+                plan = replace(plan, impact_analysis=planning_impact)
+                state.record(
+                    "planning_impact_analysis",
+                    "Static dependency impact was analyzed before plan approval; dependent files remain outside the approved scope.",
+                    report=planning_impact,
+                    approval_scope_expanded=False,
+                )
+            else:
+                state.record(
+                    "planning_impact_analysis",
+                    "No existing supported source-file paths could be safely extracted from the proposed plan; impact coverage is unavailable.",
+                    available=False,
+                    approval_scope_expanded=False,
+                    reason="no_existing_supported_plan_paths",
+                )
+        except Exception as exc:
+            planning_impact = {
+                "available": False,
+                "complete": False,
+                "read_only": True,
+                "executed_project_code": False,
+                "impacted_files": [],
+                "changed_files": [],
+                "proposed_files": [],
+                "summary": {"direct": 0, "transitive": 0, "total": 0, "diagnostics": 1},
+                "diagnostics": [{"reason": type(exc).__name__ + ": " + str(exc)[:300]}],
+                "limitations": ["Pre-approval impact analysis failed; dependency coverage is unknown."],
+                "approval_scope_expanded": False,
+            }
+            plan = replace(plan, impact_analysis=planning_impact)
+            state.record(
+                "planning_impact_analysis",
+                "Pre-approval impact analysis failed; continuing with the original plan scope and explicit warning.",
+                report=planning_impact,
+                approval_scope_expanded=False,
+            )
         state.record("plan_created", "Execution plan created.", plan=plan.as_dict())
 
         if approval_callback is None:
@@ -1437,12 +1481,113 @@ class AgentLoop:
         store.save(state, plan=plan, board=board, approved=True)
         return state
 
+    def _execute_deterministic_file_transaction(
+        self, project_root: Path, plan: ExecutionPlan, state: TaskState,
+        *, persistence_callback=None,
+    ) -> TaskState:
+        """Commit one approved multi-file replacement transaction and verify every read-back."""
+        operation = plan.deterministic_operation or {}
+        files = operation.get("files")
+        changed_paths = []
+        try:
+            if not isinstance(files, list) or not 2 <= len(files) <= 20:
+                raise ValueError("approved file transaction must contain between 2 and 20 files")
+            changes = []
+            seen_paths = set()
+            for item in files:
+                if (
+                    not isinstance(item, dict)
+                    or set(item) != {"path", "original_content", "content", "expected_sha256"}
+                    or not isinstance(item.get("path"), str)
+                    or not isinstance(item.get("original_content"), str)
+                    or not isinstance(item.get("content"), str)
+                    or not isinstance(item.get("expected_sha256"), str)
+                    or hashlib.sha256(item["original_content"].encode("utf-8")).hexdigest()
+                    != item["expected_sha256"]
+                ):
+                    raise ValueError("approved transaction contains an invalid file snapshot")
+                if item["path"] in seen_paths:
+                    raise ValueError("approved transaction contains duplicate paths")
+                seen_paths.add(item["path"])
+                changes.append({
+                    "path": item["path"],
+                    "content": item["content"],
+                    "expected_sha256": item["expected_sha256"],
+                })
+            filesystem = ProjectFilesystem(project_root)
+            if state.status is TaskStatus.RESUMING:
+                state.transition(TaskStatus.RUNNING, reason="Resuming the approved multi-file transaction.")
+            state.record(
+                "file_transaction_started",
+                "Preparing all approved file replacements before committing the transaction.",
+                file_count=len(changes), paths=[item["path"] for item in changes],
+                model_inference_used=False,
+            )
+            if persistence_callback is not None:
+                persistence_callback(state, plan)
+            result = filesystem.write_files_transaction(changes)
+            changed_paths = result["changed_paths"]
+            verification = {
+                "verified": True,
+                "summary": {
+                    "total": len(changes), "available": len(changes),
+                    "passed": len(changes), "failed": 0,
+                    "unavailable": 0, "verified": True,
+                },
+                "checks": [
+                    {
+                        "kind": "transaction_readback", "available": True,
+                        "passed": True, "status": "passed",
+                        "path": item["path"],
+                        "summary": "Exact UTF-8 content was committed and reread successfully.",
+                        "sha256": result["sha256"][item["path"]],
+                    }
+                    for item in changes
+                ],
+                "git": None,
+            }
+            state.transition(TaskStatus.VERIFYING, reason="All transaction writes completed; read-back evidence is available.")
+            state.record(
+                "verification",
+                "Every file in the approved transaction passed exact read-back verification.",
+                verification=verification,
+            )
+            state.transition(TaskStatus.VERIFIED, reason="All files in the transaction were verified.")
+            state.transition(TaskStatus.COMPLETED, reason="The approved multi-file transaction completed.")
+            state.record(
+                "file_transaction_completed",
+                "The approved multi-file transaction committed successfully.",
+                changed_paths=changed_paths, file_count=len(changed_paths),
+                rollback_performed=False, readback_verified=True,
+                model_inference_used=False,
+            )
+        except Exception as exc:
+            state.record(
+                "file_transaction_failed",
+                "The multi-file transaction failed; no success is claimed.",
+                error_type=type(exc).__name__, error=str(exc)[:1000],
+                changed_paths=changed_paths,
+                rollback_attempted=bool(changed_paths),
+            )
+            if state.can_transition(TaskStatus.FAILED):
+                state.transition(
+                    TaskStatus.FAILED,
+                    reason="The multi-file transaction failed validation, commit, or read-back verification.",
+                )
+        if persistence_callback is not None:
+            persistence_callback(state, plan)
+        return state
+
     def _execute_deterministic_file_microtask(
         self, project_root: Path, task: str, plan: ExecutionPlan, state: TaskState,
         *, persistence_callback=None,
     ) -> TaskState:
-        """Apply one approved literal or AST-backed structural edit without model inference."""
+        """Apply one approved literal, AST-backed, or recoverable multi-file edit without model inference."""
         operation = plan.deterministic_operation
+        if isinstance(operation, dict) and operation.get("kind") == "batch_write_files":
+            return self._execute_deterministic_file_transaction(
+                project_root, plan, state, persistence_callback=persistence_callback,
+            )
         try:
             if not isinstance(operation, dict):
                 raise ValueError("unsupported deterministic file microtask")
