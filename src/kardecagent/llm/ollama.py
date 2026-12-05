@@ -40,7 +40,6 @@ class OllamaClient:
         self.timeout = timeout
         self.context_budget_manager = context_budget_manager or ContextBudgetManager()
         self.service_manager = service_manager or OllamaServiceManager(self.base_url)
-        self._service_recovery_attempted = False
         self._context_profile: dict[str, Any] | None = None
         self._capability_profile: ModelCapabilityProfile | None = None
         self._model_metadata: dict[str, Any] | None = None
@@ -51,12 +50,8 @@ class OllamaClient:
         request = getattr(httpx, method)
         try:
             response = request(url, **kwargs)
-            self._service_recovery_attempted = False
             return response
         except httpx.ConnectError as exc:
-            if self._service_recovery_attempted:
-                raise
-            self._service_recovery_attempted = True
             recovery = self.service_manager.ensure_running()
             if not recovery.started and not recovery.already_running:
                 raise RuntimeError(
@@ -65,7 +60,6 @@ class OllamaClient:
                 ) from exc
             try:
                 response = request(url, **kwargs)
-                self._service_recovery_attempted = False
                 return response
             except httpx.ConnectError as retry_exc:
                 raise RuntimeError(
