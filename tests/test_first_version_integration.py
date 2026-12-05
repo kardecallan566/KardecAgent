@@ -169,10 +169,10 @@ def test_first_version_failure_rolls_back_and_retries_approved_plan(tmp_path: Pa
         [
             _plan("Create feature.py"),
             # First execution changes the real workspace but never completes the step.
-            _write_file("BROKEN = True\\n"),
+            _write_file("BROKEN = True\n"),
             _finish(),
             # Recovery rolls the mutation back and retries the same approved step.
-            _write_file("VALUE = 42\\n"),
+            _write_file("VALUE = 42\n"),
             _complete(),
             _finish(),
         ]
@@ -185,7 +185,7 @@ def test_first_version_failure_rolls_back_and_retries_approved_plan(tmp_path: Pa
     )
 
     assert state.status.value == "completed"
-    assert (tmp_path / "feature.py").read_text(encoding="utf-8") == "VALUE = 42\\n"
+    assert (tmp_path / "feature.py").read_text(encoding="utf-8") == "VALUE = 42\n"
     assert any(event.event_type == "recovery_started" for event in state.events)
     assert any(event.event_type == "recovery_completed" for event in state.events)
     assert any(event.event_type == "resume_retry_started" for event in state.events)
@@ -203,7 +203,7 @@ def test_first_version_recovery_preserves_completed_step_and_resumes_next_step(t
     llm = DeterministicLLM(
         [
             _plan("Create feature.py", "Run validation"),
-            _write_file("VALUE = 42\\n", step=1),
+            _write_file("VALUE = 42\n", step=1),
             _complete(step=1),
             # The first execution reaches max iterations after a completed step.
             '{"tool":"run_checks","arguments":{"kind":"test"},"plan_step":2}',
@@ -219,7 +219,7 @@ def test_first_version_recovery_preserves_completed_step_and_resumes_next_step(t
     )
 
     assert state.status.value == "completed"
-    assert (tmp_path / "feature.py").read_text(encoding="utf-8") == "VALUE = 42\\n"
+    assert (tmp_path / "feature.py").read_text(encoding="utf-8") == "VALUE = 42\n"
     assert any(event.event_type == "recovery_skipped" for event in state.events)
     assert any(event.event_type == "recovery_completed" for event in state.events)
     assert any(event.event_type == "resume_retry_started" for event in state.events)
@@ -244,7 +244,7 @@ def test_end_to_end_creates_multiple_files_and_verifies_each_artifact(tmp_path: 
     _python_fixture(tmp_path)
     llm = DeterministicLLM(
         [
-            _plan("Create the service module", "Create the settings module"),
+            _plan("Create src/service.py service module", "Create src/settings.py settings module"),
             _tool("write_file", {"path": "src/service.py", "content": "def total(values):\n    return sum(values)\n"}, 1),
             _complete(1),
             _tool("write_file", {"path": "src/settings.py", "content": "DEFAULT_LIMIT = 25\n"}, 2),
@@ -294,7 +294,7 @@ def test_end_to_end_edits_existing_function_without_touching_unrelated_code(tmp_
     )
     llm = DeterministicLLM(
         [
-            _plan("Inspect and update the total function"),
+            _plan("Inspect and update the total function in src/service.py"),
             _tool("read_file", {"path": "src/service.py"}),
             _tool(
                 "replace_in_file",
