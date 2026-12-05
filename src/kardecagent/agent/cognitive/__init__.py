@@ -16,6 +16,7 @@ from .completion_verifier import CompletionVerifier
 from .core import AgentLoopAdapter, CognitiveCore
 from .decision_engine import DecisionEngine
 from .goal_manager import GoalManager
+from .progress import ProgressEvaluator, ProgressSnapshot
 from .supervisor import CognitiveRunResult, TaskSupervisor
 
 __all__ = [
@@ -23,5 +24,5 @@ __all__ = [
     "EvidenceRef", "GoalRequest", "KIPEnvelope", "KIPMessageType",
     "ResourceBudget", "TaskAggregate", "AgentLoopAdapter", "CognitiveCore",
     "CompletionVerifier", "DecisionEngine", "GoalManager",
-    "CognitiveRunResult", "TaskSupervisor",
+    "CognitiveRunResult", "TaskSupervisor", "ProgressEvaluator", "ProgressSnapshot",
 ]
