@@ -2,6 +2,13 @@ from .cleaner import extract_json_payload, strip_thinking
 from .client import LLMResponse, LocalLLMClient
 from .ollama import OllamaClient, OllamaResponse
 from .model_capabilities import ModelCapabilityProfile
+from .model_registry import CapabilityAssessment, ModelCapabilityRegistry, ModelRequirements
+from .provider_contract import (
+    ProviderContractError,
+    ProviderContractReport,
+    inspect_chat_response,
+    validate_chat_response,
+)
 from .evaluation import (
     CapabilityObservation,
     ModelEvaluationProfile,
@@ -29,6 +36,13 @@ __all__ = [
     "OllamaClient",
     "OllamaResponse",
     "ModelCapabilityProfile",
+    "CapabilityAssessment",
+    "ModelCapabilityRegistry",
+    "ModelRequirements",
+    "ProviderContractError",
+    "ProviderContractReport",
+    "inspect_chat_response",
+    "validate_chat_response",
     "CapabilityObservation",
     "ModelEvaluationProfile",
     "ModelRecommendation",
