@@ -139,8 +139,13 @@ class FakeRunner:
 def test_cognitive_core_runs_through_single_legacy_adapter(tmp_path):
     runner = FakeRunner()
     core = CognitiveCore(runner)
-    result = core.run(tmp_path, "Implement feature", constraints=("stay in scope",))
+    approval_callback = lambda request: False
+    result = core.run(
+        tmp_path, "Implement feature", constraints=("stay in scope",),
+        model_switch_approval_callback=approval_callback,
+    )
     assert len(runner.calls) == 1
+    assert runner.calls[0][2]["model_switch_approval_callback"] is approval_callback
     assert result.completed is True
     assert result.next_action is DecisionAction.FINISH
     assert result.progress.status == "completed"
