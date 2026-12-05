@@ -76,3 +76,42 @@ def test_adapter_rejects_journal_task_mismatch(tmp_path, monkeypatch):
 
     with pytest.raises(CognitiveSnapshotError, match="different task"):
         adapter.checkpoint(aggregate)
+
+
+def test_restart_uses_existing_journal_cursor_without_replaying_completed_step(tmp_path):
+    from kardecagent.agent.state import TaskState
+
+    aggregate = make_aggregate(tmp_path)
+    store = TaskStore(tmp_path)
+    journal = TaskJournal(store.journal_path_for(aggregate.goal.goal))
+    state = TaskState(task=aggregate.goal.goal, project_root=str(tmp_path))
+    state.record("plan_step_started", "Started approved step 1.", step=1)
+    state.record("plan_step_completed", "Completed approved step 1.", step=1)
+    sequence, _checksum = journal.append_events(state)
+    assert sequence == 2
+
+    first_process = CognitivePersistenceAdapter(store)
+    first_process.checkpoint(aggregate)
+
+    # Simulate process restart: only durable TaskJournal and snapshot survive.
+    restarted_process = CognitivePersistenceAdapter(TaskStore(tmp_path))
+    restored = restarted_process.restore(aggregate.task_id, goal=aggregate.goal.goal)
+    assert restored is not None
+    restored_aggregate, _decisions = restored
+    assert restored_aggregate.active_plan_step == 2
+
+    # A later durable event advances the journal. The old cognitive projection
+    # is now a cache miss; it cannot rewind execution to the earlier cursor.
+    state.record("plan_step_started", "Started approved step 2.", step=2)
+    journal.append_events(state)
+    assert restarted_process.restore(
+        aggregate.task_id, goal=aggregate.goal.goal
+    ) is None
+
+    durable_events = journal.read()
+    assert [item["event"]["event_type"] for item in durable_events] == [
+        "plan_step_started",
+        "plan_step_completed",
+        "plan_step_started",
+    ]
+    assert durable_events[1]["event"]["data"]["step"] == 1
