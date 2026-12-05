@@ -1703,6 +1703,13 @@ class AgentLoop:
             raise TypeError("parent_state must be a TaskState")
         if type(max_iterations) is not int or max_iterations < 1:
             raise ValueError("max_iterations must be a positive integer")
+        root = Path(project_root).resolve()
+        if Path(parent_state.project_root).resolve() != root:
+            raise ValueError("specialist handoff project root does not match the parent task")
+        if handoff.parent_task != parent_state.task:
+            raise ValueError("specialist handoff parent task identity does not match")
+        if parent_state.status not in {TaskStatus.RUNNING, TaskStatus.RESUMING}:
+            raise ValueError("specialist handoff requires an active approved parent task")
 
         selected_steps = []
         for step_number in handoff.approved_plan_steps:
@@ -1712,7 +1719,6 @@ class AgentLoop:
         if not selected_steps:
             raise ValueError("specialist handoff must include approved parent plan steps")
 
-        root = Path(project_root).resolve()
         child_plan = ExecutionPlan(
             summary=f"Specialist subtask: {handoff.objective}",
             steps=selected_steps,
