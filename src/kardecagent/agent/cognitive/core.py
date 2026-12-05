@@ -29,9 +29,9 @@ class CognitiveCore:
         supervisor: TaskSupervisor | None = None,
     ) -> None:
         self.goal_manager = goal_manager or GoalManager()
-        self.runner = runner
+        self.runner = runner if isinstance(runner, AgentLoopAdapter) else AgentLoopAdapter(runner)
         self.supervisor = supervisor or TaskSupervisor(
-            runner, goal_manager=self.goal_manager
+            self.runner, goal_manager=self.goal_manager
         )
 
     def run(
