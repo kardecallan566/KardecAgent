@@ -3,6 +3,7 @@ from .client import LLMResponse, LocalLLMClient
 from .ollama import OllamaClient, OllamaResponse
 from .model_capabilities import ModelCapabilityProfile
 from .evaluation import CapabilityObservation, ModelEvaluationProfile, build_model_evaluation_profiles
+from .context_compiler import ContextCompilation, ContextCompiler
 from .router import AdaptiveLLMClient, ModelRouter, RoutingDecision
 
 __all__ = [
@@ -17,6 +18,8 @@ __all__ = [
     "CapabilityObservation",
     "ModelEvaluationProfile",
     "build_model_evaluation_profiles",
+    "ContextCompilation",
+    "ContextCompiler",
     "extract_json_payload",
     "strip_thinking",
 ]

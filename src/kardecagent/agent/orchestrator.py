@@ -117,7 +117,8 @@ class Orchestrator:
             "constraints": {"max_subtasks": manager.max_subtasks, "max_depth": manager.max_depth},
         }
         messages = [
-            {"role": "system", "content": DECOMPOSITION_PROMPT},
+            {"role": "system", "content": DECOMPOSITION_PROMPT,
+             "kardecagent_task_type": "planning"},
             {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
         ]
         last_error = None

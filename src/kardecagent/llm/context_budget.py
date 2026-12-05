@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from math import isfinite
 from typing import Any, Callable, Iterable, Mapping
 
+from .context_compiler import ContextCompiler
+
 
 TokenCounter = Callable[[str], int]
 
@@ -198,6 +200,8 @@ class ContextBudgetManager:
         messages: list[dict[str, Any]],
         *,
         input_limit: int | None = None,
+        task_type: str | None = None,
+        metadata_source: str = "explicit_argument",
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Apply source-specific budgets to optional project-context lists.
 
@@ -212,11 +216,14 @@ class ContextBudgetManager:
             raise ValueError("input_limit must be a non-negative integer or None")
         result = [dict(message) for message in messages]
         reports: list[dict[str, Any]] = []
-        source_shares = {
-            "project_files": 0.25,
-            "conversation_history": 0.20,
-            "available_skills": 0.10,
-        }
+        compilation = ContextCompiler.compile(
+            input_limit=input_limit if input_limit is not None else self.default_working_limit,
+            configured_budgets=self.source_budgets,
+            task_type=task_type,
+            metadata_source=metadata_source,
+        )
+        source_shares = dict(compilation.source_shares)
+        compiled_budgets = dict(compilation.source_budgets)
         context_keys = {
             "project_files", "conversation_history", "available_skills",
             "project_memory", "project_brief", "project_map", "active_editor",
@@ -241,9 +248,7 @@ class ContextBudgetManager:
                 if source not in payload:
                     continue
                 share = source_shares.get(source)
-                limit = configured_limit
-                if input_limit is not None and share is not None:
-                    limit = min(configured_limit, max(1, int(input_limit * share)))
+                limit = compiled_budgets.get(source, configured_limit) if input_limit is not None else configured_limit
 
                 value = payload[source]
                 before_tokens, count_kind = self.count_text(
@@ -291,7 +296,12 @@ class ContextBudgetManager:
                 }
 
             if source_report:
-                reports.append({"message_index": message_index, "sources": source_report})
+                reports.append({
+                    "message_index": message_index,
+                    "task_type": compilation.task_type,
+                    "compiler": compilation.as_dict(),
+                    "sources": source_report,
+                })
             if changed:
                 message["content"] = json.dumps(payload, ensure_ascii=False)
 

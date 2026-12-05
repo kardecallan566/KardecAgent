@@ -403,8 +403,8 @@ def test_ollama_prepare_context_applies_source_budgets_and_reports_trimming(monk
     assert reports["project_files"]["removed_items"] == 2
     assert reports["conversation_history"]["removed_items"] == 2
     assert reports["conversation_history"]["policy"] == "oldest_first"
-    assert reports["project_files"]["input_limit_share"] == 0.25
-    assert reports["conversation_history"]["input_limit_share"] == 0.20
+    assert reports["project_files"]["input_limit_share"] == 0.15
+    assert reports["conversation_history"]["input_limit_share"] == 0.25
 
 
 def test_ollama_reports_execution_history_compaction_and_strips_internal_flags(monkeypatch):
@@ -859,3 +859,52 @@ def test_context_profile_refresh_invalidates_the_shared_capability_profile(monke
     assert second["parameter_billions"] == 14
     assert second["context_window"] == 65536
     assert calls == [None, None]
+
+
+def test_ollama_context_compiler_uses_explicit_task_metadata_and_strips_it(monkeypatch):
+    client = OllamaClient()
+    monkeypatch.setattr(
+        client,
+        "show_model",
+        lambda model=None: {
+            "details": {"parameter_size": "14B"},
+            "model_info": {"qwen.context_length": 32768},
+        },
+    )
+    messages = [
+        {
+            "role": "system",
+            "content": "Use the approved coding workflow.",
+            "kardecagent_task_type": "coding",
+        },
+        {"role": "user", "content": "Implement the requested change."},
+    ]
+
+    prepared, info = client.prepare_context(messages)
+
+    assert info["task_type"] == "coding"
+    assert info["task_type_source"] == "message_metadata"
+    assert info["context_compiler"]["task_type"] == "coding"
+    assert info["context_compiler"]["source_shares"]["project_files"] == 0.32
+    assert all("kardecagent_task_type" not in item for item in prepared)
+
+
+def test_ollama_context_compiler_defaults_without_guessing_from_prompt(monkeypatch):
+    client = OllamaClient()
+    monkeypatch.setattr(
+        client,
+        "show_model",
+        lambda model=None: {
+            "details": {"parameter_size": "14B"},
+            "model_info": {"qwen.context_length": 32768},
+        },
+    )
+    messages = [
+        {"role": "system", "content": "You are a planner. Plan this code."},
+        {"role": "user", "content": "Please debug and implement the application."},
+    ]
+
+    _prepared, info = client.prepare_context(messages)
+
+    assert info["task_type"] == "conversation"
+    assert info["task_type_source"] == "conservative_default"

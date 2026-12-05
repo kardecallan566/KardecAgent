@@ -255,7 +255,8 @@ class AgentExecutor:
             "approved_scope": list(allowed_scope) if allowed_scope is not None else None,
         }
         messages = [
-            {"role": "system", "content": independent_review_instructions()},
+            {"role": "system", "content": independent_review_instructions(),
+             "kardecagent_task_type": "review"},
             {"role": "user", "content": json.dumps(payload, ensure_ascii=False, default=str)},
         ]
         for _ in range(2):
@@ -319,7 +320,8 @@ class AgentExecutor:
     def _security_review(self, root: Path, task: str, plan: ExecutionPlan) -> dict:
         diff = git_diff(root).stdout if git_is_repo(root) else ""
         messages = [
-            {"role": "system", "content": security_review_instructions()},
+            {"role": "system", "content": security_review_instructions(),
+             "kardecagent_task_type": "security_review"},
             {"role": "user", "content": json.dumps({
                 "task": task, "security_level": plan.security_level,
                 "security_requirements": plan.security_requirements,
@@ -961,6 +963,9 @@ class AgentExecutor:
             if persistence_callback is not None:
                 persistence_callback(state, plan)
             messages = self._bound_messages(messages, state, tracker)
+            # Explicit task metadata drives context compilation; no prompt-text guessing.
+            if messages and isinstance(messages[0], dict):
+                messages[0]["kardecagent_task_type"] = "coding"
             model_started = time.monotonic()
             model_name = getattr(self.llm, "model", None)
             request_timeout = getattr(self.settings, "llm_timeout_seconds", None)
