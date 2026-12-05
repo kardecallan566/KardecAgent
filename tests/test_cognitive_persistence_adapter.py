@@ -35,6 +35,10 @@ def test_checkpoint_and_restore_use_verified_journal_tail(tmp_path, monkeypatch)
         return records
 
     monkeypatch.setattr(TaskJournal, "read", read_journal)
+    monkeypatch.setattr(
+        "kardecagent.agent.cognitive.persistence_adapter.replay_journal_cursor",
+        lambda _records: {"plan_step": 2, "subtask_id": None, "subtask_step": 1},
+    )
 
     adapter.checkpoint(aggregate)
     restored = adapter.restore(aggregate.task_id, goal=aggregate.goal.goal)
@@ -49,6 +53,10 @@ def test_stale_projection_falls_back_to_authoritative_replay(tmp_path, monkeypat
     aggregate = make_aggregate(tmp_path)
     adapter = CognitivePersistenceAdapter(TaskStore(tmp_path))
     monkeypatch.setattr(TaskJournal, "read", lambda _journal: [{"task": aggregate.goal.goal}])
+    monkeypatch.setattr(
+        "kardecagent.agent.cognitive.persistence_adapter.replay_journal_cursor",
+        lambda _records: {"plan_step": 2, "subtask_id": None, "subtask_step": 1},
+    )
     adapter.checkpoint(aggregate)
 
     monkeypatch.setattr(
