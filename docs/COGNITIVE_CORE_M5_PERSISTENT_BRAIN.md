@@ -25,7 +25,8 @@ Esta entrega acrescenta a ponte de dispatch: KIP, admissão M4, lease, lifecycle
 - [x] Adicionar `AgentLoop.execute_specialist_handoff`, que deriva um plano filho apenas das etapas aprovadas, mantém o escopo de arquivos e chama `execute_approved_plan` (executor já existente).
 - [x] Liberar modelo e lease em `finally`, inclusive quando o executor existente falha.
 - [x] Retornar fallback por decomposição quando faltar aprovação, recursos, perfil de modelo ou carregamento.
-- [ ] Integrar brain runtime ao ciclo real de eventos do CognitiveCore/Gateway e fornecer sua decisão ao dispatcher.
+- [x] Adicionar `CognitiveCoordinator`: mantém o cérebro residente, solicita uma decisão compacta e encaminha `DELEGATE` ao dispatcher com o especialista selecionado pelo próprio cérebro.
+- [ ] Integrar `CognitiveCoordinator` ao ciclo real de eventos do CognitiveCore/Gateway para ativação automática nas tarefas.
 - [ ] Validar integração end-to-end e CI antes de habilitar por padrão.
 
 ## Política de fallback
@@ -43,3 +44,8 @@ Se não houver especialista elegível, lease, recurso ou aprovação, o dispatch
 - `AgentLoop.execute_specialist_handoff` seleciona apenas etapas aprovadas, limita alterações aos caminhos declarados e chama `execute_approved_plan` com mudanças de plano desabilitadas.
 - Apenas resultados terminais são convertidos em KIP report. Conclusão sem evidência vira bloqueio.
 - Falhas de admissão/carregamento retornam `should_decompose=True`; exceções do executor são propagadas depois da limpeza de lease/modelo para que a recuperação existente continue responsável.
+
+
+## Cérebro -> dispatcher
+
+`CognitiveCoordinator.coordinate()` mantém o modelo cerebral com `keep_alive=-1`, chama `CognitiveBrainRuntime.decide()` e interpreta a decisão validada. Para `DELEGATE`, encaminha exatamente o `specialist_id` selecionado pelo cérebro ao dispatcher, que ainda revalida perfil, papel, capacidades, recursos, lease e aprovação. Para `EXECUTE`, `DECOMPOSE`, `INVESTIGATE`, `WAIT`, `REQUEST_APPROVAL`, `RECOVER` e `FINISH`, apenas devolve a decisão ao chamador; não executa ações nem altera permissões.
