@@ -239,3 +239,101 @@ def test_dispatch_rejects_specialist_aliasing_the_persistent_brain(monkeypatch):
     assert result.lease_released is True
     assert calls == []
     assert leases.active_lease is None
+
+
+
+def test_small_brain_decision_selects_and_dispatches_exact_specialist(monkeypatch):
+    import json
+    from kardecagent.agent.cognitive.brain_runtime import BrainContext, CognitiveBrainRuntime
+    from kardecagent.agent.cognitive.coordinator import CognitiveCoordinator
+
+    class BrainModel:
+        def chat(self, messages, *, temperature=0.0):
+            return json.dumps({
+                "action": "delegate",
+                "objective": "Implement the isolated API module",
+                "specialist_id": "coding",
+                "reason_code": "implementation_required",
+                "requires_user_approval": False,
+            })
+
+    manager, calls = lifecycle(monkeypatch)
+    dispatcher = SpecialistDispatcher(
+        lease_coordinator=SpecialistAdmissionLeaseCoordinator(),
+        lifecycle=manager,
+    )
+    coordinator = CognitiveCoordinator(
+        brain=CognitiveBrainRuntime(BrainModel()),
+        lifecycle=manager,
+        dispatcher=dispatcher,
+    )
+    specialists, models = make_profiles()
+    handoff = make_handoff()
+
+    result = coordinator.coordinate(
+        BrainContext(
+            task_id="task-1",
+            goal="Implement API module",
+            current_state="Approved plan is ready",
+            authorized_model="small-local",
+            available_specialists=("coding",),
+        ),
+        handoff=handoff,
+        specialists=specialists,
+        model_profiles=models,
+        hardware_provider=make_hardware,
+        budget=ResourceBudget(),
+        execute_existing=lambda current_handoff, kip: SpecialistOutcome.validate(
+            current_handoff,
+            subtask_id=current_handoff.subtask_id,
+            status="completed",
+            summary="API implemented",
+            evidence=("focused tests passed",),
+        ),
+        approval_granted=True,
+    )
+
+    assert result.status == "dispatched"
+    assert result.decision.specialist_id == "coding"
+    assert result.dispatch.outcome.status == "completed"
+    assert [call[1]["keep_alive"] for call in calls] == [-1, "10m", 0]
+
+
+def test_small_brain_non_delegate_decision_does_not_dispatch(monkeypatch):
+    import json
+    from kardecagent.agent.cognitive.brain_runtime import BrainContext, CognitiveBrainRuntime
+    from kardecagent.agent.cognitive.coordinator import CognitiveCoordinator
+
+    class BrainModel:
+        def chat(self, messages, *, temperature=0.0):
+            return json.dumps({
+                "action": "decompose",
+                "objective": "Split the work into smaller approved steps",
+                "specialist_id": None,
+                "reason_code": "no_escalation_needed",
+                "requires_user_approval": False,
+            })
+
+    manager, calls = lifecycle(monkeypatch)
+    dispatcher = SpecialistDispatcher(
+        lease_coordinator=SpecialistAdmissionLeaseCoordinator(),
+        lifecycle=manager,
+    )
+    coordinator = CognitiveCoordinator(
+        brain=CognitiveBrainRuntime(BrainModel()),
+        lifecycle=manager,
+        dispatcher=dispatcher,
+    )
+    result = coordinator.coordinate(
+        BrainContext(
+            task_id="task-2",
+            goal="Complete a large task",
+            current_state="Current model can continue",
+            authorized_model="small-local",
+        ),
+    )
+
+    assert result.status == "decision_ready"
+    assert result.decision.action.value == "decompose"
+    assert result.dispatch is None
+    assert [call[1]["keep_alive"] for call in calls] == [-1]
