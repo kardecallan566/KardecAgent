@@ -102,3 +102,83 @@ def test_behavioral_probe_results_are_aggregated_as_separate_task_evidence():
     assert profiles[0].for_task("structured_json", suite="behavioral").success_rate == 1.0
     assert profiles[0].for_task("tool_envelope_schema", suite="behavioral").success_rate == 0.0
     assert profiles[0].as_dict()["overall_score"] is None
+
+from kardecagent.llm.evaluation import (
+    CapabilityObservation,
+    ModelEvaluationProfile,
+    recommend_model_for_task,
+)
+
+
+def _observation(task, success_rate, *, samples=5, latency=1.0):
+    return CapabilityObservation(
+        suite="behavioral",
+        task=task,
+        samples=samples,
+        successes=round(samples * success_rate),
+        success_rate=success_rate,
+        confidence="high" if samples >= 5 else "low",
+        mean_latency_seconds=latency,
+        mean_tokens_per_second=20.0,
+    )
+
+
+def test_model_recommendation_requires_high_confidence_per_task_evidence():
+    profiles = (
+        ModelEvaluationProfile("current", (_observation("structured_json", 0.6),)),
+        ModelEvaluationProfile("candidate", (_observation("structured_json", 1.0, samples=2),)),
+    )
+
+    assert recommend_model_for_task(
+        profiles, task="structured_json", current_model="current"
+    ) is None
+
+
+def test_model_recommendation_suggests_only_materially_better_task_model():
+    profiles = (
+        ModelEvaluationProfile("current", (_observation("structured_json", 0.6),)),
+        ModelEvaluationProfile("candidate", (_observation("structured_json", 0.9, latency=2.0),)),
+        ModelEvaluationProfile("fast-but-worse", (_observation("structured_json", 0.7, latency=0.1),)),
+    )
+
+    recommendation = recommend_model_for_task(
+        profiles, task="structured_json", current_model="current"
+    )
+
+    assert recommendation is not None
+    assert recommendation.recommended_model == "candidate"
+    assert recommendation.current_success_rate == 0.6
+    assert recommendation.recommended_success_rate == 0.9
+    assert recommendation.confidence == "high"
+    assert recommendation.requires_approval is True
+    assert recommendation.as_dict()["automatic_switch"] is False
+
+
+def test_model_recommendation_never_uses_a_different_task_as_evidence():
+    profiles = (
+        ModelEvaluationProfile("current", (_observation("structured_json", 0.6),)),
+        ModelEvaluationProfile("candidate", (_observation("planning", 1.0),)),
+    )
+
+    assert recommend_model_for_task(
+        profiles, task="structured_json", current_model="current"
+    ) is None
+
+
+def test_model_recommendation_requires_current_model_baseline():
+    profiles = (
+        ModelEvaluationProfile("candidate", (_observation("planning", 1.0),)),
+    )
+
+    assert recommend_model_for_task(
+        profiles, task="planning", current_model="not-measured"
+    ) is None
+
+
+def test_model_recommendation_rejects_invalid_thresholds():
+    import pytest
+
+    with pytest.raises(ValueError):
+        recommend_model_for_task(
+            (), task="planning", current_model="current", min_success_rate=1.5
+        )

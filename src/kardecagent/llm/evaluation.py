@@ -68,6 +68,114 @@ class ModelEvaluationProfile:
         }
 
 
+
+@dataclass(frozen=True, slots=True)
+class ModelRecommendation:
+    """Evidence-backed suggestion; it never performs a model switch."""
+
+    task: str
+    suite: str
+    current_model: str
+    recommended_model: str
+    current_success_rate: float
+    recommended_success_rate: float
+    current_samples: int
+    recommended_samples: int
+    confidence: str
+    reason: str
+    requires_approval: bool = True
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "task": self.task,
+            "suite": self.suite,
+            "current_model": self.current_model,
+            "recommended_model": self.recommended_model,
+            "current_success_rate": self.current_success_rate,
+            "recommended_success_rate": self.recommended_success_rate,
+            "current_samples": self.current_samples,
+            "recommended_samples": self.recommended_samples,
+            "confidence": self.confidence,
+            "reason": self.reason,
+            "requires_approval": self.requires_approval,
+            "automatic_switch": False,
+        }
+
+
+def recommend_model_for_task(
+    profiles: Iterable[ModelEvaluationProfile],
+    *,
+    task: str,
+    current_model: str,
+    suite: str = "behavioral",
+    min_samples: int = 5,
+    min_success_rate: float = 0.8,
+    min_improvement: float = 0.1,
+) -> ModelRecommendation | None:
+    """Suggest a better model only when both sides have strong per-task evidence.
+
+    This function is advisory only. It never changes the active model. The caller
+    must obtain explicit user approval before acting on the recommendation.
+    """
+    if min_samples < 1 or not 0.0 <= min_success_rate <= 1.0 or min_improvement < 0.0:
+        raise ValueError("Invalid model recommendation thresholds.")
+    by_model = {profile.model: profile for profile in profiles}
+    current_profile = by_model.get(current_model)
+    if current_profile is None:
+        return None
+    baseline = current_profile.for_task(task, suite=suite)
+    if (
+        baseline is None
+        or baseline.samples < min_samples
+        or baseline.confidence != "high"
+    ):
+        return None
+
+    candidates: list[CapabilityObservation] = []
+    for profile in by_model.values():
+        if profile.model == current_model:
+            continue
+        observation = profile.for_task(task, suite=suite)
+        if observation is None:
+            continue
+        if observation.samples < min_samples or observation.confidence != "high":
+            continue
+        if observation.success_rate < min_success_rate:
+            continue
+        if observation.success_rate < baseline.success_rate + min_improvement:
+            continue
+        candidates.append(observation)
+    if not candidates:
+        return None
+
+    # Success rate is primary. Latency is only a tie-breaker between equally
+    # successful candidates and can never compensate for weaker correctness.
+    candidates.sort(key=lambda item: (
+        -item.success_rate,
+        item.mean_latency_seconds if item.mean_latency_seconds is not None else float("inf"),
+        item.task,
+    ))
+    selected = candidates[0]
+    return ModelRecommendation(
+        task=task,
+        suite=suite,
+        current_model=current_model,
+        recommended_model=next(
+            profile.model for profile in by_model.values()
+            if profile.for_task(task, suite=suite) is selected
+        ),
+        current_success_rate=baseline.success_rate,
+        recommended_success_rate=selected.success_rate,
+        current_samples=baseline.samples,
+        recommended_samples=selected.samples,
+        confidence="high",
+        reason=(
+            f"{selected.success_rate:.0%} observed success across {selected.samples} "
+            f"{suite}/{task} samples versus {baseline.success_rate:.0%} across "
+            f"{baseline.samples} for the current model. User approval is required."
+        ),
+    )
+
 def build_model_evaluation_profiles(results: Iterable[Any]) -> tuple[ModelEvaluationProfile, ...]:
     """Aggregate benchmark trials without treating unlike tasks as one score.
 

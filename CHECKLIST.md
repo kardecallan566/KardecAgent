@@ -398,3 +398,13 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Discover the exact model digest from the Ollama manifest and include it in the cache key.
 - [ ] Persist benchmark evidence across application restarts.
 - [ ] Calibrate and repeat probes against installed Qwen, LFM and DeepSeek models before routing decisions consume the results.
+
+## M8 / Evidence-based Model Recommendations
+
+- [x] Compare models only within the same task and evaluation suite.
+- [x] Require high-confidence evidence and at least five samples for both current and candidate models.
+- [x] Require a minimum success rate and material correctness improvement before recommending a candidate.
+- [x] Use latency only as a tie-breaker; never let speed compensate for weaker task success.
+- [x] Return an advisory recommendation with explicit approval requirement; never switch models automatically.
+- [ ] Connect recommendations to the Studio approval UX and persist user decisions.
+- [ ] Calibrate thresholds using repeated behavioral and agentic runs on locally installed models.
