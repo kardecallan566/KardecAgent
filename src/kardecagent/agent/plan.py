@@ -165,22 +165,36 @@ def parse_plan(content: str) -> ExecutionPlan:
         raise PlanError("security-sensitive plans require security_requirements")
     deterministic_operation = None
     if raw_operation is not None:
-        if not isinstance(raw_operation, dict) or set(raw_operation) != {
-            "kind", "path", "line", "append_text", "expected_sha256"
-        }:
+        if not isinstance(raw_operation, dict):
             raise PlanError("deterministic_operation has an invalid shape")
+        operation_kind = raw_operation.get("kind")
+        if operation_kind == "append_line":
+            expected_keys = {"kind", "path", "line", "append_text", "expected_sha256"}
+            valid_payload = (
+                isinstance(raw_operation.get("append_text"), str)
+                and bool(raw_operation["append_text"])
+            )
+        elif operation_kind == "remove_line":
+            expected_keys = {"kind", "path", "line", "line_index", "expected_sha256"}
+            line_index = raw_operation.get("line_index")
+            valid_payload = (
+                isinstance(line_index, int)
+                and not isinstance(line_index, bool)
+                and line_index >= 0
+            )
+        else:
+            raise PlanError("deterministic_operation contains an unsupported operation kind")
         if (
-            raw_operation.get("kind") != "append_line"
+            set(raw_operation) != expected_keys
             or not isinstance(raw_operation.get("path"), str)
             or not raw_operation["path"]
             or not isinstance(raw_operation.get("line"), str)
             or not raw_operation["line"]
-            or not isinstance(raw_operation.get("append_text"), str)
-            or not raw_operation["append_text"]
             or not isinstance(raw_operation.get("expected_sha256"), str)
             or not re.fullmatch(r"[a-f0-9]{64}", raw_operation["expected_sha256"])
-            or "\\n" in raw_operation["line"]
-            or "\\r" in raw_operation["line"]
+            or "\n" in raw_operation["line"]
+            or "\r" in raw_operation["line"]
+            or not valid_payload
         ):
             raise PlanError("deterministic_operation contains unsupported values")
         deterministic_operation = dict(raw_operation)
