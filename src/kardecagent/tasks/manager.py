@@ -19,7 +19,7 @@ class SubtaskManager:
         project_root: Path,
         *,
         max_subtasks: int = 6,
-        max_depth: int = 1,
+        max_depth: int = 5,
     ) -> None:
         self.project_root = project_root.resolve()
         self.max_subtasks = max_subtasks
@@ -68,6 +68,19 @@ class SubtaskManager:
             plan_steps = item.get("plan_steps", [])
             if not isinstance(plan_steps, list) or any(isinstance(x, bool) or not isinstance(x, int) or x < 1 for x in plan_steps):
                 raise SubtaskDecompositionError("plan_steps must be a list of positive integers")
+            execution_steps = item.get("execution_steps", [])
+            if not isinstance(execution_steps, list) or any(
+                not isinstance(x, str) or not x.strip() for x in execution_steps
+            ):
+                raise SubtaskDecompositionError("execution_steps must be a list of non-empty strings")
+            parent_id = item.get("parent_id")
+            if parent_id is not None and (
+                not isinstance(parent_id, str) or not parent_id.strip() or len(parent_id) > 40
+            ):
+                raise SubtaskDecompositionError("parent_id must be a non-empty string of at most 40 characters")
+            depth = item.get("depth", 0)
+            if isinstance(depth, bool) or not isinstance(depth, int) or not 0 <= depth <= self.max_depth:
+                raise SubtaskDecompositionError(f"depth must be an integer between 0 and {self.max_depth}")
             board.add(Subtask(
                 id=sid,
                 title=title.strip(),
@@ -77,6 +90,9 @@ class SubtaskManager:
                 dependencies=tuple(dependencies),
                 completion_criteria=tuple(criteria),
                 plan_steps=tuple(plan_steps),
+                execution_steps=tuple(x.strip() for x in execution_steps),
+                parent_id=parent_id,
+                depth=depth,
             ))
 
         self._validate_dependencies(board)

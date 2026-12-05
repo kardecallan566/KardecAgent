@@ -282,3 +282,197 @@ def test_parse_plan_preserves_deterministic_python_symbol_insertion():
     plan = parse_plan(json.dumps(payload, ensure_ascii=False))
 
     assert plan.deterministic_operation == operation
+
+
+def test_deterministic_python_replacement_review_shows_exact_before_and_after():
+    plan = ExecutionPlan(
+        "Replace greet",
+        ["Inspect", "Replace greet"],
+        ["Parse Python syntax"],
+        completion_criteria=["New definition is present"],
+        deterministic_operation={
+            "kind": "replace_python_symbol",
+            "path": "src/app.py",
+            "symbol_name": "greet",
+            "symbol_kind": "function",
+            "start_line": 2,
+            "end_line": 3,
+            "original_span": "def greet():\n    return 'old'\n",
+            "replacement_span": "def greet():\n    return 'new'\n",
+            "expected_sha256": "a" * 64,
+        },
+    )
+
+    preview = plan.format_for_review()
+
+    assert "Prévia da alteração (somente o trecho afetado):" in preview
+    assert "--- a/src/app.py" in preview
+    assert "+++ b/src/app.py" in preview
+    assert "-    return 'old'" in preview
+    assert "+    return 'new'" in preview
+
+
+def test_deterministic_python_insertion_review_shows_anchor_and_inserted_block():
+    plan = ExecutionPlan(
+        "Insert helper",
+        ["Inspect", "Insert helper"],
+        ["Parse Python syntax"],
+        completion_criteria=["Helper is present"],
+        deterministic_operation={
+            "kind": "insert_python_symbol",
+            "path": "src/app.py",
+            "symbol_name": "helper",
+            "symbol_kind": "function",
+            "anchor_name": "main",
+            "position": "before",
+            "insert_at_line": 0,
+            "inserted_block": "def helper():\n    return 1",
+            "expected_sha256": "b" * 64,
+        },
+    )
+
+    preview = plan.format_for_review()
+
+    assert "@@ before function main @@" in preview
+    assert "+def helper():" in preview
+    assert "+    return 1" in preview
+
+
+def test_deterministic_removal_review_marks_only_removed_source():
+    plan = ExecutionPlan(
+        "Remove obsolete",
+        ["Inspect", "Remove obsolete"],
+        ["Parse Python syntax"],
+        completion_criteria=["Obsolete definition is absent"],
+        deterministic_operation={
+            "kind": "remove_python_symbol",
+            "path": "src/app.py",
+            "symbol_name": "obsolete",
+            "symbol_kind": "function",
+            "start_line": 4,
+            "end_line": 5,
+            "original_span": "def obsolete():\n    pass\n",
+            "expected_sha256": "c" * 64,
+        },
+    )
+
+    preview = plan.format_for_review()
+
+    assert "@@ linhas 4-5 @@" in preview
+    assert "-def obsolete():" in preview
+    assert "-    pass" in preview
+
+
+def test_batch_write_files_plan_requires_exact_original_snapshot_and_unique_paths():
+    import hashlib
+    first = "value = 1\n"
+    second = "value = 2\n"
+    payload = {
+        "summary": "Update two modules",
+        "steps": ["Inspect both files", "Apply coordinated replacements"],
+        "validation": ["Read back both files"],
+        "completion_criteria": ["Both files contain the approved replacements"],
+        "deterministic_operation": {
+            "kind": "batch_write_files",
+            "files": [
+                {
+                    "path": "one.py", "original_content": first,
+                    "content": "value = 10\n",
+                    "expected_sha256": hashlib.sha256(first.encode()).hexdigest(),
+                },
+                {
+                    "path": "two.py", "original_content": second,
+                    "content": "value = 20\n",
+                    "expected_sha256": hashlib.sha256(second.encode()).hexdigest(),
+                },
+            ],
+        },
+    }
+    import json
+    plan = parse_plan(json.dumps(payload))
+    preview = plan.format_for_review()
+    assert "Arquivo: one.py" in preview
+    assert "-value = 1" in preview
+    assert "+value = 10" in preview
+    assert "Arquivo: two.py" in preview
+    assert "+value = 20" in preview
+
+    payload["deterministic_operation"]["files"][0]["expected_sha256"] = "0" * 64
+    with pytest.raises(PlanError, match="unsupported values"):
+        parse_plan(json.dumps(payload))
+
+
+def test_batch_write_files_plan_rejects_duplicate_paths():
+    import hashlib
+    import json
+    original = "x = 1\n"
+    item = {
+        "path": "same.py", "original_content": original, "content": "x = 2\n",
+        "expected_sha256": hashlib.sha256(original.encode()).hexdigest(),
+    }
+    payload = {
+        "summary": "Update duplicate",
+        "steps": ["Inspect", "Update"],
+        "validation": ["Read back"],
+        "completion_criteria": ["Both edits verified"],
+        "deterministic_operation": {"kind": "batch_write_files", "files": [item, item]},
+    }
+    with pytest.raises(PlanError, match="unsupported values"):
+        parse_plan(json.dumps(payload))
+
+
+
+def test_batch_write_files_plan_accepts_one_approval_gated_replacement():
+    import hashlib
+    import json
+
+    original = 'a = 5+5\nprint(a)\n'
+    replacement = 'def calcular(a, b):\n    return a + b\n'
+    payload = {
+        "summary": "Replace loucura.py with a calculator",
+        "steps": ["Inspect loucura.py", "Replace the complete file and read it back"],
+        "validation": ["Compile loucura.py", "Read back exact content"],
+        "completion_criteria": ["The file contains the approved calculator"],
+        "deterministic_operation": {
+            "kind": "batch_write_files",
+            "files": [{
+                "path": "loucura.py",
+                "original_content": original,
+                "content": replacement,
+                "expected_sha256": hashlib.sha256(original.encode("utf-8")).hexdigest(),
+            }],
+        },
+    }
+
+    plan = parse_plan(json.dumps(payload, ensure_ascii=False))
+
+    assert plan.deterministic_operation["kind"] == "batch_write_files"
+    assert len(plan.deterministic_operation["files"]) == 1
+    preview = plan.format_for_review()
+    assert "-a = 5+5" in preview
+    assert "+def calcular(a, b):" in preview
+
+
+def test_batch_write_files_plan_rejects_one_file_with_incorrect_fingerprint():
+    import json
+
+    payload = {
+        "summary": "Replace one file",
+        "steps": ["Inspect", "Replace"],
+        "validation": ["Read back"],
+        "completion_criteria": ["File is replaced"],
+        "deterministic_operation": {
+            "kind": "batch_write_files",
+            "files": [{
+                "path": "loucura.py",
+                "original_content": "old\n",
+                "content": "new\n",
+                "expected_sha256": "0" * 64,
+            }],
+        },
+    }
+
+    with pytest.raises(PlanError, match="unsupported values"):
+        parse_plan(json.dumps(payload))
+
+

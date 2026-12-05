@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from kardecagent.agent.loop import AgentLoop, _deterministic_literal_append_operation, _deterministic_literal_remove_operation, _deterministic_python_symbol_remove_operation, _deterministic_python_symbol_replace_operation, _deterministic_python_symbol_insert_operation, _deterministic_simple_file_plan, _validate_specialist_reassignment
+from kardecagent.agent.loop import AgentLoop, _deterministic_code_from_history_replacement_operation, _deterministic_literal_append_operation, _deterministic_literal_remove_operation, _deterministic_python_symbol_remove_operation, _deterministic_python_symbol_replace_operation, _deterministic_python_symbol_insert_operation, _deterministic_calculator_file_replacement_operation, _deterministic_simple_file_plan, _validate_specialist_reassignment
 from kardecagent.agent.plan import ExecutionPlan, PlanTracker, parse_plan
 from kardecagent.agent.recovery import RecoveryResult
 from kardecagent.agent.state import TaskState, TaskStatus
@@ -612,6 +612,247 @@ def test_deterministic_plan_fallback_handles_single_file_edit():
     assert plan.steps[1].startswith("Aplicar a alteração")
 
 
+def test_calculator_replacement_prepares_exact_single_file_snapshot_for_typoed_request(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = 'a = 5+5\nprint(a)\nprint("kardec")\n'
+    target.write_text(original, encoding="utf-8")
+    task = "excelente vamos subistutir todos esses conteudo por uma calculadora simples em python"
+    history = [
+        {"role": "user", "content": "oque tem dentro do arquivo loucura.py?"},
+        {"role": "assistant", "content": "O arquivo contém três linhas."},
+    ]
+
+    plan = _deterministic_simple_file_plan(task, history)
+    assert plan is not None
+    operation = _deterministic_calculator_file_replacement_operation(
+        tmp_path, task, "loucura.py"
+    )
+    assert operation is not None
+    assert operation["kind"] == "batch_write_files"
+    assert len(operation["files"]) == 1
+    assert operation["files"][0]["original_content"] == original
+    assert operation["files"][0]["expected_sha256"]
+    assert "def calcular(" in operation["files"][0]["content"]
+    assert "ZeroDivisionError" in operation["files"][0]["content"]
+    assert 'print("kardec")' not in operation["files"][0]["content"]
+
+
+def test_calculator_replacement_plan_is_deterministic_and_keeps_approval_gate(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = "a = 5+5\nprint(a)\n"
+    target.write_text(original, encoding="utf-8")
+    task = "vamos subistutir todos esses conteudo por uma calculadora simples em python"
+    history = [{"role": "user", "content": "oque tem dentro do arquivo loucura.py?"}]
+
+    class NoModelPlanning:
+        model = "lfm3:latest"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise AssertionError("a bounded calculator replacement must not call the model")
+
+    loop = AgentLoop(NoModelPlanning(), Settings(max_iterations=2))
+    state = TaskState(task, str(tmp_path))
+    plan = loop._create_plan(tmp_path, task, state, conversation_history=history)
+
+    assert plan is not None
+    assert plan.deterministic_operation["kind"] == "batch_write_files"
+    assert "Substituir todo o conteúdo de loucura.py" in plan.summary
+    assert "print(a)" in plan.format_for_review()
+    assert "def calcular(" in plan.format_for_review()
+    assert any(
+        event.event_type == "plan_fallback_created"
+        and event.data.get("requires_user_approval") is True
+        for event in state.events
+    )
+
+
+@pytest.mark.parametrize("model_name", ["qwen2.5-coder:3b", "lfm3:latest", "llama3.1:8b", "provider-custom:model"])
+def test_followup_put_this_code_in_file_reuses_previous_assistant_python_block_without_model(tmp_path: Path, model_name: str):
+    target = tmp_path / "loucura.py"
+    original = 'a = 5+5\nprint(a)\n'
+    target.write_text(original, encoding="utf-8")
+    approved_code = (
+        "def soma(a, b):\n"
+        "    return a + b\n\n"
+        "def subtracao(a, b):\n"
+        "    return a - b\n\n"
+        "def multiplicacao(a, b):\n"
+        "    return a * b\n\n"
+        "def divisao(a, b):\n"
+        "    if b == 0:\n"
+        "        raise ZeroDivisionError('divisao por zero')\n"
+        "    return a / b\n\n"
+        "if __name__ == '__main__':\n"
+        "    print(soma(5, 5))\n"
+    )
+    history = [
+        {"role": "user", "content": "quero saber o que tem dentro do arquivo loucura.py"},
+        {"role": "assistant", "content": "O arquivo contém duas linhas."},
+        {"role": "assistant", "content": "Aqui está o código solicitado:\n\n```python\n" + approved_code.rstrip() + "\n```"},
+    ]
+    task = "certo agora coloque esse codigo dentro do arquivo loucura.py"
+
+    class NoModel:
+        model = model_name
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise AssertionError("copying an explicit prior code block must not call the model")
+
+    approvals = []
+    loop = AgentLoop(NoModel(), Settings(max_iterations=1))
+    state = loop.run(
+        tmp_path, task, conversation_history=history,
+        approval_callback=lambda plan: approvals.append(plan.format_for_review()) or True,
+    )
+
+    assert state.status is TaskStatus.COMPLETED, [
+        (event.event_type, event.message, event.data) for event in state.events[-12:]
+    ]
+    assert len(approvals) == 1
+    assert "def soma(a, b):" in approvals[0]
+    assert "def divisao(a, b):" in approvals[0]
+    assert target.read_text(encoding="utf-8") == approved_code
+    completed = next(
+        event for event in state.events
+        if event.event_type == "file_transaction_completed"
+    )
+    assert completed.data["readback_verified"] is True
+    assert completed.data["model_inference_used"] is False
+
+
+def test_followup_code_recovery_never_falls_back_to_an_older_assistant_turn(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("old = True\n", encoding="utf-8")
+    history = [
+        {"role": "assistant", "content": "Código antigo:\n\n```python\nold_code = True\n```"},
+        {"role": "user", "content": "agora revise o código"},
+        {"role": "assistant", "content": "A revisão encontrou um problema, não vou sugerir código ainda."},
+    ]
+
+    operation = _deterministic_code_from_history_replacement_operation(
+        tmp_path,
+        "coloque esse código dentro do arquivo loucura.py",
+        "loucura.py",
+        history,
+    )
+
+    assert operation is None
+    assert target.read_text(encoding="utf-8") == "old = True\n"
+
+
+def test_followup_code_recovery_rejects_multiple_blocks_in_latest_assistant_turn(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("old = True\n", encoding="utf-8")
+    history = [
+        {"role": "assistant", "content": (
+            "Primeiro:\n```python\na = 1\n```\n"
+            "Segundo:\n```python\nb = 2\n```"
+        )},
+    ]
+
+    operation = _deterministic_code_from_history_replacement_operation(
+        tmp_path,
+        "coloque esse código dentro do arquivo loucura.py",
+        "loucura.py",
+        history,
+    )
+
+    assert operation is None
+    assert target.read_text(encoding="utf-8") == "old = True\n"
+
+
+def test_referenced_code_write_fails_closed_when_latest_reply_has_no_valid_block(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = "old = True\n"
+    target.write_text(original, encoding="utf-8")
+    history = [
+        {"role": "assistant", "content": "Código anterior:\n```python\nold_code = True\n```"},
+        {"role": "user", "content": "revise o código"},
+        {"role": "assistant", "content": "Encontrei um problema, preciso de mais contexto."},
+    ]
+
+    class NoModel:
+        model = "provider-custom:model"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise AssertionError("ambiguous referenced-code writes must not invoke any model")
+
+    loop = AgentLoop(NoModel(), Settings(max_iterations=1))
+    state = loop.run(
+        tmp_path,
+        "coloque esse código dentro do arquivo loucura.py",
+        conversation_history=history,
+        approval_callback=lambda plan: True,
+    )
+
+    assert state.status is TaskStatus.FAILED
+    assert target.read_text(encoding="utf-8") == original
+    assert any(event.event_type == "referenced_code_unavailable" for event in state.events)
+    assert not any(event.event_type == "plan_created" for event in state.events)
+
+
+def test_calculator_replacement_executes_only_after_approval_and_verifies_readback(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = 'a = 5+5\nprint(a)\nprint("kardec")\n'
+    target.write_text(original, encoding="utf-8")
+    task = "vamos subistutir todos esses conteudo por uma calculadora simples em python"
+    history = [{"role": "user", "content": "oque tem dentro do arquivo loucura.py?"}]
+
+    class NoModelExecution:
+        model = "lfm3:latest"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise AssertionError("deterministic one-file execution must not call the model")
+
+    approvals = []
+    loop = AgentLoop(NoModelExecution(), Settings(max_iterations=2))
+    state = loop.run(
+        tmp_path,
+        task,
+        conversation_history=history,
+        approval_callback=lambda plan: approvals.append(plan.format_for_review()) or True,
+    )
+
+    assert state.status is TaskStatus.COMPLETED, [
+        (event.event_type, event.message, event.data) for event in state.events[-12:]
+    ]
+    assert len(approvals) == 1
+    assert "print(a)" in approvals[0]
+    final_content = target.read_text(encoding="utf-8")
+    assert "def calcular(" in final_content
+    assert 'if operacao == "/":' in final_content
+    assert "ZeroDivisionError" in final_content
+    assert 'print("kardec")' not in final_content
+    transaction = next(
+        event for event in state.events
+        if event.event_type == "file_transaction_completed"
+    )
+    assert transaction.data["readback_verified"] is True
+    assert transaction.data["model_inference_used"] is False
+
+
+def test_calculator_replacement_rejected_by_user_does_not_modify_file(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    original = "a = 5+5\nprint(a)\n"
+    target.write_text(original, encoding="utf-8")
+    task = "vamos subistutir todos esses conteudo por uma calculadora simples em python"
+    history = [{"role": "user", "content": "oque tem dentro do arquivo loucura.py?"}]
+
+    class NoModelPlanning:
+        model = "lfm3:latest"
+
+        def chat(self, messages: list[dict]) -> LLMResponse:
+            raise AssertionError("planning must be deterministic")
+
+    state = AgentLoop(NoModelPlanning(), Settings(max_iterations=2)).run(
+        tmp_path, task, conversation_history=history,
+        approval_callback=lambda _plan: False,
+    )
+    assert state.status is TaskStatus.FAILED
+    assert target.read_text(encoding="utf-8") == original
+    assert not any(event.event_type == "file_transaction_started" for event in state.events)
+
+
 def test_deterministic_plan_fallback_rejects_general_or_multi_file_requests():
     assert _deterministic_simple_file_plan("crie um plano de implementação para o projeto") is None
     assert _deterministic_simple_file_plan("refatore toda a aplicação e altere vários arquivos") is None
@@ -695,7 +936,7 @@ def test_single_file_edit_skips_model_planning_and_preserves_approval_gate(tmp_p
 def test_single_file_execution_uses_minimal_context_after_plan_approval(tmp_path: Path):
     import json
 
-    (tmp_path / "loucura.py").write_text("print('antes')\\n", encoding="utf-8")
+    (tmp_path / "loucura.py").write_text("print('antes')\n", encoding="utf-8")
 
     class ContextInspectingLLM:
         model = "lfm3:latest"
@@ -1326,3 +1567,175 @@ def test_python_symbol_insertion_executes_after_approval_and_preserves_valid_syn
     )
     assert event.data["operation"] == "insert_python_symbol"
     assert event.data["readback_verified"] is True
+
+
+def test_approved_multi_file_transaction_completes_with_exact_readback(tmp_path: Path):
+    import hashlib
+    from kardecagent.agent.plan import ExecutionPlan
+
+    one = "value = 1\n"
+    two = "value = 2\n"
+    (tmp_path / "one.py").write_text(one, encoding="utf-8")
+    (tmp_path / "two.py").write_text(two, encoding="utf-8")
+    operation = {
+        "kind": "batch_write_files",
+        "files": [
+            {
+                "path": "one.py", "original_content": one, "content": "value = 10\n",
+                "expected_sha256": hashlib.sha256(one.encode()).hexdigest(),
+            },
+            {
+                "path": "two.py", "original_content": two, "content": "value = 20\n",
+                "expected_sha256": hashlib.sha256(two.encode()).hexdigest(),
+            },
+        ],
+    }
+    plan = ExecutionPlan(
+        "Update two modules", ["Inspect both", "Apply transaction"],
+        ["Read back both"], completion_criteria=["Both files updated", "Read-back verified"],
+        deterministic_operation=operation,
+    )
+    loop = AgentLoop(FakeLLM([]), Settings(max_iterations=1))
+    state = TaskState("update two modules", str(tmp_path))
+    state.transition(TaskStatus.RUNNING, reason="Test starts with an approved plan.")
+    result = loop.execute_approved_plan(tmp_path, state.task, plan, state)
+
+    assert result.status is TaskStatus.COMPLETED
+    assert (tmp_path / "one.py").read_text(encoding="utf-8") == "value = 10\n"
+    assert (tmp_path / "two.py").read_text(encoding="utf-8") == "value = 20\n"
+    completed = next(event for event in result.events if event.event_type == "file_transaction_completed")
+    assert completed.data["changed_paths"] == ["one.py", "two.py"]
+    assert completed.data["readback_verified"] is True
+
+
+def test_approved_multi_file_transaction_refuses_stale_second_file_without_partial_write(tmp_path: Path):
+    import hashlib
+    from kardecagent.agent.plan import ExecutionPlan
+
+    one = "value = 1\n"
+    two = "value = 2\n"
+    (tmp_path / "one.py").write_text(one, encoding="utf-8")
+    (tmp_path / "two.py").write_text("user edit\n", encoding="utf-8")
+    operation = {
+        "kind": "batch_write_files",
+        "files": [
+            {
+                "path": "one.py", "original_content": one, "content": "value = 10\n",
+                "expected_sha256": hashlib.sha256(one.encode()).hexdigest(),
+            },
+            {
+                "path": "two.py", "original_content": two, "content": "value = 20\n",
+                "expected_sha256": hashlib.sha256(two.encode()).hexdigest(),
+            },
+        ],
+    }
+    plan = ExecutionPlan(
+        "Update two modules", ["Inspect both", "Apply transaction"],
+        ["Read back both"], completion_criteria=["Both files updated"],
+        deterministic_operation=operation,
+    )
+    loop = AgentLoop(FakeLLM([]), Settings(max_iterations=1))
+    state = TaskState("update two modules", str(tmp_path))
+    state.transition(TaskStatus.RUNNING, reason="Test starts with an approved plan.")
+    result = loop.execute_approved_plan(tmp_path, state.task, plan, state)
+
+    assert result.status is TaskStatus.FAILED
+    assert (tmp_path / "one.py").read_text(encoding="utf-8") == one
+    assert (tmp_path / "two.py").read_text(encoding="utf-8") == "user edit\n"
+
+
+def test_deterministic_remove_last_line_builds_exact_fingerprint_guarded_operation(tmp_path: Path):
+    import hashlib
+
+    original = 'print("first")\nprint("last")\n'
+    target = tmp_path / "loucura.py"
+    target.write_text(original, encoding="utf-8")
+
+    operation = _deterministic_literal_remove_operation(
+        tmp_path, "apague a ultima linha do arquivo loucura.py", "loucura.py"
+    )
+
+    assert operation == {
+        "kind": "remove_line",
+        "path": "loucura.py",
+        "line": 'print("last")',
+        "line_index": 1,
+        "expected_sha256": hashlib.sha256(original.encode("utf-8")).hexdigest(),
+    }
+
+
+def test_deterministic_remove_last_line_executes_without_model_and_preserves_newline(tmp_path: Path):
+    original = 'print("first")\nprint("last")\n'
+    target = tmp_path / "loucura.py"
+    target.write_text(original, encoding="utf-8")
+
+    class NoModel:
+        model = "lfm3:latest"
+
+        def chat(self, _messages):
+            raise AssertionError("last-line removal must not require model inference")
+
+    loop = AgentLoop(NoModel(), Settings(max_iterations=2))
+    task = "quero que voce apague a ultima linha do arquivo loucura.py"
+    state = TaskState(task, str(tmp_path))
+    state.transition(TaskStatus.RUNNING, reason="Test starts with an approved task.")
+    plan = loop._create_plan(tmp_path, task, state)
+
+    assert plan is not None and plan.deterministic_operation is not None
+    assert plan.deterministic_operation["kind"] == "remove_line"
+
+    result = loop.execute_approved_plan(tmp_path, task, plan, state)
+
+    assert result.status is TaskStatus.COMPLETED
+    assert target.read_text(encoding="utf-8") == 'print("first")\n'
+    assert any(
+        event.event_type == "deterministic_microtask_started"
+        and event.data.get("model_inference_required") is False
+        for event in result.events
+    )
+
+
+def test_deterministic_remove_last_duplicate_line_uses_approved_position(tmp_path: Path):
+    original = 'print("same")\nprint("same")\n'
+    target = tmp_path / "loucura.py"
+    target.write_text(original, encoding="utf-8")
+
+    class NoModel:
+        model = "lfm3:latest"
+
+        def chat(self, _messages):
+            raise AssertionError("last-line removal must not require model inference")
+
+    loop = AgentLoop(NoModel(), Settings(max_iterations=2))
+    task = "apague a última linha do arquivo loucura.py"
+    state = TaskState(task, str(tmp_path))
+    state.transition(TaskStatus.RUNNING, reason="Test starts with an approved task.")
+    plan = loop._create_plan(tmp_path, task, state)
+
+    assert plan is not None and plan.deterministic_operation is not None
+    result = loop.execute_approved_plan(tmp_path, task, plan, state)
+
+    assert result.status is TaskStatus.COMPLETED
+    assert target.read_text(encoding="utf-8") == 'print("same")\n'
+
+
+def test_simple_append_request_completes_and_reports_readback_without_model(tmp_path: Path):
+    target = tmp_path / "loucura.py"
+    target.write_text("# arquivo de teste\n", encoding="utf-8")
+
+    class NoModel:
+        model = "lfm3:latest"
+
+        def chat(self, _messages):
+            raise AssertionError("A literal one-line append should not need model inference")
+
+    loop = AgentLoop(NoModel(), Settings(max_iterations=1))
+    task = 'coloque o comando printo("kaka") dentro do arquivo loucura.py'
+    state = loop.run(tmp_path, task, approval_callback=lambda _plan: True)
+
+    assert state.status is TaskStatus.COMPLETED
+    assert target.read_text(encoding="utf-8") == '# arquivo de teste\nprinto("kaka")\n'
+    completed = next(event for event in state.events if event.event_type == "deterministic_microtask_completed")
+    assert completed.data["operation"] == "append_line"
+    assert completed.data["readback_verified"] is True
+    assert completed.data["model_inference_used"] is False

@@ -432,3 +432,61 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [ ] Add multi-edit transactions with one aggregate diff and approval.
 - [ ] Surface structured diff previews and syntax diagnostics directly in the Studio approval UI.
 - [ ] Extend structural editing to other languages through language-specific parsers, never regex-only guessing.
+
+
+## M11 / Runtime Task-aware Model Routing and Diagnostics
+
+- [x] Infer task requirements from explicit task metadata, tool schemas, image payloads and structured-output protocol markers.
+- [x] Assess installed model capabilities and context headroom using provider metadata rather than model-name heuristics.
+- [x] Integrate routing into planning and execution before the first model request/action.
+- [x] Keep the active model when it already satisfies the task requirements and context budget.
+- [x] Require explicit user approval before a capability-driven model switch; preserve the one-switch-per-task limit.
+- [x] Record candidate eligibility, task signals, estimated prompt tokens, input limits, overflow, compaction and approval outcome in task events.
+- [x] Show model selection, candidate comparisons and decision status in the Studio Tasks telemetry.
+- [x] Surface Ollama `/api/show` template metadata as a diagnostic without conflating it with GGUF `tokenizer.chat_template` or daemon Go TEMPLATE support.
+- [x] Add opt-in live Ollama checks for native tool protocol and the exact numeric line-range deletion/read-back scenario.
+- [ ] Execute the opt-in checks in the user's local Ollama environment with the installed small and large models; capture model digests and actual context/template diagnostics.
+- [ ] Add provider conformance suites for native tools, JSON mode, context reporting, vision payloads and error semantics.
+- [ ] Feed persisted behavioral benchmark evidence into task-aware candidate ranking only after repeated task-specific samples.
+- [ ] Validate end-to-end approval UX, resume behavior and model switch telemetry in the packaged Studio build.
+
+
+## M12 / Recursive Execution Without Model-Switch Consent
+
+- [x] Treat model switching as an optional optimization; a declined or unavailable switch must not cancel an otherwise permitted task.
+- [x] Retry the approved plan only through the existing bounded recovery policy before decomposing further.
+- [x] Split oversized multi-step subtasks into balanced, ordered child slices.
+- [x] Split a single oversized step into inspect, smallest-change implementation, and verification phases.
+- [x] Recursively split eligible context, output, protocol and iteration-limit failures up to depth 5 and a shared 32-child budget.
+- [x] Preserve the same selected model, approved parent plan, exact file scope, specialist role and permissions for every descendant; never request or perform an implicit model switch.
+- [x] Make a planning-time refusal sticky for the entire task; descendant subtasks do not prompt for the same switch again.
+- [x] Revoke future switch prompts without resetting a different model that was already explicitly approved earlier in the task.
+- [x] Reject model-generated subtask scopes broader than `impact_analysis.planned_paths` when approved path metadata exists.
+- [x] Persist hierarchy metadata and emit recursive decomposition start/progress/completion events with child evidence.
+- [x] Add regression coverage proving a declined large-model recommendation still completes through the small model's recursive child tasks.
+- [ ] Validate on real Ollama models, including a task requiring more than five leaf operations and interruption/resume during nested execution.
+- [ ] Surface nested task hierarchy, depth, retries, remaining decomposition budget and per-child verification in Studio Tasks.
+- [ ] Extend resumability to restore the exact nested child cursor rather than replaying the parent subtask after interruption.
+
+
+## M13 / Durable Nested Task Resume
+
+- [x] Persist nested child boards recursively instead of retaining only the root board snapshot.
+- [x] Preserve child execution steps, parent IDs, depth, evidence, cursors and shared decomposition-budget metadata.
+- [x] Recover interrupted RUNNING nodes recursively while keeping completed descendants untouched.
+- [x] Resume an existing persisted child tree before re-executing its parent objective.
+- [x] Add regression tests for three-level recovery, nested serialization and hierarchy validation.
+- [ ] Validate restart/resume end-to-end through the packaged Studio runtime and confirm no completed leaf is executed again.
+- [ ] Add fault-injection coverage for process termination between journal append and atomic snapshot replacement.
+
+
+## M14 / Capability routing and bounded Ollama protocol execution
+
+- [x] Separate native tool-calling capability from provider-side JSON-schema output mode; a supplied tool schema must not create a redundant structured-output requirement.
+- [x] Keep explicit response_format / standalone JSON-schema tasks strict.
+- [x] Preserve the selected provider/model identity on request exceptions, including when a user-approved switch occurs during the request.
+- [x] Apply one wall-clock deadline to native tool calling and all same-model protocol fallback attempts.
+- [x] Add regression tests for tool-capable Ollama models with structured_output=unknown and for shared fallback deadlines.
+- [ ] Validate full Python suite and Studio CI on the final SHA.
+- [ ] Run Ollama behavioral tests against installed small models (including qwen2.5-coder:3b and lfm3:latest) and capture actual provider/model identity, request duration and protocol outcome.
+- [ ] Review whether unknown capability cases need a bounded behavioral probe for tasks that explicitly require JSON Schema output.
