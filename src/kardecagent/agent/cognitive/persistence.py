@@ -32,6 +32,15 @@ class CognitiveSnapshotStore:
             raise ValueError("project_root must be an existing directory")
         self.directory = self.project_root / ".kardecagent" / "cognitive"
 
+    def _ensure_safe_directory(self, *, create: bool = False) -> None:
+        parent = self.project_root / ".kardecagent"
+        if parent.is_symlink() or self.directory.is_symlink():
+            raise CognitiveSnapshotError("cognitive snapshot directory cannot be a symlink")
+        if create:
+            self.directory.mkdir(parents=True, exist_ok=True)
+        if self.directory.exists() and self.directory.resolve().parent != parent.resolve():
+            raise CognitiveSnapshotError("cognitive snapshot directory escapes the project")
+
     def path_for(self, identifier: str) -> Path:
         if (
             not isinstance(identifier, str)
@@ -66,7 +75,7 @@ class CognitiveSnapshotStore:
         if any(not isinstance(item, DecisionRecord) for item in decision_list):
             raise CognitiveSnapshotError("decisions must contain DecisionRecord values")
         decision_ids = [item.decision_id for item in decision_list]
-        if len(set(decision_ids)) != len(decision_ids):
+        if len(set(decision_ids)) != len(decision_list):
             raise CognitiveSnapshotError("decision IDs must be unique")
 
         payload = {
@@ -82,6 +91,9 @@ class CognitiveSnapshotStore:
         ).hexdigest()
 
         target = self.path_for(aggregate.task_id)
+        self._ensure_safe_directory()
+        if target.is_symlink():
+            raise CognitiveSnapshotError("cognitive snapshot file cannot be a symlink")
         if target.exists():
             previous = self._read_payload(target)
             previous_sequence = previous["journal_sequence"]
@@ -94,14 +106,14 @@ class CognitiveSnapshotStore:
                     "conflicting cognitive snapshot for the same journal sequence"
                 )
 
-        self.directory.mkdir(parents=True, exist_ok=True)
+        self._ensure_safe_directory(create=True)
         fd, temp_name = tempfile.mkstemp(
             prefix=target.name + ".", suffix=".tmp", dir=self.directory
         )
         try:
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\\n") as handle:
                 json.dump(payload, handle, ensure_ascii=False, sort_keys=True, indent=2)
-                handle.write("\n")
+                handle.write("\\n")
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temp_name, target)
@@ -121,15 +133,20 @@ class CognitiveSnapshotStore:
                 os.unlink(temp_name)
         return target
 
-    def load(self, identifier: str, *, journal_sequence: int) -> tuple[TaskAggregate, tuple[DecisionRecord, ...]] | None:
+    def load(
+        self, identifier: str, *, journal_sequence: int
+    ) -> tuple[TaskAggregate, tuple[DecisionRecord, ...]] | None:
         """Load only a snapshot exactly aligned with the authoritative journal.
 
-        A missing or stale snapshot is a cache miss, never a reason to rewind or
-        override TaskStore/TaskJournal state.
+        A snapshot behind the journal is a cache miss. A snapshot ahead of it
+        signals an inconsistent journal and must never be silently accepted.
         """
         if type(journal_sequence) is not int or journal_sequence < 0:
             raise CognitiveSnapshotError("journal_sequence must be a non-negative integer")
         target = self.path_for(identifier)
+        self._ensure_safe_directory()
+        if target.is_symlink():
+            raise CognitiveSnapshotError("cognitive snapshot file cannot be a symlink")
         if not target.is_file():
             return None
         payload = self._read_payload(target)
@@ -137,8 +154,11 @@ class CognitiveSnapshotStore:
             raise CognitiveSnapshotError("cognitive snapshot task ID mismatch")
         if Path(payload["project_root"]).resolve() != self.project_root:
             raise CognitiveSnapshotError("cognitive snapshot belongs to another project")
-        if payload["journal_sequence"] != journal_sequence:
+        snapshot_sequence = payload["journal_sequence"]
+        if snapshot_sequence < journal_sequence:
             return None
+        if snapshot_sequence > journal_sequence:
+            raise CognitiveSnapshotError("cognitive snapshot is ahead of the authoritative journal")
         aggregate = TaskAggregate.from_dict(payload["aggregate"])
         if aggregate.task_id != identifier:
             raise CognitiveSnapshotError("aggregate task ID mismatch")
