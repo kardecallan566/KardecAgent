@@ -54,6 +54,7 @@ def make_loop(monkeypatch, *, evidence=True):
 def test_agent_loop_adapter_uses_existing_approved_plan_executor():
     loop, captured = make_loop(None)
     parent_state = TaskState("Implement feature", "/tmp/project")
+    parent_state.transition(TaskStatus.RUNNING, reason="Approved parent task is active")
     result = loop.execute_specialist_handoff(
         Path("/tmp/project"),
         parent_plan(),
@@ -77,9 +78,33 @@ def test_agent_loop_adapter_does_not_report_completion_without_evidence():
     result = loop.execute_specialist_handoff(
         Path("/tmp/project"),
         parent_plan(),
-        TaskState("Implement feature", "/tmp/project"),
+        active_parent_state(),
         handoff(),
     )
 
     assert result.status == "blocked"
     assert result.evidence == ()
+
+
+
+def active_parent_state():
+    state = TaskState("Implement feature", "/tmp/project")
+    state.transition(TaskStatus.RUNNING, reason="Approved parent task is active")
+    return state
+
+
+def test_agent_loop_adapter_rejects_cross_task_or_workspace_handoffs():
+    loop, _ = make_loop(None)
+    parent = active_parent_state()
+    from dataclasses import replace
+    import pytest
+
+    with pytest.raises(ValueError, match="parent task identity"):
+        loop.execute_specialist_handoff(
+            Path("/tmp/project"), parent_plan(), parent,
+            replace(handoff(), parent_task="Different task"),
+        )
+    with pytest.raises(ValueError, match="project root"):
+        loop.execute_specialist_handoff(
+            Path("/tmp/other"), parent_plan(), parent, handoff(),
+        )
