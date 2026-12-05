@@ -6,7 +6,7 @@ from kardecagent.llm.context_budget import ContextBudgetManager
 def test_fallback_token_count_is_marked_estimated():
     manager = ContextBudgetManager()
     count, kind = manager.count_text("a" * 30)
-    assert count == 30
+    assert count == 12
     assert kind == "estimated"
 
 
@@ -283,3 +283,12 @@ def test_budget_for_profile_rejects_invalid_provider_metadata():
         ContextBudgetManager().budget_for_profile(
             SimpleNamespace(context_window=True, parameter_billions=None)
         )
+
+
+def test_fallback_estimator_does_not_treat_every_utf8_byte_as_a_token():
+    manager = ContextBudgetManager()
+    count, kind = manager.count_text("Você · recebeu uma mensagem sobre o arquivo loucura.py")
+
+    assert kind == "estimated"
+    assert count < len("Você · recebeu uma mensagem sobre o arquivo loucura.py".encode("utf-8"))
+    assert count > 0
