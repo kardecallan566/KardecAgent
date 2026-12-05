@@ -13,6 +13,8 @@ from ..config import Settings
 from ..harness import load_registry
 from ..harness.registry import compose_system_prompt
 from ..project import detect_project, discover_command, project_inventory, scan_project, validate_project
+from ..project.post_edit_validation import validate_changed_files
+from ..project.language_validators import discover_language_commands
 from ..project.dependencies import discover_audit_command, summarize_audit
 from ..project.test_results import format_for_model, parse_test_result
 from ..tools import (
@@ -146,11 +148,34 @@ class AgentExecutor:
         return {"kind": kind, "available": parsed.available, "command": command,
                 **format_for_model(parsed)}
 
-    def verify(self, root: Path, *, security_required: bool = False) -> dict:
+    def _run_language_checks(self, root: Path) -> list[dict]:
+        """Run only installed, statically discovered language validators."""
+        checks = []
+        for item in discover_language_commands(root):
+            kind = item["kind"]
+            command = item["command"]
+            result = run_command(
+                root, command,
+                timeout=self.settings.command_timeout_seconds,
+                max_output_chars=self.settings.max_command_output_chars,
+            )
+            parsed = parse_test_result(
+                kind, result.stdout, result.stderr, result.returncode, result.timed_out
+            )
+            checks.append({
+                **format_for_model(parsed),
+                "kind": f"{item['language']}_{kind}",
+                "language": item["language"],
+                "command": command,
+            })
+        return checks
+
+    def verify(self, root: Path, *, security_required: bool = False, changed_paths: list[str] | None = None) -> dict:
         checks = [self._run_check(root, kind) for kind in CHECK_KINDS]
         if security_required:
             checks += [self._run_check(root, "security"),
                        self._run_check(root, "dependency_audit")]
+        checks.extend(self._run_language_checks(root))
         summary = summarize_check_results(checks)
         result = {
             "verified": summary["verified"],
@@ -158,6 +183,32 @@ class AgentExecutor:
             "checks": summary["checks"],
             "git": None,
         }
+        if changed_paths:
+            post_edit = validate_changed_files(root, changed_paths)
+            result["post_edit_validation"] = post_edit
+            failed = post_edit["summary"]["failed"]
+            available = post_edit["available"]
+            result["checks"].append({
+                "kind": "post_edit_syntax",
+                "available": available,
+                "passed": failed == 0 if available else None,
+                "status": "failed" if failed else "passed" if available else "skipped",
+                "summary": (
+                    f"{post_edit['summary']['passed']} passed; "
+                    f"{failed} failed; {post_edit['summary']['skipped']} skipped"
+                ),
+                "files": post_edit["files"],
+            })
+            if available:
+                result["summary"]["total"] += 1
+                result["summary"]["available"] += 1
+                if failed:
+                    result["summary"]["failed"] += 1
+                    result["summary"]["verified"] = False
+                    result["verified"] = False
+                else:
+                    result["summary"]["passed"] += 1
+
         profile = detect_project(root)
         if profile.kind in {"web", "static-html"}:
             project_qa = ProjectQAEngine(root).run_static()
@@ -1372,7 +1423,21 @@ class AgentExecutor:
 
                 security_required = plan.security_level in {"sensitive", "high_risk"}
                 state.transition(TaskStatus.VERIFYING, reason="Completion verification started.")
-                verification = self.verify(root, security_required=security_required)
+                latest_changed: dict[str, str] = {}
+                for event in state.events:
+                    if event.event_type != "file_change":
+                        continue
+                    for item in event.data.get("files", event.data.get("changes", [])):
+                        if isinstance(item, dict) and isinstance(item.get("path"), str):
+                            latest_changed[item["path"]] = item.get("change_kind", "modified")
+                changed_paths = sorted(
+                    path for path, kind in latest_changed.items()
+                    if kind != "deleted"
+                )
+                verification = self.verify(
+                    root, security_required=security_required,
+                    changed_paths=changed_paths,
+                )
                 state.record("verification", "Completion verification executed.", verification=verification)
                 if not verification["verified"]:
                     verification_repair_mode = True
