@@ -123,3 +123,17 @@ def test_restart_uses_existing_journal_cursor_without_replaying_completed_step(t
         "plan_step_started",
     ]
     assert durable_events[1]["event"]["data"]["step"] == 1
+
+
+def test_checkpoint_rejects_projection_cursor_ahead_of_journal(tmp_path):
+    from kardecagent.agent.state import TaskState
+
+    aggregate = make_aggregate(tmp_path)
+    store = TaskStore(tmp_path)
+    journal = TaskJournal(store.journal_path_for(aggregate.goal.goal))
+    state = TaskState(task=aggregate.goal.goal, project_root=str(tmp_path))
+    state.record("plan_step_started", "Only step 1 is durably started.", step=1)
+    journal.append_events(state)
+
+    with pytest.raises(CognitiveSnapshotError, match="plan cursor"):
+        CognitivePersistenceAdapter(store).checkpoint(aggregate)
