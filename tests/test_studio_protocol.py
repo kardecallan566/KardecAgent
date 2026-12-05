@@ -1209,3 +1209,49 @@ def test_simple_greeting_does_not_depend_on_model_inference(monkeypatch, tmp_pat
     messages = [json.loads(line) for line in output.getvalue().splitlines()]
     answer = next(item for item in messages if item["type"] == "assistant.response")
     assert "KardecAgent" in answer["payload"]["message"]
+
+
+
+def test_studio_reports_pending_transaction_recovery_conflicts(monkeypatch, tmp_path):
+    from kardecagent.tools.transaction_journal import FileTransactionJournal
+
+    target = tmp_path / "shared.py"
+    target.write_bytes(b"value = 1\n")
+    staged = tmp_path / ".shared.py.pending.kardecagent-tmp"
+    journal = FileTransactionJournal(tmp_path)
+    transaction_id = journal.prepare([{
+        "path": target,
+        "temporary": staged,
+        "original": b"value = 1\n",
+        "replacement": b"value = 2\n",
+        "mode": target.stat().st_mode,
+    }])
+    # The destination no longer matches either journal snapshot: preserve it.
+    target.write_bytes(b"# external user edit\n")
+
+    command = {
+        "type": "files.transaction.recovery.status",
+        "schema_version": 1,
+        "command_id": "transaction-recovery-status",
+        "payload": {"project_root": str(tmp_path)},
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    class FakeAgent:
+        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0)
+
+    assert studio_protocol.run_stdio(tmp_path, FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    response = next(item for item in messages if item["type"] == "files.transaction.recovery.status.response")
+
+    assert response["payload"]["available"] is True
+    assert response["payload"]["conflict_count"] == 1
+    assert response["payload"]["conflicts"] == [{
+        "transaction_id": transaction_id,
+        "paths": ["shared.py"],
+        "status": "conflict",
+    }]
+    assert target.read_bytes() == b"# external user edit\n"
+    assert journal._journal_path(transaction_id).is_file()

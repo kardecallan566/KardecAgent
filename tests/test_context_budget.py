@@ -6,7 +6,7 @@ from kardecagent.llm.context_budget import ContextBudgetManager
 def test_fallback_token_count_is_marked_estimated():
     manager = ContextBudgetManager()
     count, kind = manager.count_text("a" * 30)
-    assert count == 30
+    assert count == 12
     assert kind == "estimated"
 
 
@@ -283,3 +283,163 @@ def test_budget_for_profile_rejects_invalid_provider_metadata():
         ContextBudgetManager().budget_for_profile(
             SimpleNamespace(context_window=True, parameter_billions=None)
         )
+
+
+def test_fallback_estimator_does_not_treat_every_utf8_byte_as_a_token():
+    manager = ContextBudgetManager()
+    count, kind = manager.count_text("Você · recebeu uma mensagem sobre o arquivo loucura.py")
+
+    assert kind == "estimated"
+    assert count < len("Você · recebeu uma mensagem sobre o arquivo loucura.py".encode("utf-8"))
+    assert count > 0
+
+
+def test_compact_optional_context_reaches_nested_parent_context_and_preserves_approved_contract():
+    import json
+
+    manager = ContextBudgetManager()
+    payload = {
+        "task": "Append printo('kaka') to loucura.py",
+        "approved_plan": {"steps": ["Inspect", "Append", "Read back"], "scope": ["loucura.py"]},
+        "scope": ["loucura.py"],
+        "active_step": {"number": 2, "description": "Append the requested line"},
+        "parent_context": {
+            "conversation_history": [{"content": "old " * 80}, {"content": "latest user intent"}],
+            "available_skills": [{"id": "python"}, {"id": "testing"}, {"id": "git"}],
+            "project_files": ["src/a.py", "src/b.py", "tests/test_a.py"],
+            "project_symbols": [{"name": "a"}, {"name": "b"}],
+            "active_editor": {"path": "loucura.py", "selection": "x" * 4000},
+            "project_memory": {"requirements": ["Keep API stable"]},
+        },
+    }
+    messages = [
+        {"role": "system", "content": "Never remove safety policy."},
+        {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+    ]
+
+    compacted, report = manager.compact_optional_context(messages, input_limit=100)
+
+    result = json.loads(compacted[1]["content"])
+    assert result["task"] == payload["task"]
+    assert result["approved_plan"] == payload["approved_plan"]
+    assert result["scope"] == payload["scope"]
+    assert result["active_step"] == payload["active_step"]
+    assert result["parent_context"]["conversation_history"] == [{"content": "latest user intent"}]
+    assert result["parent_context"]["available_skills"] == [{"id": "python"}]
+    assert result["parent_context"]["project_files"] == ["src/a.py"]
+    assert result["parent_context"]["project_symbols"] == [{"name": "a"}]
+    assert len(result["parent_context"]["active_editor"]["selection"]) < 1300
+    assert result["parent_context"]["project_memory"] == payload["parent_context"]["project_memory"]
+    assert report["compacted"] is True
+    assert report["removed"]["conversation_history"] == 1
+    assert report["removed"]["available_skills"] == 2
+
+
+def test_compact_optional_context_does_not_mutate_original_messages():
+    import json
+
+    manager = ContextBudgetManager()
+    original = [{"role": "user", "content": json.dumps({
+        "task": "keep",
+        "parent_context": {"project_files": ["a.py", "b.py"]},
+    })}]
+    snapshot = [dict(item) for item in original]
+
+    manager.compact_optional_context(original, input_limit=1)
+
+    assert original == snapshot
+
+
+def test_image_base64_payload_is_not_counted_as_text_tokens():
+    manager = ContextBudgetManager()
+    small = [{"role": "user", "content": [{"type": "text", "text": "Describe this image."}, {"type": "image", "data": "A" * 200_000}]}]
+    large = [{"role": "user", "content": [{"type": "text", "text": "Describe this image."}, {"type": "image", "data": "A" * 2_000_000}]}]
+
+    small_count, small_kind = manager.count_messages(small)
+    large_count, large_kind = manager.count_messages(large)
+
+    assert small_kind == large_kind == "estimated"
+    assert small_count == large_count
+
+
+
+def test_compact_optional_context_progressively_truncates_single_large_optional_entries():
+    import json
+
+    manager = ContextBudgetManager()
+    payload = {
+        "task": "Remove lines 3 and 4 from loucura.py",
+        "approved_plan": {
+            "summary": "Remove exactly the two approved lines",
+            "steps": ["Inspect file", "Remove lines 3 and 4", "Read back and verify"],
+        },
+        "scope": ["loucura.py"],
+        "active_step": {"number": 2, "description": "Remove lines 3 and 4"},
+        "parent_context": {
+            "conversation_history": [{"content": "latest history " * 500}],
+            "project_map": {"summary": "project map " * 500},
+            "available_skills": [{"id": "python", "description": "skill details " * 500}],
+        },
+    }
+    messages = [
+        {"role": "system", "content": "Keep all safety rules."},
+        {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+    ]
+
+    compacted, report = manager.compact_optional_context(messages, input_limit=500)
+    result = json.loads(compacted[1]["content"])
+
+    assert result["task"] == payload["task"]
+    assert result["approved_plan"] == payload["approved_plan"]
+    assert result["scope"] == payload["scope"]
+    assert result["active_step"] == payload["active_step"]
+    assert len(result["parent_context"]["conversation_history"][0]["content"]) < 400
+    assert len(result["parent_context"]["project_map"]["summary"]) < 400
+    assert len(result["parent_context"]["available_skills"][0]["description"]) < 400
+    assert report["passes"] >= 2
+    assert report["removed"]["content_chars"] > 0
+    assert report["removed"]["summary_chars"] > 0
+    assert report["fit"] is True
+
+
+def test_compact_optional_context_does_not_truncate_non_optional_execution_evidence():
+    import json
+
+    manager = ContextBudgetManager()
+    evidence = "Observed file contents " * 200
+    payload = {
+        "task": "Inspect file",
+        "approved_plan": {"steps": ["Inspect"]},
+        "scope": ["loucura.py"],
+        "tool_evidence": {"read_file_result": evidence},
+        "parent_context": {"project_map": {"summary": "optional " * 300}},
+    }
+    messages = [{"role": "user", "content": json.dumps(payload)}]
+
+    compacted, _report = manager.compact_optional_context(messages, input_limit=200)
+    result = json.loads(compacted[0]["content"])
+
+    assert result["tool_evidence"]["read_file_result"] == evidence
+    assert result["approved_plan"] == payload["approved_plan"]
+
+
+
+def test_trim_keeps_latest_execution_feedback_and_canonical_task_while_evicting_superseded_feedback():
+    manager = ContextBudgetManager()
+    messages = [
+        {"role": "system", "content": "Safety policy."},
+        {"role": "user", "content": "Approved task and plan.", "kardecagent_canonical": True},
+        {"role": "assistant", "content": "old tool call " * 20, "kardecagent_ephemeral": True},
+        {"role": "user", "content": "old tool result " * 80, "kardecagent_ephemeral": True,
+         "kardecagent_context_source": "execution_tool_feedback"},
+        {"role": "assistant", "content": "latest tool call " * 20, "kardecagent_ephemeral": True},
+        {"role": "user", "content": "latest tool result.", "kardecagent_context_source": "execution_tool_feedback"},
+    ]
+
+    trimmed, removed = manager.trim_ephemeral(messages, input_limit=50)
+
+    assert trimmed[0] == messages[0]
+    assert trimmed[1] == messages[1]
+    assert trimmed[-1] == messages[-1]
+    assert messages[3] not in trimmed
+    assert removed == (2, 3, 4)

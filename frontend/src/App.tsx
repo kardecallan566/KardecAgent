@@ -45,6 +45,102 @@ type GitFileChange = { path: string; status: string; staged: boolean; unstaged: 
 type GitStatus = { is_repo: boolean; branch: string; ahead: number; behind: number; files: GitFileChange[]; truncated: boolean };
 type GitDiff = { staged: string; working: string };
 type RuntimeEventItem = { id: string; type: string; message: string; timestamp?: string; taskId?: string; data?: Record<string, unknown> };
+type RuntimeValidationFile = { path: string; language?: string; check?: string; status: string; message?: string };
+type RuntimeValidationCheck = { kind: string; status: string; available?: boolean; passed?: boolean | null; summary?: string; command?: string; duration_seconds?: number; returncode?: number; files: RuntimeValidationFile[] };
+type RuntimeValidationReport = { verified?: boolean; summary?: Record<string, unknown>; checks: RuntimeValidationCheck[] };
+
+type RuntimeImpactFile = { path: string; depth: number; chain?: string[]; confidence?: string; evidence?: string[]; languages?: string[]; reason?: string };
+type RuntimeImpactReport = {
+  available: boolean; complete: boolean; analysis?: string; read_only?: boolean;
+  executed_project_code?: boolean; files_scanned?: number; file_scan_truncated?: boolean;
+  impacted_files: RuntimeImpactFile[]; changed_files: string[];
+  summary: { direct: number; transitive: number; total: number; diagnostics: number; skipped_changed_files?: number };
+  diagnostics: Array<{ path?: string; reason?: string; language?: string }>;
+  limitations: string[];
+};
+function runtimeImpactReport(event: RuntimeEventItem): RuntimeImpactReport | null {
+  if (event.type !== "impact_analysis") return null;
+  const raw = event.data?.report;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const value = raw as Record<string, unknown>;
+  const summary = value.summary && typeof value.summary === "object" ? value.summary as Record<string, unknown> : {};
+  const impacted = Array.isArray(value.impacted_files) ? value.impacted_files.filter((item): item is Record<string, unknown> =>
+    Boolean(item) && typeof item === "object" && !Array.isArray(item)
+  ).map(item => ({
+    path: typeof item.path === "string" ? item.path : "Caminho não informado",
+    depth: typeof item.depth === "number" && Number.isFinite(item.depth) ? item.depth : 0,
+    chain: Array.isArray(item.dependency_chain) ? item.dependency_chain.filter((part): part is string => typeof part === "string") : Array.isArray(item.chain) ? item.chain.filter((part): part is string => typeof part === "string") : [],
+    confidence: typeof item.confidence === "string" ? item.confidence : undefined,
+    evidence: typeof item.evidence === "string" ? [item.evidence] : Array.isArray(item.evidence) ? item.evidence.filter((part): part is string => typeof part === "string") : [],
+    languages: Array.isArray(item.languages) ? item.languages.filter((part): part is string => typeof part === "string") : [],
+    reason: typeof item.reason === "string" ? item.reason : undefined,
+  })) : [];
+  const diagnostics = Array.isArray(value.diagnostics) ? value.diagnostics.filter((item): item is Record<string, unknown> =>
+    Boolean(item) && typeof item === "object" && !Array.isArray(item)
+  ).map(item => ({
+    path: typeof item.path === "string" ? item.path : undefined,
+    reason: typeof item.reason === "string" ? item.reason : undefined,
+    language: typeof item.language === "string" ? item.language : undefined,
+  })) : [];
+  return {
+    available: value.available === true,
+    complete: value.complete === true,
+    analysis: typeof value.analysis === "string" ? value.analysis : undefined,
+    read_only: value.read_only === true,
+    executed_project_code: value.executed_project_code === true,
+    files_scanned: typeof value.files_scanned === "number" ? value.files_scanned : undefined,
+    file_scan_truncated: value.file_scan_truncated === true,
+    impacted_files: impacted,
+    changed_files: Array.isArray(value.changed_files) ? value.changed_files.filter((item): item is string => typeof item === "string") : [],
+    summary: {
+      direct: typeof summary.direct === "number" ? summary.direct : 0,
+      transitive: typeof summary.transitive === "number" ? summary.transitive : 0,
+      total: typeof summary.total === "number" ? summary.total : impacted.length,
+      diagnostics: typeof summary.diagnostics === "number" ? summary.diagnostics : diagnostics.length,
+      skipped_changed_files: typeof summary.skipped_changed_files === "number" ? summary.skipped_changed_files : 0,
+    },
+    diagnostics,
+    limitations: Array.isArray(value.limitations) ? value.limitations.filter((item): item is string => typeof item === "string") : [],
+  };
+}
+
+function runtimeValidationReport(event: RuntimeEventItem | null): RuntimeValidationReport | null {
+  const raw = event?.data?.verification;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const report = raw as Record<string, unknown>;
+  if (!Array.isArray(report.checks)) return null;
+  const checks = report.checks.filter((entry): entry is Record<string, unknown> =>
+    Boolean(entry) && typeof entry === "object" && !Array.isArray(entry)
+  ).map(entry => {
+    const files = Array.isArray(entry.files) ? entry.files.filter((file): file is Record<string, unknown> =>
+      Boolean(file) && typeof file === "object" && !Array.isArray(file)
+    ).map(file => ({
+      path: typeof file.path === "string" ? file.path : "Caminho não informado",
+      language: typeof file.language === "string" ? file.language : undefined,
+      check: typeof file.check === "string" ? file.check : undefined,
+      status: typeof file.status === "string" ? file.status : "unknown",
+      message: typeof file.message === "string" ? file.message : undefined,
+    })) : [];
+    return {
+      kind: typeof entry.kind === "string" ? entry.kind : "validation",
+      status: typeof entry.status === "string" ? entry.status : entry.passed === true ? "passed" : entry.passed === false ? "failed" : "skipped",
+      available: typeof entry.available === "boolean" ? entry.available : undefined,
+      passed: typeof entry.passed === "boolean" ? entry.passed : null,
+      summary: typeof entry.summary === "string" ? entry.summary : undefined,
+      command: typeof entry.command === "string" ? entry.command : undefined,
+      duration_seconds: typeof entry.duration_seconds === "number" && Number.isFinite(entry.duration_seconds) ? entry.duration_seconds : undefined,
+      returncode: typeof entry.returncode === "number" ? entry.returncode : undefined,
+      files,
+    };
+  });
+  return {
+    verified: typeof report.verified === "boolean" ? report.verified : undefined,
+    summary: report.summary && typeof report.summary === "object" && !Array.isArray(report.summary) ? report.summary as Record<string, unknown> : undefined,
+    checks,
+  };
+}
+
+type TransactionRecoveryConflict = { transaction_id: string; paths: string[]; status: string };
 type RuntimeFailureDiagnostic = { category: string; strategy: string; guidance: string };
 const FAILURE_CATEGORY_LABELS: Record<string, string> = {
   model_context_exhausted: "Contexto insuficiente",
@@ -475,11 +571,19 @@ function App() {
   const [restoreBusyPath, setRestoreBusyPath] = useState<string | null>(null);
   const [restoreNotice, setRestoreNotice] = useState<string | null>(null);
   const [restoreUndo, setRestoreUndo] = useState<{ undo_id: string; path: string } | null>(null);
+  const [recoveryConflicts, setRecoveryConflicts] = useState<TransactionRecoveryConflict[]>([]);
+  const [recoveryStatusLoading, setRecoveryStatusLoading] = useState(false);
+  const [recoveryStatusError, setRecoveryStatusError] = useState<string | null>(null);
+  const [fileChangeSearch, setFileChangeSearch] = useState("");
+  const [fileChangeFilter, setFileChangeFilter] = useState<"all" | "verified" | "pending" | "unavailable">("all");
   useEffect(() => {
     setRestorePreview(null);
     setRestoreUndo(null);
     setRestoreBusyPath(null);
     setRestoreNotice(null);
+    setRecoveryConflicts([]);
+    setRecoveryStatusError(null);
+    setRecoveryStatusLoading(false);
     setMemoryItems([]);
     setMemoryLoaded(false);
     setMemoryError(null);
@@ -506,6 +610,24 @@ function App() {
     return matchesSearch && (activityFilter === "all" || activityCategory(event.type) === activityFilter);
   });
   const activityFailureCount = runtimeEvents.filter(event => activityCategory(event.type) === "alerts").length;
+  const latestValidationEvent = [...runtimeEvents].reverse().find(event => event.type === "verification" && event.data?.verification && typeof event.data.verification === "object") || null;
+  const latestValidationReport = runtimeValidationReport(latestValidationEvent);
+  const impactAnalysisEvents = runtimeEvents.filter(event => event.type === "impact_analysis" && runtimeImpactReport(event) !== null);
+  const latestImpactEvent = impactAnalysisEvents[impactAnalysisEvents.length - 1] || null;
+  const latestImpactReport = latestImpactEvent ? runtimeImpactReport(latestImpactEvent) : null;
+  const latestModelRouteEvent = [...runtimeEvents].reverse().find(event =>
+    event.type === "model_route_planned" && event.data?.route && typeof event.data.route === "object"
+  ) || null;
+  const latestModelRoute = latestModelRouteEvent?.data?.route && typeof latestModelRouteEvent.data.route === "object"
+    ? latestModelRouteEvent.data.route as Record<string, unknown> : null;
+  const modelRoutePlan = latestModelRoute?.selection_plan && typeof latestModelRoute.selection_plan === "object"
+    ? latestModelRoute.selection_plan as Record<string, unknown> : null;
+  const modelRouteAnalysis = modelRoutePlan?.analysis && typeof modelRoutePlan.analysis === "object"
+    ? modelRoutePlan.analysis as Record<string, unknown> : null;
+  const modelRouteCandidates = Array.isArray(modelRoutePlan?.candidates)
+    ? modelRoutePlan.candidates.filter((candidate): candidate is Record<string, unknown> =>
+      Boolean(candidate) && typeof candidate === "object" && !Array.isArray(candidate)
+    ) : [];
   const activityFileCount = runtimeEvents.filter(event => activityCategory(event.type) === "files").length;
   const activityApprovalCount = runtimeEvents.filter(event => event.type.includes("approval")).length;
   const modelResponseEvents = runtimeEvents.filter(event => event.type === "model_response_received");
@@ -562,6 +684,24 @@ function App() {
   const approvalCommandId = useRef<string | null>(null);
   const runtimeListenersReady = useRef<Promise<void>>(Promise.resolve());
 
+
+  useEffect(() => {
+    if (runtimeStatus !== "online" || !projectRoot) return;
+    const commandId = "transaction-recovery-status-" + crypto.randomUUID();
+    setRecoveryStatusLoading(true);
+    setRecoveryStatusError(null);
+    void invoke("send_runtime_command", {
+      message: {
+        type: "files.transaction.recovery.status",
+        schema_version: 1,
+        command_id: commandId,
+        payload: { project_root: projectRoot },
+      },
+    }).catch(error => {
+      setRecoveryStatusLoading(false);
+      setRecoveryStatusError("Falha ao consultar a recuperação de arquivos: " + String(error));
+    });
+  }, [runtimeStatus, projectRoot]);
 
   useEffect(() => {
     if (activeNav !== "skills" || runtimeStatus !== "online" || !projectRoot) return;
@@ -657,6 +797,17 @@ function App() {
           const oldest = seenEventIds.current.values().next().value;
           if (oldest) seenEventIds.current.delete(oldest);
         }
+      }
+      if (message.type === "files.transaction.recovery.status.response") {
+        setRecoveryStatusLoading(false);
+        const result = message.payload as { available?: boolean; conflicts?: TransactionRecoveryConflict[]; message?: string } | undefined;
+        if (!result?.available || !Array.isArray(result.conflicts)) {
+          setRecoveryStatusError(result?.message || "Não foi possível consultar as transações pendentes.");
+          return;
+        }
+        setRecoveryConflicts(result.conflicts);
+        setRecoveryStatusError(null);
+        return;
       }
       if (message.type === "files.restore.preview.response") {
         setRestoreBusyPath(null);
@@ -2260,7 +2411,24 @@ function App() {
             <div className="task-sidebar">{runtimeTasks.length ? runtimeTasks.slice().reverse().map(task => { const removable = !["Em execução", "Validando", "Retomando", "Recebida", "Aguardando aprovação", "Decisão enviada"].includes(task.status); return <div className="task-mini" key={task.executionId}><CircleDot className={task.status === "Em execução" || task.status === "Validando" || task.status === "Retomando" ? "active" : task.status === "Concluída" || task.status === "Verificada" ? "done" : task.status === "Falhou" || task.status === "Recuperável" ? "failed" : "queued"}/><div className="task-mini-content"><strong>{task.title}</strong><small>{task.id.slice(0, 8)} · {task.status}</small>{task.recoverable && <button className="task-resume-button" disabled={runtimeBusy || runtimeStatus !== "online"} onClick={() => resumeTask(task)}><GitBranch size={12}/> Retomar tarefa</button>}</div>{removable && <button className="task-remove-button" disabled={deletingTaskIds.includes(task.id)} title={deletingTaskIds.includes(task.id) ? "Aguardando confirmação do Core" : "Remover do histórico (não apaga arquivos)"} aria-label={"Remover tarefa " + task.title + " do histórico"} onClick={() => void removeTask(task)}>{deletingTaskIds.includes(task.id) ? <RefreshCw size={13} className="spin"/> : <X size={13}/>}</button>}</div>; }) : <div className="empty-state"><ListTodo/><strong>Nenhuma tarefa recebida</strong><small>Envie uma instrução ao gestor na área Agent.</small></div>}</div>
           ) : activeNav === "skills" ? (
             <div className="skill-sidebar"><button className="project-sidebar-action" onClick={openNewSkillForm}><Plus size={14}/> Nova Skill</button><div className="project-sidebar-heading">Catálogo · {skillItems.length}</div>{skillItems.map(skill => <button key={skill.id} className="skill-sidebar-item" onClick={() => openEditSkillForm(skill)}><WandSparkles size={14}/><span><strong>{skill.name}</strong><small>{skill.source === "builtin" ? "Nativa · " : ""}{skill.id}</small></span><i className={skillApprovedIds.includes(skill.id) ? "enabled" : ""}/></button>)}</div>
-          ) : activeNav === "approvals" ? (<>{pendingApproval ? <div className="approval-sidebar-card"><ShieldCheck/><strong>Aprovação pendente</strong><small>{pendingApproval.kind === "high_risk" ? "Confirmação adicional de alto risco" : pendingApproval.kind === "model_switch" ? "Troca de modelo aguardando sua decisão" : "Plano aguardando sua decisão"}</small><span>Risco: {pendingApproval.risk}</span></div> : null}{approvalHistory.length ? <div className="approval-history"><strong>Histórico de aprovações</strong>{approvalHistory.slice().reverse().map(item => <article key={item.approvalId}><span>{item.kind === "high_risk" ? "Alto risco" : item.kind === "model_switch" ? "Troca de modelo" : "Plano"}</span><small>{item.status} · risco {item.risk}</small><p>{item.summary}</p></article>)}</div> : !pendingApproval ? <div className="empty-state"><ShieldCheck/><strong>Nenhuma aprovação registrada</strong><small>Solicitações do gestor aparecerão aqui.</small></div> : null}</>) :
+          ) : activeNav === "approvals" ? (<>
+            <section className={"transaction-recovery-card" + (recoveryConflicts.length ? " has-conflicts" : "")}>
+              <div className="transaction-recovery-heading"><ShieldCheck size={15}/><strong>Integridade das transações</strong><span>{recoveryStatusLoading ? "Verificando" : recoveryStatusError ? "Indisponível" : recoveryConflicts.length ? recoveryConflicts.length + " conflito(s)" : "Sem conflitos"}</span></div>
+              {recoveryStatusError
+                ? <p>{recoveryStatusError}</p>
+                : recoveryStatusLoading
+                  ? <p>Verificando se alguma edição multi-arquivo precisa de recuperação.</p>
+                  : recoveryConflicts.length
+                    ? <>
+                        <p>Alguns arquivos foram alterados externamente durante uma transação interrompida. O KardecAgent preservou essas alterações e manteve os dados de recuperação para inspeção.</p>
+                        {recoveryConflicts.map(conflict => <article key={conflict.transaction_id}>
+                          <small>Transação {conflict.transaction_id.slice(0, 12)} · conflito preservado</small>
+                          {conflict.paths.map(path => <code key={path}>{path}</code>)}
+                        </article>)}
+                      </>
+                    : <p>Nenhuma transação interrompida ou conflito de recuperação foi encontrado neste workspace.</p>}
+            </section>
+            {pendingApproval ? <div className="approval-sidebar-card"><ShieldCheck/><strong>Aprovação pendente</strong><small>{pendingApproval.kind === "high_risk" ? "Confirmação adicional de alto risco" : pendingApproval.kind === "model_switch" ? "Troca de modelo aguardando sua decisão" : "Plano aguardando sua decisão"}</small><span>Risco: {pendingApproval.risk}</span></div> : null}{approvalHistory.length ? <div className="approval-history"><strong>Histórico de aprovações</strong>{approvalHistory.slice().reverse().map(item => <article key={item.approvalId}><span>{item.kind === "high_risk" ? "Alto risco" : item.kind === "model_switch" ? "Troca de modelo" : "Plano"}</span><small>{item.status} · risco {item.risk}</small><p>{item.summary}</p></article>)}</div> : !pendingApproval ? <div className="empty-state"><ShieldCheck/><strong>Nenhuma aprovação registrada</strong><small>Solicitações do gestor aparecerão aqui.</small></div> : null}</>) :
           <div className="empty-state"><Bot/><strong>Agent Workspace</strong><small>Conecte o core para iniciar tarefas.</small></div>}
         </aside>}
 
@@ -2420,6 +2588,39 @@ function App() {
             <div className="process-dashboard">
               <div className="process-toolbar"><div><span className="eyebrow">ORQUESTRAÇÃO</span><h2>Fluxo de execução</h2><p>Mapa de dependências e estados recebido por eventos do core Python</p></div><button className="process-filter"><Circle size={9}/> Todas as etapas <ChevronDown size={13}/></button></div>
               <div className="process-summary"><div><span>ESTADO DO CORE</span><strong>{runtimeStatus === "online" ? "Online" : runtimeStatus === "connecting" ? "Conectando" : "Offline"}</strong><small>{runtimeBusy ? "Uma tarefa está em execução" : "Aguardando instrução"}</small></div><div><span>TAREFAS RECEBIDAS</span><strong>{String(runtimeTasks.length).padStart(2, "0")}</strong><small>Histórico recente nesta sessão</small></div><div><span>EVENTOS</span><strong>{String(runtimeEvents.length).padStart(2, "0")}</strong><small>Buffer limitado a 250 eventos</small></div></div>
+              <section className="task-telemetry-panel model-routing-panel">
+                <div className="process-section-title">
+                  <strong><Bot size={15}/> Seleção inteligente de modelo</strong>
+                  <span>{latestModelRouteEvent?.timestamp ? new Date(latestModelRouteEvent.timestamp).toLocaleString("pt-BR") : "Aguardando avaliação"}</span>
+                </div>
+                <p className="task-telemetry-intro">A decisão considera capacidades comprovadas pelo provedor e orçamento de contexto. O modelo atual é preservado quando já atende aos requisitos; qualquer troca exige aprovação explícita.</p>
+                {!latestModelRoute ? (
+                  <div className="validation-evidence-empty"><Activity size={18}/><span><strong>Nenhuma avaliação de roteamento registrada</strong><small>A análise aparecerá antes do planejamento e da primeira ação da execução.</small></span></div>
+                ) : <>
+                  <div className="task-telemetry-grid">
+                    <article><span>FASE AVALIADA</span><strong>{String(latestModelRouteEvent?.data?.phase || "—").replaceAll("_", " ")}</strong><small>Planejamento ou execução</small></article>
+                    <article><span>MODELO ATUAL</span><strong>{String(latestModelRoute.current_model || "—")}</strong><small>{latestModelRoute.current_model_eligible === true ? "Elegível para esta tarefa" : latestModelRoute.current_model_eligible === false ? "Não atende aos requisitos" : "Elegibilidade não determinada"}</small></article>
+                    <article><span>MODELO RECOMENDADO</span><strong>{String(latestModelRoute.recommended_model || "Nenhum")}</strong><small>{String(latestModelRoute.recommended_provider || "Provedor não identificado")}</small></article>
+                    <article><span>TIPO DE TAREFA</span><strong>{String(modelRouteAnalysis?.task_type || "—").replaceAll("_", " ")}</strong><small>Confiança: {String(modelRouteAnalysis?.confidence || "—")}</small></article>
+                    <article><span>TOKENS ESTIMADOS</span><strong>{typeof modelRouteAnalysis?.estimated_prompt_tokens === "number" ? formatTelemetryCount(modelRouteAnalysis.estimated_prompt_tokens) : "—"}</strong><small>Reserva de saída: {typeof modelRouteAnalysis?.output_reserve === "number" ? formatTelemetryCount(modelRouteAnalysis.output_reserve) : "—"}</small></article>
+                    <article><span>RESULTADO</span><strong>{latestModelRoute.status === "current_model_eligible" ? "Modelo mantido" : latestModelRoute.status === "switch_approved" ? "Troca aprovada" : latestModelRoute.status === "approval_required_or_rejected" ? "Aprovação não concedida" : latestModelRoute.status === "no_eligible_candidate" ? "Sem candidato elegível" : String(latestModelRoute.status || "Avaliado").replaceAll("_", " ")}</strong><small>{latestModelRoute.active_model_after_decision ? "Ativo após decisão: " + String(latestModelRoute.active_model_after_decision) : "Nenhuma troca automática"}</small></article>
+                  </div>
+                  {modelRouteAnalysis && Array.isArray(modelRouteAnalysis.signals) && modelRouteAnalysis.signals.length > 0 && <div className="task-telemetry-breakdown"><strong>Sinais usados na classificação</strong><small>{modelRouteAnalysis.signals.filter((item): item is string => typeof item === "string").join(" · ")}</small></div>}
+                  {modelRouteCandidates.length > 0 && <details className="task-telemetry-breakdown" open>
+                    <summary>Candidatos avaliados ({modelRouteCandidates.length})</summary>
+                    {modelRouteCandidates.map((candidate, index) => {
+                      const reasons = Array.isArray(candidate.reasons) ? candidate.reasons.filter((item): item is string => typeof item === "string") : [];
+                      const trimmed = Array.isArray(candidate.trimmed_sources) ? candidate.trimmed_sources.filter((item): item is string => typeof item === "string") : [];
+                      return <div key={String(candidate.provider || "provider") + ":" + String(candidate.model || index)}>
+                        <span>{String(candidate.model || "Modelo desconhecido")} · {String(candidate.provider || "provedor desconhecido")}</span>
+                        <small>{candidate.eligible === true ? "Elegível" : "Não elegível"} · prompt {typeof candidate.prompt_tokens === "number" ? formatTelemetryCount(candidate.prompt_tokens) : "—"} / limite {typeof candidate.input_limit === "number" ? formatTelemetryCount(candidate.input_limit) : "—"} · overflow {typeof candidate.overflow_tokens === "number" ? formatTelemetryCount(candidate.overflow_tokens) : "—"} · contagem {String(candidate.context_count_kind || "—")}</small>
+                        {reasons.length > 0 && <small>Motivos: {reasons.join(" · ")}</small>}
+                        {trimmed.length > 0 && <small>Contexto compactado: {trimmed.join(", ")}</small>}
+                      </div>;
+                    })}
+                  </details>}
+                </>}
+              </section>
               <section className="task-telemetry-panel">
                 <div className="process-section-title"><strong><Activity size={15}/> Telemetria real da execução</strong><span>{runtimeEvents.length} eventos recentes · buffer da sessão</span></div>
                 <p className="task-telemetry-intro">Métricas calculadas a partir das respostas dos provedores e das operações reais do Core. Tokens só são contabilizados quando o provedor informa o uso; valores ausentes não são estimados.</p>
@@ -2437,6 +2638,86 @@ function App() {
                   <strong>Uso por modelo</strong>
                   {modelTelemetry.map(item => <div key={item.model}><span>{item.model}</span><small>{item.calls} chamadas · entrada {item.knownInput ? item.inputTokens.toLocaleString("pt-BR") : "—"} · saída {item.knownOutput ? item.outputTokens.toLocaleString("pt-BR") : "—"} · latência {item.knownLatency ? formatTelemetryDuration(item.latencySeconds) : "—"} · provedor {item.knownProviderLatency ? formatTelemetryDuration(item.providerLatencySeconds) : "—"}</small></div>)}
                 </div>}
+              </section>
+
+              {impactAnalysisEvents.length > 0 && <section className="impact-analysis-panel">
+                <div className="process-section-title">
+                  <strong><GitFork size={15}/> Análise de impacto</strong>
+                  <span>{impactAnalysisEvents.length} análise(s) · pré-alteração</span>
+                </div>
+                {!latestImpactReport ? <div className="impact-analysis-empty">A análise de impacto ainda não produziu um relatório utilizável.</div> : <>
+                  <div className="impact-analysis-summary">
+                    <article><small>DEPENDENTES DIRETOS</small><strong>{latestImpactReport.summary.direct}</strong></article>
+                    <article><small>TRANSITIVOS</small><strong>{latestImpactReport.summary.transitive}</strong></article>
+                    <article><small>TOTAL AFETADO</small><strong>{latestImpactReport.summary.total}</strong></article>
+                    <article><small>ARQUIVOS VARRIDOS</small><strong>{latestImpactReport.files_scanned ?? "—"}</strong></article>
+                  </div>
+                  <div className="impact-analysis-status">
+                    <span className={"validation-state " + (latestImpactReport.complete ? "passed" : "skipped")}>{latestImpactReport.complete ? "Análise completa" : latestImpactReport.available ? "Análise parcial" : "Análise indisponível"}</span>
+                    <small>{latestImpactReport.read_only ? "Somente leitura" : "Modo de análise não confirmado"} · {latestImpactReport.executed_project_code === false ? "nenhum código do projeto executado" : "execução não confirmada"}</small>
+                  </div>
+                  <div className="impact-analysis-files">
+                    <strong>Arquivos potencialmente afetados</strong>
+                    {latestImpactReport.impacted_files.length === 0 ? <p>Nenhum dependente foi identificado nesta análise.</p> : latestImpactReport.impacted_files.map(item => <article key={item.path}>
+                      <div><code>{item.path}</code><small>{item.depth === 1 ? "Direto" : item.depth > 1 ? "Transitivo · nível " + item.depth : "Impacto"}</small></div>
+                      {item.chain && item.chain.length > 0 && <p>Cadeia: {item.chain.join(" → ")}</p>}{item.reason && <p>{item.reason}</p>}{item.evidence && item.evidence.length > 0 && <p>Evidência: {item.evidence.join(", ")}</p>}
+                      <div className="impact-analysis-file-meta">
+                        {item.confidence && <span>Confiança: {item.confidence}</span>}
+                        {item.languages && item.languages.length > 0 && <span>{item.languages.join(" / ")}</span>}
+                        <button type="button" onClick={() => void openEntry({name: item.path.split(/[\\/]/).pop() || item.path,path: item.path,is_dir: false})}>Abrir no editor</button>
+                      </div>
+                    </article>)}
+                  </div>
+                  {latestImpactReport.diagnostics.length > 0 && <details className="impact-analysis-diagnostics">
+                    <summary>Limitações e diagnósticos ({latestImpactReport.diagnostics.length})</summary>
+                    <ul>{latestImpactReport.diagnostics.slice(0, 30).map((item, index) => <li key={item.path + String(index)}>{item.path ? item.path + ": " : ""}{item.reason || "Diagnóstico"}{item.language ? " · " + item.language : ""}</li>)}</ul>
+                  </details>}
+                  {latestImpactReport.limitations.length > 0 && <details className="impact-analysis-diagnostics">
+                    <summary>Limitações conhecidas ({latestImpactReport.limitations.length})</summary>
+                    <ul>{latestImpactReport.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+                  </details>}
+                  {latestImpactReport.file_scan_truncated && <small className="impact-analysis-warning">A varredura atingiu o limite configurado; o grafo pode estar incompleto.</small>}
+                </>}
+              </section>}
+              <section className="validation-evidence-panel">
+                <div className="process-section-title">
+                  <strong><ShieldCheck size={15}/> Evidências de validação</strong>
+                  <span>{latestValidationEvent?.timestamp ? new Date(latestValidationEvent.timestamp).toLocaleString("pt-BR") : "Aguardando verificação"}</span>
+                </div>
+                {!latestValidationReport ? (
+                  <div className="validation-evidence-empty"><Activity size={18}/><span><strong>Nenhuma verificação registrada nesta sessão</strong><small>Os resultados aparecerão aqui quando o Core concluir uma etapa de validação.</small></span></div>
+                ) : <>
+                  <div className="validation-evidence-summary">
+                    <span className={latestValidationReport.verified === true ? "validation-state passed" : latestValidationReport.verified === false ? "validation-state failed" : "validation-state unknown"}>
+                      {latestValidationReport.verified === true ? "Verificação aprovada" : latestValidationReport.verified === false ? "Verificação reprovada" : "Resultado não informado"}
+                    </span>
+                    {latestValidationReport.summary && <small>
+                      {["passed", "failed", "skipped", "available", "total"].filter(key => typeof latestValidationReport.summary?.[key] === "number").map(key => key + ": " + String(latestValidationReport.summary?.[key])).join(" · ")}
+                    </small>}
+                  </div>
+                  <div className="validation-check-list">
+                    {latestValidationReport.checks.map((check, index) => <article className="validation-check" key={check.kind + index}>
+                      <div className="validation-check-heading">
+                        <strong>{check.kind.replaceAll("_", " ")}</strong>
+                        <span className={"validation-state " + (check.status === "passed" ? "passed" : check.status === "failed" ? "failed" : "skipped")}>{check.status === "passed" ? "Aprovado" : check.status === "failed" ? "Falhou" : "Indisponível / ignorado"}</span>
+                      </div>
+                      {check.summary && <p>{check.summary}</p>}
+                      {(check.command || check.duration_seconds !== undefined || check.returncode !== undefined) && <small className="validation-check-meta">
+                        {check.command ? "Comando: " + check.command : ""}
+                        {check.duration_seconds !== undefined ? (check.command ? " · " : "") + check.duration_seconds.toFixed(2) + " s" : ""}
+                        {check.returncode !== undefined ? " · exit " + check.returncode : ""}
+                      </small>}
+                      {check.files.length > 0 && <div className="validation-file-list">
+                        {check.files.map((file, fileIndex) => <div key={file.path + fileIndex}>
+                          <span className={"validation-file-dot " + (file.status === "passed" ? "passed" : file.status === "failed" ? "failed" : "skipped")}/>
+                          <code>{file.path}</code>
+                          <small>{[file.language, file.check, file.status].filter(Boolean).join(" · ")}</small>
+                          {file.message && <p>{file.message}</p>}
+                        </div>)}
+                      </div>}
+                    </article>)}
+                  </div>
+                </>}
               </section>
               {runtimePlanSteps.length > 0 && <section className="runtime-progress-overview">
                 <div className="runtime-progress-heading"><strong>Progresso do plano aprovado</strong><span>{runtimeCompletedSteps}/{runtimePlanSteps.length} etapas · {runtimeProgressPercent}%</span></div>
@@ -2464,11 +2745,38 @@ function App() {
                 </div> : <div className="runtime-graph-empty"><Workflow size={22}/><strong>Aguardando o plano do gestor</strong><p>Assim que o core gerar o plano aprovado, as etapas aparecerão aqui. Se houver decomposição, o mapa muda para o grafo real de subtarefas e dependências.</p></div>}
               </section>
               {runtimeEvents.some(event => runtimeFileChanges(event).length > 0) && <section className="task-file-changes">
-                <div className="process-section-title"><strong><FileCode2 size={15}/> Alterações nos arquivos</strong><span>{runtimeEvents.reduce((total, event) => total + runtimeFileChanges(event).length, 0)} arquivo(s) registrado(s)</span></div>
-                <p className="task-file-changes-intro">Mudanças realizadas pelo agente, com status de verificação e comparação antes/depois. Abra cada item para revisar o diff.</p>
-                {runtimeEvents.slice().reverse().filter(event => runtimeFileChanges(event).length > 0).slice(0, 30).map(event => <div className="task-file-change-group" key={event.id}>
+                <div className="process-section-title"><strong><FileCode2 size={15}/> Revisão de alterações</strong><span>{runtimeEvents.reduce((total, event) => total + runtimeFileChanges(event).length, 0)} registro(s) de arquivo</span></div>
+                <p className="task-file-changes-intro">Pesquise arquivos, filtre o estado da verificação e abra o diff de cada alteração. Os dados exibidos são evidências do runtime; revisar o diff não aprova nem restaura arquivos.</p>
+                <div className="file-change-summary">
+                  <div><small>REGISTROS</small><strong>{runtimeEvents.reduce((total, event) => total + runtimeFileChanges(event).length, 0)}</strong></div>
+                  <div><small>VERIFICADOS</small><strong>{runtimeEvents.reduce((total, event) => total + runtimeFileChanges(event).filter(change => change.status === "verified").length, 0)}</strong></div>
+                  <div><small>DIFF INDISPONÍVEL</small><strong>{runtimeEvents.reduce((total, event) => total + runtimeFileChanges(event).filter(change => !change.diff_available).length, 0)}</strong></div>
+                </div>
+                <div className="file-change-toolbar">
+                  <label className="file-change-search"><Search size={14}/><input aria-label="Pesquisar arquivos alterados" value={fileChangeSearch} onChange={event => setFileChangeSearch(event.target.value)} placeholder="Pesquisar caminho ou operação..."/>{fileChangeSearch && <button type="button" onClick={() => setFileChangeSearch("")} aria-label="Limpar pesquisa"><X size={13}/></button>}</label>
+                  <select aria-label="Filtrar alterações" value={fileChangeFilter} onChange={event => setFileChangeFilter(event.target.value as "all" | "verified" | "pending" | "unavailable")}>
+                    <option value="all">Todos os estados</option><option value="verified">Verificados</option><option value="pending">Não verificados</option><option value="unavailable">Diff indisponível</option>
+                  </select>
+                </div>
+                {!runtimeEvents.some(event => runtimeFileChanges(event).some(change => {
+                  const query = fileChangeSearch.trim().toLowerCase();
+                  const matchesSearch = !query || (change.path + " " + change.operation + " " + change.change_kind).toLowerCase().includes(query);
+                  const matchesFilter = fileChangeFilter === "all" || (fileChangeFilter === "verified" ? change.status === "verified" : fileChangeFilter === "pending" ? change.status !== "verified" : !change.diff_available);
+                  return matchesSearch && matchesFilter;
+                })) && <div className="file-change-empty"><Search size={16}/><strong>Nenhum arquivo corresponde ao filtro</strong><span>Altere a pesquisa ou selecione outro estado de verificação.</span></div>}
+                {runtimeEvents.slice().reverse().filter(event => runtimeFileChanges(event).some(change => {
+                  const query = fileChangeSearch.trim().toLowerCase();
+                  const matchesSearch = !query || (change.path + " " + change.operation + " " + change.change_kind).toLowerCase().includes(query);
+                  const matchesFilter = fileChangeFilter === "all" || (fileChangeFilter === "verified" ? change.status === "verified" : fileChangeFilter === "pending" ? change.status !== "verified" : !change.diff_available);
+                  return matchesSearch && matchesFilter;
+                })).slice(0, 50).map(event => <div className="task-file-change-group" key={event.id}>
                   <div className="task-file-change-event-meta"><span>{event.timestamp ? new Date(event.timestamp).toLocaleString("pt-BR") : "Evento recente"}</span><span>{event.message}</span></div>
-                  {runtimeFileChanges(event).map((change, index) => <article className="task-file-change-card" key={change.path + index}>
+                  {runtimeFileChanges(event).filter(change => {
+                    const query = fileChangeSearch.trim().toLowerCase();
+                    const matchesSearch = !query || (change.path + " " + change.operation + " " + change.change_kind).toLowerCase().includes(query);
+                    const matchesFilter = fileChangeFilter === "all" || (fileChangeFilter === "verified" ? change.status === "verified" : fileChangeFilter === "pending" ? change.status !== "verified" : !change.diff_available);
+                    return matchesSearch && matchesFilter;
+                  }).map((change, index) => <article className="task-file-change-card" key={event.id + change.path + index}>
                     <div className="task-file-change-heading">
                       <FileCode2 size={15}/>
                       <strong title={change.path}>{change.path}</strong>
