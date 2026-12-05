@@ -8,6 +8,7 @@ from .contracts import DecisionAction, DecisionRecord, GoalRequest, ResourceBudg
 from .decision_engine import DecisionEngine
 from .goal_manager import GoalManager
 from .completion_verifier import CompletionVerifier
+from .progress import ProgressEvaluator, ProgressSnapshot
 from ..state import TaskState
 
 
@@ -18,6 +19,7 @@ class CognitiveRunResult:
     state: TaskState
     decisions: tuple[DecisionRecord, ...]
     completion: dict[str, Any]
+    progress: ProgressSnapshot
 
     @property
     def completed(self) -> bool:
@@ -38,11 +40,13 @@ class TaskSupervisor:
         goal_manager: GoalManager | None = None,
         decision_engine: DecisionEngine | None = None,
         completion_verifier: CompletionVerifier | None = None,
+        progress_evaluator: ProgressEvaluator | None = None,
     ) -> None:
         self.runner = runner
         self.goal_manager = goal_manager or GoalManager()
         self.completion_verifier = completion_verifier or CompletionVerifier()
         self.decision_engine = decision_engine or DecisionEngine(self.completion_verifier)
+        self.progress_evaluator = progress_evaluator or ProgressEvaluator()
 
     def run(
         self,
@@ -69,10 +73,12 @@ class TaskSupervisor:
         aggregate = self.goal_manager.aggregate_from_state(
             goal, state, resource_budget=resource_budget
         )
+        progress = self.progress_evaluator.evaluate(state)
         return CognitiveRunResult(
             goal=goal,
             aggregate=aggregate,
             state=state,
             decisions=(initial, final_decision),
             completion=completion,
+            progress=progress,
         )
