@@ -34,12 +34,15 @@ class BrainContext:
     authorized_model: str
     available_specialists: tuple[str, ...] = ()
     constraints: tuple[str, ...] = ()
+    verified_completion: bool = False
 
     def __post_init__(self) -> None:
         for name in ("task_id", "goal", "current_state", "authorized_model"):
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
                 raise BrainRuntimeError(f"{name} must be non-empty text")
+        if type(self.verified_completion) is not bool:
+            raise BrainRuntimeError("verified_completion must be a boolean")
         for name in ("available_specialists", "constraints"):
             values = getattr(self, name)
             if not isinstance(values, (tuple, list)) or any(
@@ -97,6 +100,7 @@ class CognitiveBrainRuntime:
             "authorized_model": context.authorized_model,
             "available_specialists": list(context.available_specialists),
             "constraints": list(context.constraints),
+            "verified_completion": context.verified_completion,
         }
         response = self._model.chat(
             [
@@ -140,6 +144,8 @@ class CognitiveBrainRuntime:
             raise BrainRuntimeError("requires_user_approval must be a boolean")
         if action is not BrainAction.DELEGATE and specialist_id is not None:
             raise BrainRuntimeError("only delegate decisions may select a specialist")
+        if action is BrainAction.FINISH and not context.verified_completion:
+            raise BrainRuntimeError("finish requires independently verified completion evidence")
         if action is BrainAction.DELEGATE and specialist_id not in context.available_specialists:
             raise BrainRuntimeError("brain selected a specialist outside the available registry")
         if action is BrainAction.REQUEST_APPROVAL and not approval:
