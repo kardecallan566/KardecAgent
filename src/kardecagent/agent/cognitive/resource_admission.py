@@ -78,6 +78,9 @@ class SpecialistResourceAdmission:
         models = tuple(model_profiles)
         if any(not isinstance(model, ModelProfile) for model in models):
             raise TypeError("model_profiles must contain ModelProfile values")
+        for name, values in (("required_capabilities", required_capabilities), ("required_model_capabilities", required_model_capabilities)):
+            if isinstance(values, (str, bytes)):
+                raise TypeError(f"{name} must be an iterable of capability names, not a string")
         required = frozenset(required_capabilities)
         required_model = frozenset(required_model_capabilities)
         if any(not isinstance(value, str) or not value.strip() for value in required | required_model):
@@ -137,7 +140,10 @@ class SpecialistResourceAdmission:
             and not isinstance(gpu.memory_free_bytes, bool)
             and gpu.memory_free_bytes >= 0
         ]
-        vram_available = sum(vram_values) if vram_values else None
+        # A model's declared VRAM footprint must fit on one device unless a
+        # future profile explicitly describes a supported sharding strategy.
+        # Summing unrelated GPU pools can admit a model that cannot be loaded.
+        vram_available = max(vram_values) if vram_values else None
         raw_cpu = hardware.logical_cores
         cpu_available = (
             raw_cpu if isinstance(raw_cpu, int) and not isinstance(raw_cpu, bool) and raw_cpu > 0
@@ -162,12 +168,12 @@ class SpecialistResourceAdmission:
         if requirements.vram_bytes is not None:
             if vram_available is None:
                 unknown = True
-                reasons.append("free VRAM is unknown")
+                reasons.append("free VRAM on a single device is unknown")
             else:
                 safe_vram = int(vram_available * (1 - self.vram_reserve_fraction))
                 if requirements.vram_bytes > safe_vram:
                     reasons.append(
-                        f"VRAM requirement {requirements.vram_bytes} exceeds safe available VRAM {safe_vram}"
+                        f"VRAM requirement {requirements.vram_bytes} exceeds safe single-device VRAM {safe_vram}"
                     )
         if requirements.cpu_threads is not None:
             if cpu_available is None:
