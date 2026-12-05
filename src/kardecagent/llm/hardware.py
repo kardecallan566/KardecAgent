@@ -7,7 +7,6 @@ estimates are never presented as runtime measurements.
 """
 
 from dataclasses import asdict, dataclass
-import json
 import os
 import platform
 import re
