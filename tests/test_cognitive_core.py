@@ -77,7 +77,11 @@ def test_completion_verifier_rejects_failed_checks_even_if_status_claims_pass(tm
     })
     result = CompletionVerifier().verify(state)
     assert result["verified"] is False
-    assert "latest verification" in result["reason"] or "contain failures" in result["reason"]
+    assert (
+        "after the verified lifecycle" in result["reason"]
+        or "latest verification" in result["reason"]
+        or "contain failures" in result["reason"]
+    )
 
 
 def test_decision_engine_does_not_finish_on_status_alone(tmp_path):
