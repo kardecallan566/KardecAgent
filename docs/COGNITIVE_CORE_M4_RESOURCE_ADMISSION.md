@@ -31,9 +31,10 @@ snapshots can become stale immediately; the future dispatcher must re-check
 resources immediately before model load and execution.
 
 Unknown required RAM/VRAM/CPU or model context makes the candidate
-`insufficient_data`, not eligible. A known over-budget requirement makes it
-`incompatible`. Unknown fields that are not required by the candidate do not
-block selection.
+`insufficient_data`, not eligible. A specialist with no declared RAM or VRAM
+requirement is also `insufficient_data`; null is not interpreted as zero.
+A known over-budget requirement makes the candidate `incompatible`. Unknown
+fields that are not required by the candidate do not block selection.
 
 ## Acceptance
 
