@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import difflib
+import hashlib
 import json
 import re
 from dataclasses import dataclass, field
@@ -20,9 +22,10 @@ class ExecutionPlan:
     security_level: str = "normal"
     security_requirements: list[str] = field(default_factory=list)
     deterministic_operation: dict[str, Any] | None = None
+    impact_analysis: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {"summary": self.summary, "steps": self.steps, "step_semantics": classify_steps(self.steps), "validation": self.validation, "risks": self.risks, "completion_criteria": self.completion_criteria, "security_level": self.security_level, "security_requirements": self.security_requirements, "deterministic_operation": self.deterministic_operation}
+        return {"summary": self.summary, "steps": self.steps, "step_semantics": classify_steps(self.steps), "validation": self.validation, "risks": self.risks, "completion_criteria": self.completion_criteria, "security_level": self.security_level, "security_requirements": self.security_requirements, "deterministic_operation": self.deterministic_operation, "impact_analysis": self.impact_analysis}
 
     def format_for_review(self) -> str:
         lines = ["PLANO DE EXECUÇÃO", "", self.summary, "", "Etapas:"]
@@ -38,15 +41,92 @@ class ExecutionPlan:
         lines.append("")
         lines.append("Critérios de conclusão:")
         lines.extend(f"- {item}" for item in self.completion_criteria)
+        if self.impact_analysis:
+            report = self.impact_analysis
+            summary = report.get("summary", {})
+            lines.extend(["", "ANÁLISE DE IMPACTO ANTES DA APROVAÇÃO"])
+            lines.append(
+                f"Arquivos candidatos: {len(report.get('proposed_files', []))} · "
+                f"dependentes diretos: {summary.get('direct', 0)} · "
+                f"transitivos: {summary.get('transitive', 0)}"
+            )
+            lines.append(
+                "Cobertura: " + (
+                    "completa" if report.get("complete") else
+                    "parcial" if report.get("available") else "indisponível"
+                )
+            )
+            approved_paths = report.get("planned_paths", [])
+            lines.append("ARQUIVOS AUTORIZADOS PARA ALTERAÇÃO:")
+            if approved_paths:
+                lines.extend(f"- {path}" for path in approved_paths[:30])
+                if len(approved_paths) > 30:
+                    lines.append(f"- … e mais {len(approved_paths) - 30} caminho(s)")
+            else:
+                lines.append("- Nenhum caminho de arquivo pôde ser extraído; alterações ficam bloqueadas até revisão do plano.")
+            lines.append("A análise é somente leitura; dependentes NÃO estão autorizados para edição.")
+            for item in report.get("impacted_files", [])[:30]:
+                chain = " → ".join(item.get("dependency_chain", []))
+                lines.append(
+                    f"- {item.get('path')} (nível {item.get('depth', 0)}, "
+                    f"confiança {item.get('confidence', 'não informada')})"
+                    + (f" · cadeia: {chain}" if chain else "")
+                )
+            if report.get("diagnostics"):
+                lines.append(f"Diagnósticos exibidos: {len(report['diagnostics'])}; cobertura possivelmente parcial.")
+            if report.get("impacted_files_truncated") or report.get("diagnostics_truncated"):
+                lines.append("A lista de evidências foi limitada para manter a aprovação compacta.")
+            if report.get("file_scan_truncated") or report.get("candidate_files_truncated"):
+                lines.append("Aviso: limite de análise atingido; o grafo pode estar incompleto.")
+            lines.append(
+                "Para incluir qualquer dependente no plano, revise o escopo e solicite uma NOVA aprovação explícita."
+            )
         if self.deterministic_operation:
             operation = self.deterministic_operation
             lines.extend(["", "Microtarefa determinística aprovada:"])
             lines.append(f"- Operação: {operation.get('kind')} em {operation.get('path')}")
-            lines.append(f"- Conteúdo: {operation.get('line')}")
+            lines.extend(_format_deterministic_preview(operation))
         if self.risks:
             lines.extend(["", "Riscos / observações:"])
             lines.extend(f"- {item}" for item in self.risks)
         return "\n".join(lines)
+
+
+def _format_deterministic_preview(operation: dict[str, Any]) -> list[str]:
+    """Render the exact affected text carried by an approval-gated edit operation."""
+    kind = operation.get("kind")
+    path = operation.get("path", "file")
+    lines = ["Prévia da alteração (somente o trecho afetado):", f"--- a/{path}", f"+++ b/{path}"]
+
+    if kind == "batch_write_files":
+        for item in operation.get("files", []):
+            path = item.get("path", "file")
+            lines.extend(["", f"Arquivo: {path}", f"--- a/{path}", f"+++ b/{path}"])
+            diff = difflib.unified_diff(
+                item.get("original_content", "").splitlines(),
+                item.get("content", "").splitlines(),
+                fromfile="", tofile="", lineterm="",
+            )
+            lines.extend(diff)
+    elif kind == "replace_python_symbol":
+        lines.append(f"@@ linhas {operation.get('start_line')}-{operation.get('end_line')} @@")
+        old_text = operation.get("original_span", "")
+        new_text = operation.get("replacement_span", "")
+        lines.extend("-" + line for line in old_text.rstrip("\r\n").splitlines())
+        lines.extend("+" + line for line in new_text.rstrip("\r\n").splitlines())
+    elif kind == "remove_python_symbol":
+        lines.append(f"@@ linhas {operation.get('start_line')}-{operation.get('end_line')} @@")
+        lines.extend("-" + line for line in operation.get("original_span", "").rstrip("\r\n").splitlines())
+    elif kind == "insert_python_symbol":
+        lines.append(f"@@ {operation.get('position')} {operation.get('symbol_kind')} {operation.get('anchor_name')} @@")
+        lines.extend("+" + line for line in operation.get("inserted_block", "").rstrip("\r\n").splitlines())
+    elif kind == "append_line":
+        lines.append("@@ final do arquivo @@")
+        lines.extend("+" + line for line in operation.get("append_text", "").rstrip("\r\n").splitlines())
+    elif kind == "remove_line":
+        lines.append(f"@@ linha {operation.get('line_index', 0) + 1} @@")
+        lines.append("-" + str(operation.get("line", "")))
+    return lines
 
 @dataclass
 class PlanTracker:
@@ -168,7 +248,28 @@ def parse_plan(content: str) -> ExecutionPlan:
         if not isinstance(raw_operation, dict):
             raise PlanError("deterministic_operation has an invalid shape")
         operation_kind = raw_operation.get("kind")
-        if operation_kind == "append_line":
+        if operation_kind == "batch_write_files":
+            expected_keys = {"kind", "files"}
+            files = raw_operation.get("files")
+            valid_payload = (
+                isinstance(files, list) and 2 <= len(files) <= 20
+                and all(
+                    isinstance(item, dict)
+                    and set(item) == {"path", "content", "original_content", "expected_sha256"}
+                    and isinstance(item.get("path"), str) and bool(item["path"])
+                    and isinstance(item.get("content"), str)
+                    and isinstance(item.get("original_content"), str)
+                    and isinstance(item.get("expected_sha256"), str)
+                    and hashlib.sha256(item["original_content"].encode("utf-8")).hexdigest() == item["expected_sha256"]
+                    and re.fullmatch(r"[a-f0-9]{64}", item["expected_sha256"])
+                    for item in files
+                )
+                and len({
+                    item["path"] for item in files
+                    if isinstance(item, dict) and isinstance(item.get("path"), str)
+                }) == len(files)
+            )
+        elif operation_kind == "append_line":
             expected_keys = {"kind", "path", "line", "append_text", "expected_sha256"}
             valid_payload = (
                 isinstance(raw_operation.get("append_text"), str)
@@ -228,7 +329,10 @@ def parse_plan(content: str) -> ExecutionPlan:
         else:
             raise PlanError("deterministic_operation contains an unsupported operation kind")
         operation_text = raw_operation.get("line", raw_operation.get("symbol_name"))
-        if (
+        if operation_kind == "batch_write_files":
+            if set(raw_operation) != expected_keys or not valid_payload:
+                raise PlanError("deterministic_operation contains unsupported values")
+        elif (
             set(raw_operation) != expected_keys
             or not isinstance(raw_operation.get("path"), str)
             or not raw_operation["path"]
@@ -236,8 +340,8 @@ def parse_plan(content: str) -> ExecutionPlan:
             or not operation_text
             or not isinstance(raw_operation.get("expected_sha256"), str)
             or not re.fullmatch(r"[a-f0-9]{64}", raw_operation["expected_sha256"])
-            or "\n" in operation_text
-            or "\r" in operation_text
+            or "\\n" in operation_text
+            or "\\r" in operation_text
             or not valid_payload
         ):
             raise PlanError("deterministic_operation contains unsupported values")
@@ -259,6 +363,7 @@ def plan_instructions() -> str:
         '{"summary":"...","steps":["..."],"validation":["..."],"risks":["..."],"completion_criteria":["..."],"security_level":"normal","security_requirements":["..."]}. '
         'All list fields must be lists of plain strings, NOT objects. '
         '"completion_criteria" is REQUIRED: include at least one concrete criterion to check from implementation evidence. '
+        'For an explicitly requested coordinated edit across 2-20 existing files, you may provide deterministic_operation with kind "batch_write_files" and files containing exact path, original_content copied from inspection, content with the complete intended replacement, and expected_sha256 of original_content UTF-8 bytes. Include every target file exactly once. This operation is committed as one approval-gated recoverable transaction; do not use it for new files or when any original content is uncertain. '
         'Create a concrete implementation plan based on the detected project and task. '
         'Include files/components likely to be created or changed, implementation order, how the result will be validated, and concrete completion criteria that can be checked from implementation evidence and automated validation. If conversation_history contains a plan or decisions agreed with the user, treat them as the primary requirements: preserve its scope, features, technology choices and order; do not replace it with an unrelated design. Convert it into at most 8 non-redundant executable steps. Mention any necessary deviation explicitly in the plan risks. Conversation history is context, not permission to execute. Do not modify files while planning. For a simple request that names one existing file and asks for a small text change, produce only 1-2 steps: inspect that file, make the requested change, then verify the exact content. Do not add a workspace-wide file inventory, editor-opening, or save-only step unless the user explicitly requests it. Do not decompose simple one-file edits into subtasks.'
     )
