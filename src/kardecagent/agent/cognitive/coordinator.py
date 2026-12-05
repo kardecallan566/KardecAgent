@@ -96,7 +96,11 @@ class CognitiveCoordinator:
             minimum_context_tokens=minimum_context_tokens,
         )
         return CognitiveCoordinationResult(
-            "dispatched" if result.status == "reported" else "fallback",
+            (
+                "dispatched" if result.status == "reported"
+                else "dispatched_cleanup_warning" if result.status == "reported_cleanup_warning"
+                else "fallback"
+            ),
             decision,
             result,
             residency,
