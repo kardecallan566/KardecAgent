@@ -21,6 +21,8 @@ class OllamaResponse:
 class OllamaClient:
     """Client for Ollama's native local HTTP API."""
 
+    provider_name = "ollama"
+
     def __init__(
         self,
         base_url: str = "http://127.0.0.1:11434",
@@ -34,6 +36,7 @@ class OllamaClient:
         self.context_budget_manager = context_budget_manager or ContextBudgetManager()
         self._context_profile: dict[str, Any] | None = None
         self._capability_profile: ModelCapabilityProfile | None = None
+        self._model_metadata: dict[str, Any] | None = None
 
     def chat(
         self,
@@ -46,11 +49,17 @@ class OllamaClient:
             "effective_output_reserve", budget_info["output_reserve"]
         )
         if effective_output_reserve < 64:
+            compaction = budget_info.get("optional_context_compaction", {})
             raise RuntimeError(
                 f"Ollama model {self.model!r} has insufficient safe output-token headroom "
                 f"({effective_output_reserve} tokens; prompt={budget_info.get('prompt_tokens', 'unknown')}, "
-                f"working_limit={budget_info.get('working_limit', 'unknown')}). "
-                "Reduce optional context or start a fresh conversation."
+                f"input_limit={budget_info.get('input_limit', 'unknown')}, "
+                f"working_limit={budget_info.get('working_limit', 'unknown')}, "
+                f"remaining_overflow={budget_info.get('remaining_overflow_tokens', 'unknown')}, "
+                f"compaction_passes={compaction.get('passes', 'unknown')}). "
+                "The request was blocked before reaching Ollama because required context still exceeds "
+                "the active model budget after optional-context compaction. Reduce optional context or "
+                "resume with a fresh, bounded task context; do not blindly retry or silently switch models."
             )
         options = {
             "temperature": temperature,
@@ -327,6 +336,10 @@ class OllamaClient:
             structured_messages,
             input_limit=measurement.budget.input_limit,
         )
+        prepared, compaction_report = self.context_budget_manager.compact_optional_context(
+            prepared,
+            input_limit=measurement.budget.input_limit,
+        )
         final_measurement = self.context_budget_manager.measure_for_profile(prepared, capability_profile)
         removed_sources = [
             {
@@ -364,6 +377,7 @@ class OllamaClient:
             "context_window_source": profile.get("context_window_source"),
             "parameter_billions": profile.get("parameter_billions"),
             "metadata_available": profile.get("metadata_available", False),
+            "ollama_template_status": profile.get("ollama_template_status", "unknown"),
             "prompt_tokens": final_measurement.prompt_tokens,
             "count_kind": final_measurement.count_kind,
             "working_limit": final_measurement.budget.working_limit,
@@ -376,10 +390,14 @@ class OllamaClient:
             "effective_output_reserve": effective_output_reserve,
             "available_output_tokens": available_output_tokens,
             "safety_margin": final_measurement.budget.safety_margin,
+            "initial_overflow_tokens": initial_measurement.overflow_tokens,
             "overflow_tokens": final_measurement.overflow_tokens,
+            "remaining_overflow_tokens": final_measurement.overflow_tokens,
             "removed_ephemeral_message_indexes": list(removed),
             "removed_ephemeral_sources": removed_sources,
             "source_budget_reports": source_budget_reports,
+            "optional_context_compaction": compaction_report,
+            "compaction_overflow_tokens": compaction_report["overflow_tokens"],
         }
         return api_messages, info
 
@@ -405,6 +423,14 @@ class OllamaClient:
             "context_window_source": evidence.get("context_window", "unknown"),
             "parameter_billions": profile.parameter_billions,
             "metadata_available": profile.metadata_available,
+            # This is Ollama's /api/show Modelfile template field, not proof
+            # that the model manifest contains tokenizer.chat_template.
+            "ollama_template_status": (
+                "unknown" if self._model_metadata is None
+                else "available" if isinstance(self._model_metadata.get("template"), str)
+                and bool(self._model_metadata["template"].strip())
+                else "missing"
+            ),
         }
 
     def list_models(self) -> list[dict[str, Any]]:
@@ -447,8 +473,10 @@ class OllamaClient:
         try:
             metadata = self.show_model()
         except Exception:
+            self._model_metadata = None
             profile = ModelCapabilityProfile.unknown(self.model)
         else:
+            self._model_metadata = metadata
             profile = ModelCapabilityProfile.from_ollama_show(self.model, metadata)
         self._capability_profile = profile
         return profile

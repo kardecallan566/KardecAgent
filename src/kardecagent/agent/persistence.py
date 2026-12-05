@@ -356,9 +356,7 @@ class TaskStore:
             if isinstance(event_data.get("board"), dict):
                 board = _board_from_dict(event_data["board"])
         if board is not None:
-            for subtask in board.subtasks.values():
-                if subtask.status is SubtaskStatus.RUNNING:
-                    subtask.status = SubtaskStatus.PENDING
+            board.recover_interrupted()
         return state, plan, board
 
     def load_execution_report(self, task: str) -> dict | None:
@@ -531,6 +529,15 @@ def _board_from_dict(payload: dict | None) -> TaskBoard | None:
         if result is not None and not isinstance(result, str):
             raise PersistenceError("persisted subtask result must be text or null")
         evidence = string_list(item.get("evidence", []), "evidence")
+        execution_steps = string_list(item.get("execution_steps", []), "execution_steps")
+        parent_id = item.get("parent_id")
+        if parent_id is not None and (
+            not isinstance(parent_id, str) or not parent_id.strip() or len(parent_id) > 40
+        ):
+            raise PersistenceError("persisted subtask parent_id is invalid")
+        depth = item.get("depth", 0)
+        if type(depth) is not int or not 0 <= depth <= 5:
+            raise PersistenceError("persisted subtask depth must be between 0 and 5")
         board.add(Subtask(
             id=item["id"].strip(),
             title=item["title"].strip(),
@@ -540,12 +547,38 @@ def _board_from_dict(payload: dict | None) -> TaskBoard | None:
             dependencies=string_list(item.get("dependencies", []), "dependencies"),
             completion_criteria=string_list(item.get("completion_criteria", []), "completion_criteria"),
             plan_steps=tuple(plan_steps),
+            execution_steps=execution_steps,
+            parent_id=parent_id,
+            depth=depth,
             status=status,
             result=result,
             evidence=list(evidence),
             iterations=iterations,
             current_step=current_step,
         ))
+
+    metadata = payload.get("execution_metadata", {})
+    if not isinstance(metadata, dict) or any(
+        not isinstance(key, str) or not key.strip()
+        or not isinstance(value, (str, int, float, bool, type(None)))
+        for key, value in metadata.items()
+    ):
+        raise PersistenceError("persisted task execution_metadata is invalid")
+    board.execution_metadata = dict(metadata)
+
+    child_boards = payload.get("child_boards", {})
+    if not isinstance(child_boards, dict):
+        raise PersistenceError("persisted child_boards must be an object")
+    for parent_id, child_payload in child_boards.items():
+        if not isinstance(parent_id, str) or parent_id not in board.subtasks:
+            raise PersistenceError("persisted child board references an unknown parent subtask")
+        child_board = _board_from_dict(child_payload)
+        if child_board is None:
+            raise PersistenceError("persisted child board cannot be null")
+        try:
+            board.attach_child_board(parent_id, child_board)
+        except ValueError as exc:
+            raise PersistenceError(f"persisted child board hierarchy is invalid: {exc}") from exc
     return board
 
 

@@ -7,7 +7,15 @@ from dataclasses import dataclass, replace
 from typing import Any, Callable, Protocol
 from threading import RLock
 
+from .model_registry import ModelCapabilityRegistry, ModelRequirements
+from .provider_contract import validate_chat_response
+
 logger = logging.getLogger(__name__)
+
+
+def _provider_id(client: object) -> str:
+    declared = getattr(client, "provider_name", None)
+    return declared.strip().casefold() if isinstance(declared, str) and declared.strip() else type(client).__name__.casefold()
 
 
 class ChatClient(Protocol):
@@ -62,6 +70,7 @@ class EscalatingLLMClient:
         self._lock = RLock()
         self.last_switch: dict[str, str] | None = None
         self._switch_used = False
+        self.capability_registry = ModelCapabilityRegistry()
 
     @property
     def model(self) -> str:
@@ -79,6 +88,15 @@ class EscalatingLLMClient:
                 setter = getattr(client, "set_approval_callback", None)
                 if callable(setter):
                     setter(callback)
+
+    def clear_approval_callback(self) -> None:
+        """Revoke future consent prompts without changing the model already selected."""
+        with self._lock:
+            self.approval_callback = None
+            for client in self.clients:
+                setter = getattr(client, "set_approval_callback", None)
+                if callable(setter):
+                    setter(None)
 
     def refresh_inventory(self) -> list[ChatClient]:
         """Refresh provider-discovered alternatives without changing the active client."""
@@ -106,6 +124,115 @@ class EscalatingLLMClient:
             except Exception:
                 logger.exception("Could not refresh Ollama model inventory")
             return list(self.clients)
+
+    def plan_task_route(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        output_reserve: int = 512,
+    ):
+        """Explain the best evidence-backed model for a task without switching."""
+        from .model_selection import ModelSelectionPlanner
+
+        self.refresh_inventory()
+        planner = ModelSelectionPlanner(self.capability_registry)
+        with self._lock:
+            clients = tuple(self.clients)
+        return planner.plan(
+            messages, clients, tools=tools, output_reserve=output_reserve
+        )
+
+    def request_task_capability_escalation(
+        self,
+        messages: list[dict[str, Any]],
+        reason: str,
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        output_reserve: int = 512,
+    ) -> tuple[bool, ModelSwitchRequest | None]:
+        """Ask approval before switching to the best task-compatible candidate."""
+        with self._lock:
+            if self._switch_used:
+                return False, None
+        plan = self.plan_task_route(
+            messages, tools=tools, output_reserve=output_reserve
+        )
+        if not plan.has_eligible_candidate:
+            return False, None
+        with self._lock:
+            target_index = next(
+                (
+                    index for index, client in enumerate(self.clients)
+                    if str(getattr(client, "model", "")) == plan.recommended_model
+                    and _provider_id(client) == plan.recommended_provider
+                ),
+                None,
+            )
+            if target_index is None or target_index == self.active_index:
+                return False, None
+            current = self.model
+            target = str(getattr(self.clients[target_index], "model", "unknown"))
+            request = ModelSwitchRequest(
+                current, target, reason, trigger="task_capability"
+            )
+            callback = self.approval_callback
+            if callback is None or not bool(callback(request)):
+                return False, request
+            self.active_index = target_index
+            self._switch_used = True
+            self.last_switch = {
+                "from_model": current,
+                "to_model": target,
+                "reason": reason,
+                "trigger": "task_capability",
+            }
+            return True, request
+
+    def eligible_clients(self, requirements: ModelRequirements) -> tuple[ChatClient, ...]:
+        """Return alternatives whose provider metadata proves every requested capability."""
+        self.refresh_inventory()
+        eligible: list[ChatClient] = []
+        with self._lock:
+            candidates = list(enumerate(self.clients[self.active_index + 1 :], self.active_index + 1))
+        for _index, candidate in candidates:
+            profile = self.capability_registry.discover(_provider_id(candidate), candidate)
+            if self.capability_registry.assess(profile, requirements).eligible:
+                eligible.append(candidate)
+        return tuple(eligible)
+
+    def request_capability_escalation(
+        self,
+        requirements: ModelRequirements,
+        reason: str,
+    ) -> tuple[bool, ModelSwitchRequest | None]:
+        """Request approval to switch only to an alternative proven to meet requirements."""
+        with self._lock:
+            if self._switch_used:
+                return False, None
+            candidates = self.eligible_clients(requirements)
+            if not candidates:
+                return False, None
+            target_client = candidates[0]
+            target_index = next(
+                index for index, client in enumerate(self.clients)
+                if client is target_client
+            )
+            current = self.model
+            target = str(getattr(target_client, "model", "unknown"))
+            request = ModelSwitchRequest(current, target, reason, trigger="capability")
+            callback = self.approval_callback
+            if callback is None or not bool(callback(request)):
+                return False, request
+            self.active_index = target_index
+            self._switch_used = True
+            self.last_switch = {
+                "from_model": current,
+                "to_model": target,
+                "reason": reason,
+                "trigger": "capability",
+            }
+            return True, request
 
     def request_escalation(self, reason: str, *, trigger: str = "capability") -> tuple[bool, ModelSwitchRequest | None]:
         with self._lock:
@@ -139,6 +266,10 @@ class EscalatingLLMClient:
             try:
                 native = getattr(client, "chat_with_tools", None)
                 response = native(messages, tools, temperature=temperature) if callable(native) else client.chat(messages, temperature=temperature)
+                response = validate_chat_response(
+                    response, provider=_provider_id(client),
+                    model=str(getattr(client, "model", "unknown")),
+                )
                 raw = dict(getattr(response, "raw", {}) or {})
                 with self._lock:
                     if self.last_switch:
@@ -171,6 +302,10 @@ class EscalatingLLMClient:
                 # Inference calls remain concurrent. A model switch affects only
                 # requests started after the approval, never an in-flight call.
                 response = client.chat(messages, temperature=temperature)
+                response = validate_chat_response(
+                    response, provider=_provider_id(client),
+                    model=str(getattr(client, "model", "unknown")),
+                )
                 raw = dict(getattr(response, "raw", {}) or {})
                 with self._lock:
                     if self.last_switch:
