@@ -13,6 +13,7 @@ from .cleaner import extract_json_payload
 from .model_capabilities import ModelCapabilityProfile
 from .hardware import HardwareSnapshot, ModelFitEstimate, estimate_model_fit
 from .runtime_telemetry import OllamaRuntimeSnapshot, parse_ollama_ps_response
+from .ollama_service import OllamaServiceManager
 
 
 @dataclass
@@ -32,14 +33,47 @@ class OllamaClient:
         model: str = "qwen3.5:4b",
         timeout: float = 120.0,
         context_budget_manager: ContextBudgetManager | None = None,
+        service_manager: OllamaServiceManager | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout = timeout
         self.context_budget_manager = context_budget_manager or ContextBudgetManager()
+        self.service_manager = service_manager or OllamaServiceManager(self.base_url)
+        self._service_recovery_attempted = False
         self._context_profile: dict[str, Any] | None = None
         self._capability_profile: ModelCapabilityProfile | None = None
         self._model_metadata: dict[str, Any] | None = None
+
+    def _request(self, method: str, path: str, **kwargs):
+        """Issue one API request; recover once only from a refused local connection."""
+        url = f"{self.base_url}/{path.lstrip('/')}"
+        request = getattr(httpx, method)
+        try:
+            return request(url, **kwargs)
+        except httpx.ConnectError as exc:
+            if self._service_recovery_attempted:
+                raise
+            self._service_recovery_attempted = True
+            recovery = self.service_manager.ensure_running()
+            if not recovery.started and not recovery.already_running:
+                raise RuntimeError(
+                    "Ollama is not reachable and automatic startup did not succeed: "
+                    + recovery.detail
+                ) from exc
+            try:
+                return request(url, **kwargs)
+            except httpx.ConnectError as retry_exc:
+                raise RuntimeError(
+                    "Ollama was started or detected, but the original API request "
+                    "still could not connect. " + recovery.detail
+                ) from retry_exc
+
+    def _get(self, path: str, **kwargs):
+        return self._request("get", path, **kwargs)
+
+    def _post(self, path: str, **kwargs):
+        return self._request("post", path, **kwargs)
 
     def _request_timeout(self, deadline: float) -> float:
         """Return the remaining wall-clock budget shared by all protocol attempts."""
@@ -465,7 +499,7 @@ class OllamaClient:
 
     def list_running_models(self) -> dict[str, Any]:
         """Return the live Ollama /api/ps payload without caching stale observations."""
-        response = httpx.get(f"{self.base_url}/api/ps", timeout=self.timeout)
+        response = self._get("/api/ps", timeout=self.timeout)
         response.raise_for_status()
         data = response.json()
         if not isinstance(data, dict) or not isinstance(data.get("models"), list):
@@ -498,7 +532,7 @@ class OllamaClient:
         )
 
     def list_models(self) -> list[dict[str, Any]]:
-        response = httpx.get(f"{self.base_url}/api/tags", timeout=self.timeout)
+        response = self._get("/api/tags", timeout=self.timeout)
         response.raise_for_status()
         data = response.json()
         models = data.get("models")
@@ -565,7 +599,7 @@ class OllamaClient:
 
     def server_version(self) -> str:
         """Return the Ollama server version without loading a model."""
-        response = httpx.get(f"{self.base_url}/api/version", timeout=self.timeout)
+        response = self._get("/api/version", timeout=self.timeout)
         response.raise_for_status()
         data = response.json()
         version = data.get("version") if isinstance(data, dict) else None
