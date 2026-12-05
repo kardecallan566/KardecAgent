@@ -43,6 +43,12 @@ Implemented in `kardecagent.agent.cognitive.contracts`:
 - `EvidenceRef`: provenance-aware evidence reference, optional SHA-256.
 - `KIPEnvelope`: versioned dispatch, report, request_resource and request_approval
   messages with strict message-specific validation.
+- `ModelProfile` / `ModelRegistrySnapshot`: exact provider/model identity,
+  digest, quantization, context and observed capabilities; unknown metadata stays null.
+- `SpecialistProfile` / `SpecialistRegistrySnapshot`: role, capabilities,
+  KIP schema versions, declared resource requirements, concurrency and approval policy.
+- `ResourceRequirements`: optional RAM/VRAM/CPU declarations without fabricated
+  defaults or inferred measurements.
 
 All contracts are stdlib-only immutable DTOs. Unknown fields and unsupported schema
 versions are rejected at deserialization boundaries. Missing measurements remain
