@@ -234,6 +234,7 @@ def test_context_profile_uses_explicit_ollama_metadata(monkeypatch):
         lambda model=None: {
             "details": {"parameter_size": "3.09B"},
             "model_info": {"qwen.context_length": 32768},
+            "template": "{{ .Prompt }}",
         },
     )
 
@@ -244,6 +245,7 @@ def test_context_profile_uses_explicit_ollama_metadata(monkeypatch):
         "context_window_source": "ollama_model_info",
         "parameter_billions": 3.09,
         "metadata_available": True,
+        "ollama_template_status": "available",
     }
 
 
@@ -256,6 +258,7 @@ def test_context_profile_does_not_guess_from_model_name(monkeypatch):
     assert profile["parameter_billions"] is None
     assert profile["context_window"] is None
     assert profile["context_window_source"] == "unknown"
+    assert profile["ollama_template_status"] == "missing"
 
 
 def test_context_profile_metadata_failure_uses_unknown_model_budget(monkeypatch):
@@ -267,6 +270,7 @@ def test_context_profile_metadata_failure_uses_unknown_model_budget(monkeypatch)
     assert profile["metadata_available"] is False
     assert profile["parameter_billions"] is None
     assert profile["context_window"] is None
+    assert profile["ollama_template_status"] == "unknown"
 
 
 def test_prepare_context_measures_and_trims_only_marked_ephemeral_messages(monkeypatch):
@@ -293,7 +297,8 @@ def test_prepare_context_measures_and_trims_only_marked_ephemeral_messages(monke
     assert all("kardecagent_ephemeral" not in item for item in prepared)
     assert info["count_kind"] == "estimated"
     assert info["removed_ephemeral_message_indexes"] == [2]
-    assert info["overflow_tokens"] > 0
+    assert info["initial_overflow_tokens"] > 0
+    assert info["overflow_tokens"] == info["remaining_overflow_tokens"] == 0
 
 
 def test_chat_attaches_context_budget_telemetry_without_sending_internal_flags(monkeypatch):
@@ -733,6 +738,9 @@ def test_chat_fails_before_request_when_safe_output_headroom_is_too_small(monkey
         "output_reserve": 1024,
         "effective_output_reserve": 12,
         "prompt_tokens": 4000,
+        "input_limit": 2663,
+        "remaining_overflow_tokens": 1337,
+        "optional_context_compaction": {"passes": 4},
         "working_limit": 4096,
     }))
     monkeypatch.setattr(
@@ -741,8 +749,11 @@ def test_chat_fails_before_request_when_safe_output_headroom_is_too_small(monkey
     )
 
     import pytest
-    with pytest.raises(RuntimeError, match="insufficient safe output-token headroom"):
+    with pytest.raises(RuntimeError, match="insufficient safe output-token headroom") as error:
         client.chat([{"role": "user", "content": "oi"}])
+    assert "input_limit=2663" in str(error.value)
+    assert "remaining_overflow=1337" in str(error.value)
+    assert "compaction_passes=4" in str(error.value)
 
 
 def test_ollama_client_exposes_evidence_backed_model_capability_profile(monkeypatch):
@@ -933,3 +944,137 @@ def test_ollama_client_get_model_digest_returns_unknown_when_missing(monkeypatch
     )
 
     assert client.get_model_digest() is None
+
+
+def test_prepare_context_compacts_nested_execution_payload_and_reports_token_savings(monkeypatch):
+    import json
+
+    client = OllamaClient()
+    monkeypatch.setattr(
+        client,
+        "show_model",
+        lambda model=None: {
+            "details": {"parameter_size": "3B"},
+            "model_info": {"qwen.context_length": 8192},
+        },
+    )
+    payload = {
+        "task": "Append one line to loucura.py",
+        "approved_plan": {"steps": ["Inspect", "Append"], "completion_criteria": ["Read back"]},
+        "scope": ["loucura.py"],
+        "active_step": {"number": 2, "description": "Append requested line"},
+        "parent_context": {
+            "conversation_history": [{"content": "old " * 100} for _ in range(12)] + [{"content": "latest intent"}],
+            "available_skills": [{"id": f"skill-{index}", "description": "optional " * 50} for index in range(10)],
+            "project_files": [f"src/module_{index}.py" for index in range(30)],
+            "project_symbols": {f"symbol_{index}": {"signature": "def x(): pass"} for index in range(30)},
+            "active_editor": {"path": "loucura.py", "selection": "x" * 5000},
+            "project_memory": {"requirements": ["Preserve public API"]},
+        },
+    }
+    messages = [
+        {"role": "system", "content": "Preserve the system policy."},
+        {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+    ]
+
+    prepared, info = client.prepare_context(messages)
+
+    compacted = json.loads(prepared[1]["content"])
+    report = info["optional_context_compaction"]
+    assert report["compacted"] is True
+    assert report["after_tokens"] < report["before_tokens"]
+    assert compacted["task"] == payload["task"]
+    assert compacted["approved_plan"] == payload["approved_plan"]
+    assert compacted["scope"] == payload["scope"]
+    assert compacted["active_step"] == payload["active_step"]
+    assert compacted["parent_context"]["conversation_history"] == [{"content": "latest intent"}]
+    assert len(compacted["parent_context"]["project_files"]) == 1
+    assert len(compacted["parent_context"]["project_symbols"]) == 12
+    assert len(compacted["parent_context"]["active_editor"]["selection"]) < 1300
+
+
+
+def test_prepare_context_reports_ollama_template_metadata_status(monkeypatch):
+    client = OllamaClient()
+    monkeypatch.setattr(
+        client,
+        "show_model",
+        lambda model=None: {
+            "details": {"parameter_size": "4B"},
+            "model_info": {"qwen.context_length": 8192},
+        },
+    )
+
+    _prepared, budget = client.prepare_context([
+        {"role": "user", "content": "Return one valid JSON object."}
+    ])
+
+    assert budget["ollama_template_status"] == "missing"
+
+
+
+def test_ollama_request_timeout_is_a_shared_wall_clock_deadline():
+    import pytest
+    import time
+
+    client = OllamaClient(model="lfm3:latest", timeout=180)
+    deadline = time.monotonic() + 12
+
+    remaining = client._request_timeout(deadline)
+    assert 0 < remaining <= 12
+
+    with pytest.raises(TimeoutError, match="total request deadline"):
+        client._request_timeout(time.monotonic() - 1)
+
+
+def test_ollama_tool_protocol_fallback_shares_one_deadline(monkeypatch):
+    import json
+
+    calls = []
+    clock = {"now": 100.0}
+
+    class FakeResponse:
+        def __init__(self, data):
+            self.data = data
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.data
+
+    client = OllamaClient(model="lfm3:latest", timeout=45)
+    monkeypatch.setattr(
+        "kardecagent.llm.ollama.time.monotonic",
+        lambda: clock["now"],
+    )
+    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+        "output_reserve": 512, "effective_output_reserve": 512,
+        "context_window": None, "working_limit": 4096,
+        "prompt_tokens": 1000, "safety_margin": 100,
+    }))
+
+    def fake_post(url, **kwargs):
+        calls.append(kwargs)
+        if "tools" in kwargs["json"]:
+            clock["now"] = 130.0
+            return FakeResponse({"message": {
+                "role": "assistant", "content": "I will inspect the file first."
+            }})
+        return FakeResponse({"message": {
+            "role": "assistant",
+            "content": json.dumps({
+                "tool": "read_file", "arguments": {"path": "loucura.py"},
+                "plan_step": 1,
+            }),
+        }})
+
+    monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
+    response = client.chat_with_tools(
+        [{"role": "user", "content": "Inspect loucura.py"}],
+        [{"type": "function", "function": {"name": "read_file"}}],
+    )
+
+    assert json.loads(response.content)["tool"] == "read_file"
+    assert [call["timeout"] for call in calls] == [45.0, 15.0]
+    assert response.raw["_kardecagent_request_deadline"]["configured_seconds"] == 45
