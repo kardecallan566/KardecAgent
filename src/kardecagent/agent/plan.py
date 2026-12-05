@@ -182,18 +182,43 @@ def parse_plan(content: str) -> ExecutionPlan:
                 and not isinstance(line_index, bool)
                 and line_index >= 0
             )
+        elif operation_kind in {"remove_python_symbol", "replace_python_symbol"}:
+            expected_keys = {
+                "kind", "path", "symbol_name", "symbol_kind",
+                "start_line", "end_line", "original_span", "expected_sha256",
+            }
+            if operation_kind == "replace_python_symbol":
+                expected_keys.add("replacement_span")
+            start_line = raw_operation.get("start_line")
+            end_line = raw_operation.get("end_line")
+            valid_payload = (
+                isinstance(raw_operation.get("symbol_name"), str)
+                and bool(raw_operation["symbol_name"].isidentifier())
+                and raw_operation.get("symbol_kind") in {"function", "class"}
+                and isinstance(start_line, int) and not isinstance(start_line, bool)
+                and isinstance(end_line, int) and not isinstance(end_line, bool)
+                and start_line >= 1 and end_line >= start_line
+                and isinstance(raw_operation.get("original_span"), str)
+                and bool(raw_operation["original_span"])
+                and (
+                    operation_kind != "replace_python_symbol"
+                    or isinstance(raw_operation.get("replacement_span"), str)
+                    and bool(raw_operation["replacement_span"])
+                )
+            )
         else:
             raise PlanError("deterministic_operation contains an unsupported operation kind")
+        operation_text = raw_operation.get("line", raw_operation.get("symbol_name"))
         if (
             set(raw_operation) != expected_keys
             or not isinstance(raw_operation.get("path"), str)
             or not raw_operation["path"]
-            or not isinstance(raw_operation.get("line"), str)
-            or not raw_operation["line"]
+            or not isinstance(operation_text, str)
+            or not operation_text
             or not isinstance(raw_operation.get("expected_sha256"), str)
             or not re.fullmatch(r"[a-f0-9]{64}", raw_operation["expected_sha256"])
-            or "\n" in raw_operation["line"]
-            or "\r" in raw_operation["line"]
+            or "\n" in operation_text
+            or "\r" in operation_text
             or not valid_payload
         ):
             raise PlanError("deterministic_operation contains unsupported values")

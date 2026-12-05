@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import re
@@ -252,6 +253,151 @@ def _deterministic_literal_remove_operation(
         "path": target,
         "line": line,
         "line_index": index,
+        "expected_sha256": fingerprint["sha256"],
+    }
+
+
+def _deterministic_python_symbol_remove_operation(
+    root: Path, task: str, target: str
+) -> dict | None:
+    """Prepare removal of one uniquely named Python function, method, or class."""
+    if Path(target).suffix.lower() not in {".py", ".pyi"}:
+        return None
+    kind_match = re.search(
+        r"\b(fun[cç][aã]o|m[eé]todo|classe|function|method|class)\s+"
+        r"(?:chamada\s+|called\s+|named\s+)?[`'\"]?([A-Za-z_]\w*)",
+        task, re.IGNORECASE,
+    )
+    if kind_match is None:
+        return None
+    requested_kind = kind_match.group(1).lower()
+    symbol_name = kind_match.group(2)
+    expected_types = (
+        (ast.ClassDef,) if requested_kind in {"classe", "class"}
+        else (ast.FunctionDef, ast.AsyncFunctionDef)
+    )
+    try:
+        filesystem = ProjectFilesystem(root)
+        fingerprint = filesystem.file_fingerprint(target)
+        source = filesystem.read_file(target)
+        tree = ast.parse(source, filename=target)
+    except (OSError, UnicodeError, ValueError, SyntaxError):
+        return None
+    matches = [
+        node for node in ast.walk(tree)
+        if isinstance(node, expected_types) and getattr(node, "name", None) == symbol_name
+    ]
+    if len(matches) != 1:
+        return None
+    node = matches[0]
+    start_line = min(
+        [node.lineno] + [
+            decorator.lineno for decorator in getattr(node, "decorator_list", [])
+        ]
+    )
+    end_line = getattr(node, "end_lineno", None)
+    if not isinstance(end_line, int) or end_line < start_line:
+        return None
+    lines = source.splitlines(keepends=True)
+    if end_line > len(lines):
+        return None
+    original_span = "".join(lines[start_line - 1:end_line])
+    expected_after = "".join(lines[:start_line - 1] + lines[end_line:])
+    try:
+        ast.parse(expected_after, filename=target)
+    except SyntaxError:
+        return None
+    symbol_kind = "class" if isinstance(node, ast.ClassDef) else "function"
+    return {
+        "kind": "remove_python_symbol",
+        "path": target,
+        "symbol_name": symbol_name,
+        "symbol_kind": symbol_kind,
+        "start_line": start_line,
+        "end_line": end_line,
+        "original_span": original_span,
+        "expected_sha256": fingerprint["sha256"],
+    }
+
+
+def _deterministic_python_symbol_replace_operation(
+    root: Path, task: str, target: str
+) -> dict | None:
+    """Prepare replacement of one top-level Python function/class from a fenced snippet."""
+    if Path(target).suffix.lower() not in {".py", ".pyi"}:
+        return None
+    target_match = re.search(
+        r"\b(?:fun[cç][aã]o|classe|function|class)\s+"
+        r"(?:chamada\s+|called\s+|named\s+)?[`'\"]?([A-Za-z_]\w*)",
+        task, re.IGNORECASE,
+    )
+    snippets = re.findall(r"```(?:python|py)?[ \t]*\r?\n(.*?)\r?\n```", task, re.IGNORECASE | re.DOTALL)
+    if target_match is None or len(snippets) != 1:
+        return None
+    symbol_name = target_match.group(1)
+    replacement_source = snippets[0]
+    try:
+        replacement_tree = ast.parse(replacement_source, filename=target)
+    except SyntaxError:
+        return None
+    replacement_nodes = [
+        node for node in replacement_tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    ]
+    if len(replacement_nodes) != 1 or len(replacement_tree.body) != 1:
+        return None
+    replacement_node = replacement_nodes[0]
+    if getattr(replacement_node, "name", None) != symbol_name:
+        return None
+    symbol_kind = "class" if isinstance(replacement_node, ast.ClassDef) else "function"
+    try:
+        filesystem = ProjectFilesystem(root)
+        fingerprint = filesystem.file_fingerprint(target)
+        source = filesystem.read_file(target)
+        tree = ast.parse(source, filename=target)
+    except (OSError, UnicodeError, ValueError, SyntaxError):
+        return None
+    matches = [
+        node for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        and getattr(node, "name", None) == symbol_name
+        and (
+            (symbol_kind == "class" and isinstance(node, ast.ClassDef))
+            or (symbol_kind == "function" and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
+        )
+    ]
+    if len(matches) != 1:
+        return None
+    node = matches[0]
+    start_line = min(
+        [node.lineno] + [
+            decorator.lineno for decorator in getattr(node, "decorator_list", [])
+        ]
+    )
+    end_line = getattr(node, "end_lineno", None)
+    lines = source.splitlines(keepends=True)
+    if not isinstance(end_line, int) or end_line < start_line or end_line > len(lines):
+        return None
+    original_span = "".join(lines[start_line - 1:end_line])
+    replacement_span = replacement_source
+    if original_span.endswith(("\n", "\r")) and not replacement_span.endswith(("\n", "\r")):
+        replacement_span += "\n" if original_span.endswith("\n") else "\r\n"
+    expected_after = "".join(
+        lines[:start_line - 1] + [replacement_span] + lines[end_line:]
+    )
+    try:
+        ast.parse(expected_after, filename=target)
+    except SyntaxError:
+        return None
+    return {
+        "kind": "replace_python_symbol",
+        "path": target,
+        "symbol_name": symbol_name,
+        "symbol_kind": symbol_kind,
+        "start_line": start_line,
+        "end_line": end_line,
+        "original_span": original_span,
+        "replacement_span": replacement_span,
         "expected_sha256": fingerprint["sha256"],
     }
 
@@ -561,34 +707,72 @@ class AgentLoop:
             ))
             operation = None
             if isinstance(target_path, str):
-                operation = (
-                    _deterministic_literal_remove_operation(
-                        root, task, target_path, conversation_history
-                    )
-                    if is_removal else _deterministic_literal_append_operation(
+                if is_removal:
+                    operation = _deterministic_python_symbol_remove_operation(
                         root, task, target_path
                     )
-                )
+                    if operation is None:
+                        operation = _deterministic_literal_remove_operation(
+                            root, task, target_path, conversation_history
+                        )
+                else:
+                    is_symbol_replace = bool(re.search(
+                        r"\b(?:substitua|substituir|substitui|replace|redefine|reescreva|reescrever)\b",
+                        task, re.IGNORECASE,
+                    ))
+                    if is_symbol_replace:
+                        operation = _deterministic_python_symbol_replace_operation(
+                            root, task, target_path
+                        )
+                    if operation is None:
+                        operation = _deterministic_literal_append_operation(
+                            root, task, target_path
+                        )
             if operation is not None:
-                line = operation["line"]
-                removing = operation["kind"] == "remove_line"
-                verb = "Remover" if removing else "Adicionar"
-                expected_text = "não contém" if removing else "contém"
+                kind = operation["kind"]
+                if kind in {"remove_python_symbol", "replace_python_symbol"}:
+                    symbol_name = operation["symbol_name"]
+                    symbol_kind = operation["symbol_kind"]
+                    replacing = kind == "replace_python_symbol"
+                    verb = "Substituir" if replacing else "Remover"
+                    summary = f"{verb} a {symbol_kind} Python '{symbol_name}' em {target_path}."
+                    description = (
+                        f"{verb} o bloco AST da {symbol_kind} '{symbol_name}' "
+                        f"(linhas {operation['start_line']}-{operation['end_line']}) em {target_path}."
+                    )
+                    if replacing:
+                        description += " Prévia da nova implementação: " + operation["replacement_span"][:1200]
+                        completion = f"A {symbol_kind} '{symbol_name}' foi substituída e o arquivo continua sintaticamente válido."
+                    else:
+                        completion = f"A {symbol_kind} '{symbol_name}' foi removida e o arquivo continua sintaticamente válido."
+                else:
+                    line = operation["line"]
+                    removing = kind == "remove_line"
+                    verb = "Remover" if removing else "Adicionar"
+                    summary = (
+                        f"{verb} exatamente a linha '{line}' do arquivo {target_path}."
+                        if removing else f"{verb} exatamente a linha '{line}' ao arquivo {target_path}."
+                    )
+                    description = f"{verb} a linha literal '{line}' em {target_path} e reler o arquivo."
+                    completion = (
+                        f"A linha literal '{line}' foi {'removida de' if removing else 'adicionada a'} {target_path}."
+                    )
                 deterministic_plan = ExecutionPlan(
-                    summary=f"{verb} exatamente a linha '{line}' do arquivo {target_path}." if removing
-                    else f"{verb} exatamente a linha '{line}' ao arquivo {target_path}.",
+                    summary=summary,
                     steps=[
                         f"Inspecionar {target_path} e confirmar que o conteúdo não mudou desde a preparação.",
-                        f"{verb} a linha literal '{line}' em {target_path} e reler o arquivo.",
+                        description,
                     ],
-                    validation=[f"Confirmar por releitura que {target_path} {expected_text} a linha literal aprovada."],
+                    validation=[
+                        f"Reler {target_path} e validar exatamente a alteração estrutural aprovada."
+                    ],
                     risks=[
-                        "Microtarefa determinística de um único arquivo; o conteúdo de código não é executado.",
-                        "A alteração ocorre somente após aprovação explícita e falha diante de mudanças concorrentes.",
+                        "Microtarefa determinística de um único arquivo; o código não é executado.",
+                        "A alteração exige aprovação explícita, comparação SHA-256 e validação sintática quando aplicável.",
                     ],
                     completion_criteria=[
-                        f"A linha literal '{line}' foi {'removida de' if removing else 'adicionada a'} {target_path}.",
-                        f"O conteúdo foi relido após a alteração.",
+                        completion,
+                        f"O conteúdo final de {target_path} foi relido e validado.",
                     ],
                     deterministic_operation=operation,
                 )
@@ -1147,10 +1331,10 @@ class AgentLoop:
             if not isinstance(operation, dict):
                 raise ValueError("unsupported deterministic file microtask")
             kind = operation.get("kind")
-            if kind not in {"append_line", "remove_line"}:
+            if kind not in {"append_line", "remove_line", "remove_python_symbol", "replace_python_symbol"}:
                 raise ValueError("unsupported deterministic file microtask")
             path = operation.get("path")
-            line = operation.get("line")
+            line = operation.get("line", operation.get("symbol_name"))
             expected_sha256 = operation.get("expected_sha256")
             if (
                 not isinstance(path, str) or not isinstance(line, str)
@@ -1182,7 +1366,7 @@ class AgentLoop:
                     if append_text != expected_append:
                         raise ValueError("approved append payload does not match the inspected file state")
                     expected_after = before + append_text
-            else:
+            elif kind == "remove_line":
                 raw_lines = before.splitlines(keepends=True)
                 matching_indices = [
                     index for index, raw_line in enumerate(raw_lines)
@@ -1207,6 +1391,68 @@ class AgentLoop:
                         )
                     del raw_lines[expected_index]
                     expected_after = "".join(raw_lines)
+            elif kind in {"remove_python_symbol", "replace_python_symbol"}:
+                import ast
+                if before_fingerprint["sha256"] != expected_sha256:
+                    raise RuntimeError(
+                        f"file changed after plan approval; refusing to edit Python symbol in {path}"
+                    )
+                start_line = operation.get("start_line")
+                end_line = operation.get("end_line")
+                original_span = operation.get("original_span")
+                symbol_kind = operation.get("symbol_kind")
+                if (
+                    not isinstance(start_line, int) or isinstance(start_line, bool)
+                    or not isinstance(end_line, int) or isinstance(end_line, bool)
+                    or start_line < 1 or end_line < start_line
+                    or not isinstance(original_span, str) or not original_span
+                    or symbol_kind not in {"function", "class"}
+                ):
+                    raise ValueError("approved Python symbol range is invalid")
+                tree = ast.parse(before, filename=path)
+                candidates = [
+                    node for node in tree.body
+                    if getattr(node, "name", None) == line
+                    and (
+                        (symbol_kind == "class" and isinstance(node, ast.ClassDef))
+                        or (symbol_kind == "function" and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
+                    )
+                ]
+                if len(candidates) != 1:
+                    raise RuntimeError("the approved top-level Python symbol is no longer uniquely defined")
+                node = candidates[0]
+                actual_start = min(
+                    [node.lineno] + [
+                        decorator.lineno for decorator in getattr(node, "decorator_list", [])
+                    ]
+                )
+                actual_end = getattr(node, "end_lineno", None)
+                raw_lines = before.splitlines(keepends=True)
+                if (
+                    actual_start != start_line or actual_end != end_line
+                    or "".join(raw_lines[start_line - 1:end_line]) != original_span
+                ):
+                    raise RuntimeError("the approved Python symbol block changed after planning")
+                if kind == "remove_python_symbol":
+                    expected_after = "".join(raw_lines[:start_line - 1] + raw_lines[end_line:])
+                else:
+                    replacement_span = operation.get("replacement_span")
+                    if not isinstance(replacement_span, str) or not replacement_span:
+                        raise ValueError("approved Python replacement block is invalid")
+                    replacement_tree = ast.parse(replacement_span, filename=path)
+                    replacement_nodes = [
+                        item for item in replacement_tree.body
+                        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                    ]
+                    if (
+                        len(replacement_tree.body) != 1 or len(replacement_nodes) != 1
+                        or getattr(replacement_nodes[0], "name", None) != line
+                    ):
+                        raise ValueError("replacement block does not define exactly the approved symbol")
+                    expected_after = "".join(
+                        raw_lines[:start_line - 1] + [replacement_span] + raw_lines[end_line:]
+                    )
+                ast.parse(expected_after, filename=path)
 
             if state.status is TaskStatus.RESUMING:
                 state.transition(TaskStatus.RUNNING, reason="Resuming the persisted deterministic file microtask.")
@@ -1251,15 +1497,31 @@ class AgentLoop:
             if after != expected_after:
                 raise IOError(f"read-back verification failed for {path}")
             after_lines = after.splitlines()
-            line_state_verified = (
-                line in after_lines if kind == "append_line"
-                else line not in [item.strip() for item in after_lines]
-            )
+            if kind == "append_line":
+                line_state_verified = line in after_lines
+            elif kind == "remove_line":
+                line_state_verified = line not in [item.strip() for item in after_lines]
+            else:
+                import ast
+                tree_after = ast.parse(after, filename=path)
+                symbol_nodes = [
+                    node for node in tree_after.body
+                    if getattr(node, "name", None) == line
+                    and (
+                        (operation["symbol_kind"] == "class" and isinstance(node, ast.ClassDef))
+                        or (operation["symbol_kind"] == "function" and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
+                    )
+                ]
+                line_state_verified = (
+                    not symbol_nodes if kind == "remove_python_symbol"
+                    else len(symbol_nodes) == 1
+                    and operation.get("replacement_span") in after
+                )
             if not line_state_verified:
                 raise IOError(f"requested line state was not verified for {path}")
 
             after_fingerprint = filesystem.file_fingerprint(path)
-            tool_name = "append_file" if kind == "append_line" else "remove_line"
+            tool_name = ("append_file" if kind == "append_line" else "remove_line" if kind == "remove_line" else "remove_python_symbol" if kind == "remove_python_symbol" else "replace_python_symbol")
             changed = not already_done
             state.record(
                 "tool_result",

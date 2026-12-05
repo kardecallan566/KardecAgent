@@ -28,3 +28,13 @@ Use esta skill para criar, editar, renomear ou excluir arquivos dentro do worksp
 - A aprovação deve exibir caminho, operação e linha exata. A operação só pode ocorrer depois da aprovação explícita.
 - Antes de gravar, compare a impressão digital SHA-256 com a versão inspecionada. Se o arquivo mudou, não sobrescreva; releia e prepare uma nova aprovação.
 - Após a operação, releia o arquivo e confirme tanto o trecho alterado quanto a preservação do restante do conteúdo.
+
+## Edição estrutural Python
+- Para remover uma função, método ou classe, identifique o nome exato e resolva-o pela AST do arquivo, não por busca textual aproximada.
+- Só use a operação determinística quando existir exatamente uma definição correspondente. Nomes duplicados ou escopo incerto exigem esclarecimento.
+- A remoção inclui decorators e todo o intervalo da definição; valide a sintaxe Python antes e depois.
+- Para substituir uma função ou classe, exija um único bloco de código cercado por fence, sintaticamente válido e com o mesmo nome do símbolo solicitado.
+- A substituição estrutural automática é limitada a símbolos de nível superior; não transforme uma alteração ambígua em edição de método aninhado.
+- A aprovação deve mostrar o caminho, símbolo, intervalo de linhas e implementação proposta. O arquivo deve continuar idêntico ao snapshot aprovado antes da gravação.
+- Após gravar, releia o arquivo, valide novamente com AST e confirme que o símbolo final corresponde exatamente à operação aprovada.
+- Se a sintaxe resultante for inválida, o nome não for único, o arquivo mudar ou o snippet não corresponder ao símbolo, não grave.
