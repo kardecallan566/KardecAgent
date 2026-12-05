@@ -10,6 +10,8 @@ class LLMResponse:
 
 class LocalLLMClient:
     """Minimal OpenAI-compatible client for a local inference server."""
+
+    provider_name = "openai-compatible"
     def __init__(self, base_url: str, model: str, api_key: str = "local", timeout: float = 120.0) -> None:
         self.base_url, self.model, self.api_key, self.timeout = base_url.rstrip("/"), model, api_key, timeout
 
