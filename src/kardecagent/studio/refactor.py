@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import keyword
 import os
+import stat
 import tempfile
 import threading
 import uuid
@@ -21,11 +22,21 @@ MAX_DIFF_CHARS = 40_000
 def _workspace_file(root: Path, raw_path: str) -> Path:
     if not isinstance(raw_path, str) or not raw_path.strip():
         raise ValueError("file_path is required.")
-    candidate = (root / raw_path).resolve(strict=False)
+    candidate = Path(os.path.abspath(root / raw_path))
     if not candidate.is_relative_to(root) or candidate.suffix.lower() not in {".py", ".pyi"}:
         raise ValueError("Rename Symbol accepts Python files inside the workspace only.")
-    if not candidate.is_file():
-        raise ValueError("The target file does not exist.")
+    relative = candidate.relative_to(root)
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError("Rename Symbol does not follow workspace symlinks.")
+    try:
+        metadata = candidate.lstat()
+    except OSError as exc:
+        raise ValueError("The target file does not exist.") from exc
+    if not stat.S_ISREG(metadata.st_mode):
+        raise ValueError("Rename Symbol accepts regular files only.")
     return candidate
 
 
@@ -35,7 +46,8 @@ def _digest(data: bytes) -> str:
 
 @dataclass
 class _PendingRename:
-    changes: dict[Path, tuple[str, bytes, int]]
+    root: Path
+    changes: dict[Path, tuple[str, bytes, int, int, int]]
     diff: str
 
 
@@ -92,11 +104,8 @@ class RenamePreviewManager:
         display_changes: list[dict[str, Any]] = []
         total_bytes = 0
         for changed_path, changed_file in changed_files.items():
-            path = Path(changed_path).resolve(strict=True)
-            if not path.is_relative_to(root) or path.suffix.lower() not in {".py", ".pyi"}:
-                raise ValueError("Jedi proposed a change outside the Python workspace.")
-            if not path.is_file():
-                raise ValueError("Jedi proposed changing a file that no longer exists.")
+            path = _workspace_file(root, str(changed_path))
+            metadata = path.lstat()
             current = path.read_bytes()
             try:
                 analyzed_source = changed_file._module_node.get_code()
@@ -114,7 +123,15 @@ class RenamePreviewManager:
             if total_bytes > MAX_TOTAL_RENAME_BYTES:
                 raise ValueError("Rename Symbol exceeds the 10 MB combined file-size limit.")
             relative = path.relative_to(root).as_posix()
-            pending[path] = (_digest(current), encoded, os.stat(path).st_mode)
+            if not stat.S_ISREG(metadata.st_mode):
+                raise ValueError("Jedi proposed changing a non-regular file.")
+            pending[path] = (
+                _digest(current),
+                encoded,
+                metadata.st_mode,
+                metadata.st_dev,
+                metadata.st_ino,
+            )
             display_changes.append({
                 "path": relative[:500],
                 "before_bytes": len(current),
@@ -124,7 +141,7 @@ class RenamePreviewManager:
         diff = str(refactoring.get_diff() or "")[:MAX_DIFF_CHARS]
         preview_id = uuid.uuid4().hex
         with self._lock:
-            self._pending[preview_id] = _PendingRename(pending, diff)
+            self._pending[preview_id] = _PendingRename(root, pending, diff)
             while len(self._pending) > MAX_PREVIEWS:
                 self._pending.pop(next(iter(self._pending)))
         return {
@@ -149,9 +166,19 @@ class RenamePreviewManager:
             if preview is None:
                 raise ValueError("Rename preview was not found, expired, or already applied.")
 
-            for path, (expected_hash, _new_content, _mode) in preview.changes.items():
-                if not path.is_relative_to(root) or not path.is_file():
+            if root != preview.root:
+                raise ValueError("This rename preview belongs to a different workspace.")
+            for path, (expected_hash, _new_content, _mode, expected_dev, expected_ino) in preview.changes.items():
+                if not path.is_relative_to(root):
                     raise ValueError("A file in this rename preview is no longer available in the workspace.")
+                try:
+                    metadata = path.lstat()
+                except OSError as exc:
+                    raise ValueError("A file in this rename preview is no longer available in the workspace.") from exc
+                if path.is_symlink() or not stat.S_ISREG(metadata.st_mode):
+                    raise ValueError("A file in this rename preview is no longer a regular workspace file.")
+                if metadata.st_dev != expected_dev or metadata.st_ino != expected_ino:
+                    raise RuntimeError(f"{path.relative_to(root).as_posix()} was replaced after preview. Generate a new preview.")
                 if _digest(path.read_bytes()) != expected_hash:
                     raise RuntimeError(f"{path.relative_to(root).as_posix()} changed after preview. Generate a new preview.")
 
@@ -159,7 +186,7 @@ class RenamePreviewManager:
             originals: dict[Path, tuple[bytes, int]] = {}
             replaced: list[Path] = []
             try:
-                for path, (_expected_hash, new_content, mode) in preview.changes.items():
+                for path, (_expected_hash, new_content, mode, _device, _inode) in preview.changes.items():
                     originals[path] = path.read_bytes()
                     fd, temp_name = tempfile.mkstemp(prefix=".kardec-rename-", dir=str(path.parent))
                     temp_path = Path(temp_name)

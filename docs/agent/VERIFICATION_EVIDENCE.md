@@ -35,3 +35,10 @@ Evidence supplied by the model is an auditable explanation, not independent proo
 - The existing check runner remains the single implementation for tests, type checks, lint, build, validation, security, and dependency audit.
 - The report is additive: it includes a summary and normalized per-check status while retaining the existing check details.
 - No task journal or snapshot schema changes are required.
+
+
+## Inteligência de qualidade entre validações
+
+Cada execução de verificação compara seus checks com a última verificação registrada na mesma tarefa. A comparação usa a identidade do check (tipo, diretório de trabalho e comando) e classifica regressões (aprovado → falhou), recuperações (falhou → aprovado), novas falhas e checks removidos.
+
+O relatório inclui nível de risco e recomendação baseada somente nos resultados observados. Checks indisponíveis ou ignorados nunca são tratados como aprovados. Uma primeira execução não possui baseline e não declara regressões; falhas atuais continuam visíveis. A análise não determina causa raiz, não executa comandos adicionais e não substitui revisão ou testes.
