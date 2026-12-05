@@ -15,6 +15,11 @@ from kardecagent.agent.cognitive import (
     KIPMessageType,
     ResourceBudget,
     TaskAggregate,
+    ModelProfile,
+    ModelRegistrySnapshot,
+    ResourceRequirements,
+    SpecialistProfile,
+    SpecialistRegistrySnapshot,
 )
 
 
@@ -152,15 +157,6 @@ def test_kip_rejects_unsupported_protocol_and_version():
     payload["protocol"] = "KIP-2"
     with pytest.raises(ContractError, match="unsupported KIP protocol"):
         KIPEnvelope.from_dict(payload)
-
-
-from kardecagent.agent.cognitive import (
-    ModelProfile,
-    ModelRegistrySnapshot,
-    ResourceRequirements,
-    SpecialistProfile,
-    SpecialistRegistrySnapshot,
-)
 
 
 def test_model_profile_preserves_unknown_fields_and_round_trips():
