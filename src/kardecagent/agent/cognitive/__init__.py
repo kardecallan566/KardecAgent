@@ -13,6 +13,8 @@ from .contracts import (
     TaskAggregate,
 )
 
+from .persistence import CognitiveSnapshotError, CognitiveSnapshotStore
+
 __all__ = [
     "CONTRACT_VERSION",
     "ContractError",
@@ -24,4 +26,6 @@ __all__ = [
     "KIPMessageType",
     "ResourceBudget",
     "TaskAggregate",
+    "CognitiveSnapshotError",
+    "CognitiveSnapshotStore",
 ]
