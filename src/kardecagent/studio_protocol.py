@@ -902,6 +902,42 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 })
             continue
 
+        if message.get("schema_version") == 1 and message.get("type") == "apps.search":
+            command_identifier = message.get("command_id")
+            payload = message.get("payload")
+            payload = payload if isinstance(payload, dict) else {}
+            if not isinstance(command_identifier, str) or not command_identifier.strip() or command_identifier in seen_command_ids:
+                _write({"type": "apps.search.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": False, "results": [], "message": "command_id inválido ou repetido."}})
+                continue
+            seen_command_ids[command_identifier] = None
+            if len(seen_command_ids) > MAX_SEEN_COMMAND_IDS:
+                del seen_command_ids[next(iter(seen_command_ids))]
+            try:
+                requested_root = payload.get("project_root")
+                try:
+                    workspace_matches = isinstance(requested_root, str) and Path(requested_root).resolve() == root
+                except (OSError, RuntimeError):
+                    workspace_matches = False
+                if not workspace_matches:
+                    raise ValueError("project_root does not match the active runtime workspace.")
+                provider = payload.get("provider")
+                query = payload.get("query")
+                if payload.get("enabled") is not True:
+                    raise PermissionError("Ative explicitamente este aplicativo antes de pesquisar.")
+                if not isinstance(query, str) or not query.strip() or len(query) > 500:
+                    raise ValueError("A pesquisa deve conter entre 1 e 500 caracteres.")
+                from .tools.web_search import search_github_repositories, search_web
+                if provider == "web":
+                    results = search_web(query, limit=8)
+                elif provider == "github":
+                    results = search_github_repositories(query, limit=8)
+                else:
+                    raise ValueError("Provedor de pesquisa desconhecido.")
+                _write({"type": "apps.search.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": True, "provider": provider, "query": query, "results": results}})
+            except Exception as exc:
+                _write({"type": "apps.search.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": False, "results": [], "message": str(exc)[:1000]}})
+            continue
+
         if message.get("schema_version") == 1 and message.get("type") in {"skills.list", "skills.body", "skills.save", "skills.delete", "skills.activation.set", "skills.import.preview", "skills.import.install", "skills.learning.report"}:
             command_identifier = message.get("command_id")
             if not isinstance(command_identifier, str) or not command_identifier.strip() or command_identifier in seen_command_ids:
