@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import html
 import ipaddress
-import re
 import shutil
 import subprocess
 from dataclasses import asdict, dataclass
 from html.parser import HTMLParser
-from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
+from tempfile import TemporaryFile
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 import httpx
 
@@ -135,19 +135,20 @@ def fetch_page_with_obscura(url: str, *, executable: str | None = None, timeout:
         raise FileNotFoundError("Obscura não está instalado ou não foi encontrado no PATH.")
     if not 1 <= timeout <= 30:
         raise ValueError("timeout deve estar entre 1 e 30 segundos.")
-    completed = subprocess.run(
-        [binary, "fetch", safe_url, "--dump", "markdown", "--timeout", str(int(timeout)), "--wait-until", "domcontentloaded", "--quiet"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout + 3,
-        check=False,
-    )
-    output = completed.stdout[:MAX_PAGE_BYTES]
+    with TemporaryFile() as stdout_file, TemporaryFile() as stderr_file:
+        completed = subprocess.run(
+            [binary, "fetch", safe_url, "--dump", "markdown", "--timeout", str(int(timeout)), "--wait-until", "domcontentloaded", "--quiet"],
+            stdout=stdout_file, stderr=stderr_file, timeout=timeout + 3, check=False,
+        )
+        stdout_file.seek(0, 2)
+        output_size = stdout_file.tell()
+        stdout_file.seek(0)
+        output = stdout_file.read(MAX_PAGE_BYTES).decode("utf-8", errors="replace")
+        stderr_file.seek(0)
+        detail = stderr_file.read(4000).decode("utf-8", errors="replace").strip()
     if completed.returncode != 0:
-        detail = (completed.stderr or output or "Obscura não conseguiu abrir a página.").strip()
-        raise RuntimeError(detail[:1000])
+        raise RuntimeError((detail or output or "Obscura não conseguiu abrir a página.")[:1000])
+    return {"url": safe_url, "markdown": output, "truncated": str(output_size > MAX_PAGE_BYTES).lower()}
     return {"url": safe_url, "markdown": output, "truncated": str(len(completed.stdout) > MAX_PAGE_BYTES).lower()}
 
 def search_github_repositories(query: str, *, limit: int = 8, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> list[dict[str, str]]:
