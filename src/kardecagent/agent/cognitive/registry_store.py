@@ -71,7 +71,8 @@ class CognitiveRegistryStore:
     """Atomic project-local registry storage with strict path and schema checks."""
 
     DIRECTORY = ".kardecagent"
-    FILENAME = "cognitive-registry.json"\n    MAX_REGISTRY_BYTES = 2 * 1024 * 1024
+    FILENAME = "cognitive-registry.json"
+    MAX_REGISTRY_BYTES = 2 * 1024 * 1024
 
     def __init__(self, project_root: str | Path) -> None:
         root = Path(project_root).expanduser()
