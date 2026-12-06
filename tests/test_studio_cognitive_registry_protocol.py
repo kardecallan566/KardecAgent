@@ -22,11 +22,12 @@ def test_cognitive_registry_get_returns_empty_project_snapshot(tmp_path):
     )
 
     assert result["project_path"] == str(tmp_path)
-    assert result["snapshot"] == {
-        "schema_version": 1,
-        "models": {"profiles": []},
-        "specialists": {"specialists": []},
-    }
+    snapshot = result["snapshot"]
+    assert snapshot["schema_version"] == 1
+    assert snapshot["models"]["profiles"] == []
+    assert snapshot["specialists"]["specialists"] == []
+    assert snapshot["models"]["schema_version"] == 1
+    assert snapshot["specialists"]["schema_version"] == 1
 
 
 def test_cognitive_registry_save_validates_and_reads_back(tmp_path):
@@ -41,7 +42,10 @@ def test_cognitive_registry_save_validates_and_reads_back(tmp_path):
         _command("cognitive.registry.save", tmp_path, snapshot=snapshot),
     )
 
-    assert result["snapshot"] == snapshot
+    persisted = result["snapshot"]
+    assert persisted["schema_version"] == snapshot["schema_version"]
+    assert persisted["models"]["profiles"] == []
+    assert persisted["specialists"]["specialists"] == []
     assert (tmp_path / ".kardecagent" / "cognitive-registry.json").is_file()
 
 
