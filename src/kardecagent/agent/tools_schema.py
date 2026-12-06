@@ -21,6 +21,7 @@ TOOL_SCHEMAS = {
     "search_files": {"required": ["query"], "types": {"query": str}, "optional": {"max_results": int}},
     "search_code": {"required": ["query"], "types": {"query": str}, "optional": {"max_results": int, "paths": list}},
     "search_web": {"required": ["query"], "types": {"query": str}, "optional": {"max_results": int}},
+    "search_github_repositories": {"required": ["query"], "types": {"query": str}, "optional": {"max_results": int}},
     "fetch_web_page": {"required": ["url"], "types": {"url": str}, "optional": {"max_chars": int}},
     "write_file": {"required": ["path", "content"], "types": {"path": str, "content": str}, "optional": {}},
     "create_directory": {"required": ["path"], "types": {"path": str}, "optional": {}},
