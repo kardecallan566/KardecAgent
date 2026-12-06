@@ -3345,6 +3345,23 @@ function App() {
                   <div className="diagnostic-row"><span>Pesquisa de repositórios públicos</span><strong>Disponível · somente leitura</strong></div>
                   <div className="diagnostic-row"><span>Repositórios privados e escrita</span><strong>Em desenvolvimento</strong></div>
                 </div>
+                <div className="settings-section">
+                  <div className="settings-section-title"><Workflow size={16}/><strong>Outros aplicativos planejados</strong></div>
+                  <p className="settings-help">Estes conectores aparecem no catálogo para deixar claro o que está no roadmap. Permanecem desativados até existir autenticação, escopo e integração testada.</p>
+                  <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:10}}>
+                    {[
+                      {name:"Google Drive",detail:"Arquivos e documentos",icon:"☁️"},
+                      {name:"Slack e Discord",detail:"Mensagens e canais",icon:"💬"},
+                      {name:"Notion e Jira",detail:"Conhecimento e tarefas",icon:"📚"},
+                      {name:"GitLab e Bitbucket",detail:"Repositórios e CI",icon:"🦊"},
+                      {name:"Servidores MCP",detail:"Ferramentas externas",icon:"🔌"}
+                    ].map(item => <article key={item.name} style={{padding:12,border:"1px solid var(--border-color,rgba(148,163,184,.18))",borderRadius:10,opacity:.48,filter:"grayscale(.8)"}}>
+                      <div style={{display:"flex",gap:8,alignItems:"center"}}><span>{item.icon}</span><strong style={{fontSize:12}}>{item.name}</strong></div>
+                      <p className="settings-help" style={{margin:"6px 0 8px"}}>{item.detail}</p>
+                      <small>Em desenvolvimento</small>
+                    </article>)}
+                  </div>
+                </div>
               </>}
               {settingsSection === "editor" && <>
                 <div className="settings-page-heading"><strong>Editor de código</strong><p>Personalize a leitura e a edição dos arquivos.</p></div>
