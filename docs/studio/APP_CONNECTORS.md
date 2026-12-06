@@ -13,7 +13,7 @@
 | Obscura | Opcional; detectado pelo executável no PATH | Leitura de páginas em Markdown, somente quando instalado e habilitado |
 | GitHub autenticado | Em desenvolvimento | Repositórios privados, Issues, Pull Requests e escrita não estão habilitados |
 
-A pesquisa web usa httpx e o endpoint HTML público do DuckDuckGo. A busca GitHub usa `https://api.github.com/search/repositories`, sem token e com escopo público/read-only. O Core valida `project_root`, `command_id`, provedor, tamanho da consulta e o sinal explícito `enabled=true` antes de executar `apps.search`.
+A pesquisa web reutiliza o serviço existente `kardecagent.tools.web.search_web`, que já é exposto ao AgentLoop como ferramenta `search_web` e aplica validação DNS/SSRF e classificação de fontes. A tela Aplicativos chama o mesmo serviço pelo protocolo do Studio, sem criar um segundo mecanismo de pesquisa. A busca GitHub usa `https://api.github.com/search/repositories`, sem token e com escopo público/read-only. O Core valida `project_root`, `command_id`, provedor, tamanho da consulta e o sinal explícito `enabled=true` antes de executar `apps.search`.
 
 ## Obscura como navegador
 
