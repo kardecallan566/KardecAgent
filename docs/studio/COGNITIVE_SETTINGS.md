@@ -36,3 +36,13 @@ Na mesma seção **Configurações → Inteligências**, o Studio permite carreg
 - O editor não ativa especialistas nem concede permissões. Os campos de recursos ausentes permanecem `null`.
 
 O editor inicial expõe o snapshot completo para permitir configurar os contratos M5 sem duplicar as regras de validação no TypeScript. Uma etapa posterior poderá substituir a edição JSON por formulários especializados, mantendo o mesmo protocolo e validação no Core.
+
+## Observabilidade da atividade do agente
+
+A seção **Atividades** apresenta uma linha do tempo estruturada com filtros para cérebro, modelos, ferramentas, arquivos, tarefas e alertas.
+
+Os eventos `cognitive_brain_context_prepared`, `cognitive_brain_inference_started`, `cognitive_strategy_selected` e `cognitive_brain_decision_unavailable` registram o ciclo observável da decisão: contexto compacto preparado a partir do plano aprovado, início da inferência, estratégia selecionada ou motivo de fallback.
+
+A interface mostra ação/estratégia, reason code, modelo cerebral, modelo autorizado, especialista e exigência de aprovação quando esses campos existem no evento. Os botões de cópia exportam um registro individual, seus detalhes ou a atividade filtrada. Esses dados são telemetria operacional; não incluem chain-of-thought, tokens internos de pensamento ou prompts privados do modelo.
+
+Os eventos são limitados ao buffer da sessão já mantido pelo runtime; esta evolução não cria armazenamento persistente de logs nem promete histórico entre reinicializações.
