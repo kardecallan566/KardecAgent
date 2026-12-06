@@ -30,9 +30,9 @@ Nenhuma dessas capacidades futuras deve ser simulada como se já estivesse conec
 
 Na mesma seção **Configurações → Inteligências**, o Studio permite carregar e salvar o snapshot JSON dos registros cognitivos do workspace ativo.
 
-- **Carregar registros** solicita \`cognitive.registry.get\` ao Core.
-- **Validar e salvar** envia \`cognitive.registry.save\`; o Core valida o contrato, persiste atomicamente e devolve o snapshot relido.
+- **Carregar registros** solicita `cognitive.registry.get` ao Core.
+- **Validar e salvar** envia `cognitive.registry.save`; o Core valida o contrato, persiste atomicamente e devolve o snapshot relido.
 - O Tauri injeta o caminho canônico do workspace associado ao processo; o frontend não escolhe o diretório de gravação.
-- O editor não ativa especialistas nem concede permissões. Os campos de recursos ausentes permanecem \`null\`.
+- O editor não ativa especialistas nem concede permissões. Os campos de recursos ausentes permanecem `null`.
 
 O editor inicial expõe o snapshot completo para permitir configurar os contratos M5 sem duplicar as regras de validação no TypeScript. Uma etapa posterior poderá substituir a edição JSON por formulários especializados, mantendo o mesmo protocolo e validação no Core.
