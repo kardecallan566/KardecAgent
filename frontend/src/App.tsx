@@ -3193,8 +3193,42 @@ function App() {
                   <p className="settings-help">Os identificadores de perfis devem ser únicos. Especialistas que referenciam um modelo precisam usar um <code>profile_id</code> existente. Requisitos de RAM, VRAM e CPU desconhecidos devem permanecer como <code>null</code>, nunca como zero.</p>
                 </div>
                 <div className="settings-section">
-                  <div className="settings-section-title"><Workflow size={16}/><strong>Próximas inteligências</strong></div>
-                  <p className="settings-help">A próxima expansão desta área conectará os registros de modelos e especialistas, seleção por capacidade e recursos, perfis de agentes e permissões de apps/ferramentas. Cada integração deverá exigir autorização explícita e respeitar o escopo do projeto.</p>
+                  <div className="settings-section-title"><Workflow size={16}/><strong>Catálogo de inteligências e capacidades</strong></div>
+                  <p className="settings-help">Visão geral das capacidades que o KardecAgent já utiliza e das integrações planejadas. O estado operacional depende de uma conexão e de um modelo principal confirmados; capacidades futuras aparecem esmaecidas e não podem ser selecionadas.</p>
+                  <div style={{display:"flex",flexWrap:"wrap",gap:8,margin:"12px 0"}}>
+                    <span style={{fontSize:10,padding:"4px 8px",borderRadius:20,background:"rgba(34,197,94,.12)",color:"#86efac"}}>● Disponível / base operacional</span>
+                    <span style={{fontSize:10,padding:"4px 8px",borderRadius:20,background:"rgba(148,163,184,.12)",color:"var(--text-muted)"}}>● Em desenvolvimento</span>
+                  </div>
+                  <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(220px,1fr))",gap:12}}>
+                    {[
+                      {icon:"💬",name:"Texto e conversação",group:"Linguagem",description:"Chat, explicações, síntese e interação com o usuário.",live:true},
+                      {icon:"💻",name:"Código e engenharia",group:"Desenvolvimento",description:"Leitura e alteração de arquivos, planejamento, ferramentas e verificação pelo AgentLoop.",live:true},
+                      {icon:"🧠",name:"Raciocínio e planejamento",group:"Cognitivo",description:"Cérebro persistente, decomposição de tarefas e coordenação de especialistas.",live:true},
+                      {icon:"🧩",name:"Agentes especialistas",group:"Agentes",description:"Despacho serial por perfis, contratos KIP, admissão e execução autorizada.",live:true},
+                      {icon:"🎨",name:"Geração de imagens",group:"Imagem",description:"Criação e edição de imagens por provedores especializados.",live:false},
+                      {icon:"👁️",name:"Visão computacional",group:"Imagem",description:"Análise visual, leitura de imagens e compreensão multimodal.",live:false},
+                      {icon:"🎙️",name:"Geração de áudio e voz",group:"Áudio",description:"Síntese de fala, vozes e geração de áudio.",live:false},
+                      {icon:"📝",name:"Transcrição de áudio",group:"Áudio",description:"Reconhecimento de fala e transcrição de arquivos ou microfone.",live:false},
+                      {icon:"🎬",name:"Geração de vídeo",group:"Vídeo",description:"Criação, edição e compreensão de vídeos.",live:false},
+                      {icon:"🔎",name:"Embeddings e busca semântica",group:"Conhecimento",description:"Vetorização, indexação e recuperação semântica de conhecimento.",live:false},
+                      {icon:"🌐",name:"Pesquisa e navegação",group:"Ferramentas",description:"Pesquisa externa, navegação assistida e coleta de fontes.",live:false},
+                      {icon:"⚙️",name:"Automação multimodal",group:"Automação",description:"Fluxos que combinam texto, imagem, áudio, vídeo e ferramentas.",live:false},
+                      {icon:"🧊",name:"Geração 3D",group:"Criação",description:"Geração de malhas, cenas e ativos tridimensionais.",live:false}
+                    ].map(item => {
+                      const ready = item.live && Boolean(ollamaTest?.ok && ollamaTest.models?.includes(settings.model));
+                      const planned = !item.live;
+                      return <article key={item.name} style={{padding:14,borderRadius:12,border:"1px solid var(--border-color,rgba(148,163,184,.18))",background:"var(--panel-bg,rgba(15,23,42,.22))",opacity:planned ? .52 : 1,filter:planned ? "grayscale(.75)" : "none",minHeight:126,display:"flex",flexDirection:"column",gap:7}}>
+                        <div style={{display:"flex",alignItems:"center",gap:9}}><span style={{fontSize:21}}>{item.icon}</span><strong style={{fontSize:12}}>{item.name}</strong></div>
+                        <span style={{fontSize:9,textTransform:"uppercase",letterSpacing:".08em",color:"var(--text-muted)"}}>{item.group}</span>
+                        <p style={{fontSize:11,lineHeight:1.5,color:"var(--text-muted)",margin:0,flex:1}}>{item.description}</p>
+                        <div style={{display:"flex",alignItems:"center",gap:6,fontSize:10,fontWeight:600,color:planned ? "var(--text-muted)" : ready ? "#86efac" : "#fbbf24"}}>
+                          <span>{planned ? "●" : ready ? "●" : "◐"}</span>
+                          {planned ? "Em desenvolvimento" : ready ? "Disponível · modelo principal" : "Aguardando validação do Ollama"}
+                        </div>
+                      </article>;
+                    })}
+                  </div>
+                  <p className="settings-help" style={{marginTop:12}}>Importante: “Disponível” confirma a base integrada e o modelo principal instalado, não significa que todo modelo Ollama ofereça todas as capacidades. Imagem, áudio, vídeo e demais integrações só serão ativadas após implementação do provedor, testes e verificação de disponibilidade.</p>
                 </div>
               </>}
               {settingsSection === "editor" && <>
