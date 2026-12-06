@@ -7,23 +7,6 @@ import pytest
 from kardecagent.tools import web_search
 
 
-def test_search_web_parses_results_and_limits(monkeypatch):
-    class Response:
-        content = b"<html><div class=\"result\"><a class=\"result__a\" href=\"https://example.org/path\">Example Site</a><a class=\"result__snippet\">Useful snippet</a></div></html>"
-        text = content.decode()
-        def raise_for_status(self):
-            return None
-    monkeypatch.setattr(web_search.httpx, "get", lambda *args, **kwargs: Response())
-    results = web_search.search_web("test query", limit=2)
-    assert results == [{"title": "Example Site", "url": "https://example.org/path", "snippet": "Useful snippet"}]
-
-
-@pytest.mark.parametrize("query,limit", [("", 1), ("x" * 501, 1), ("valid", 0), ("valid", 11), ("valid", True)])
-def test_search_web_rejects_invalid_arguments(query, limit):
-    with pytest.raises(ValueError):
-        web_search.search_web(query, limit=limit)
-
-
 @pytest.mark.parametrize("url", [
     "file:///etc/passwd",
     "http://127.0.0.1/admin",
@@ -32,12 +15,13 @@ def test_search_web_rejects_invalid_arguments(query, limit):
     "https://user:secret@example.org/",
 ])
 def test_obscura_fetch_rejects_unsafe_urls(url):
-    with pytest.raises(ValueError):
+    with pytest.raises((ValueError, PermissionError)):
         web_search.fetch_page_with_obscura(url, executable="obscura")
 
 
 def test_obscura_fetch_does_not_enable_stealth_or_private_network(monkeypatch):
     calls = {}
+    monkeypatch.setattr(web_search, "_validate_url", lambda _: None)
     monkeypatch.setattr(web_search.shutil, "which", lambda _: "/usr/bin/obscura")
     def fake_run(args, **kwargs):
         calls["args"] = args
@@ -66,3 +50,9 @@ def test_github_repository_search_uses_official_api(monkeypatch):
     assert results[0]["title"] == "owner/project"
     assert "Rust" in results[0]["snippet"]
     assert "12 stars" in results[0]["snippet"]
+
+
+@pytest.mark.parametrize("query,limit", [("", 1), ("x" * 501, 1), ("valid", 0), ("valid", 11), ("valid", True)])
+def test_github_search_rejects_invalid_arguments(query, limit):
+    with pytest.raises(ValueError):
+        web_search.search_github_repositories(query, limit=limit)
