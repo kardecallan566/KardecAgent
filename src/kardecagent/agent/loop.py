@@ -28,6 +28,7 @@ from .skills import SkillCatalog, SkillError
 from .skill_orchestrator import SkillOrchestrator
 from .specialist_handoff import SPECIALIST_ROLES
 from .adaptive_intelligence import AdaptiveIntelligenceEngine
+from .cognitive.planning_context import compact_planning_messages
 from ..llm.cleaner import extract_json_payload
 from ..harness import load_registry
 from ..harness.registry import compose_system_prompt
@@ -1339,14 +1340,52 @@ class AgentLoop:
             try:
                 response = self.llm.chat(messages)
             except Exception as exc:
+                # A context-budget rejection is deterministic evidence that the
+                # current prompt does not fit. Retry only with progressively
+                # smaller optional context; never repeat the same prompt or
+                # switch models without explicit user approval.
+                if "insufficient safe output-token headroom" in str(exc).casefold():
+                    last_budget_error = exc
+                    for compaction_level in (1, 2, 3):
+                        compacted_messages, compaction_report = compact_planning_messages(
+                            base_messages, level=compaction_level
+                        )
+                        if not compaction_report["changed"]:
+                            continue
+                        messages = compacted_messages
+                        state.record(
+                            "planning_context_compacted",
+                            "Planning context was reduced after a measured model-budget rejection; task requirements and protected context were preserved.",
+                            phase="planning",
+                            compaction_level=compaction_level,
+                            model=getattr(self.llm, "model", None),
+                            **compaction_report,
+                        )
+                        try:
+                            response = self.llm.chat(messages)
+                            break
+                        except Exception as compacted_error:
+                            if "insufficient safe output-token headroom" not in str(compacted_error).casefold():
+                                raise
+                            last_budget_error = compacted_error
+                    else:
+                        raise last_budget_error
+                else:
+                    raise
+            except Exception as exc:
                 # Provider-level empty responses are not malformed plan JSON.
                 # Record the actual failure and stop instead of asking the model
                 # to repair an output that never existed.
+                failure_text = str(exc).casefold()
                 state.record(
                     "plan_error",
                     f"Planning provider failed: {type(exc).__name__}: {exc}",
                     model=getattr(self.llm, "model", None),
-                    failure_kind="empty_or_unavailable_model_response",
+                    failure_kind=(
+                        "context_budget_exhausted"
+                        if "insufficient safe output-token headroom" in failure_text
+                        else "empty_or_unavailable_model_response"
+                    ),
                 )
                 if "empty response" in str(exc).casefold():
                     fallback_plan = _deterministic_simple_file_plan(
