@@ -30,6 +30,7 @@ from ..tools import (
     git_branch_list, git_remote_list, git_fetch, git_pull, git_push, git_create_branch,
     git_checkout, git_commit, git_merge, gh_create_pr, gh_pr_status, gh_merge_pr,
 )
+from ..tools.web_search import search_github_repositories
 from .qa import ProjectQAEngine
 from .plan import ExecutionPlan, PlanError, PlanTracker, parse_plan
 from .step_semantics import classify_steps, evaluate_step_evidence
@@ -825,6 +826,10 @@ class AgentExecutor:
             return json.dumps(fetch_web_page(args["url"], max_chars=args.get("max_chars", 30000),
                 allow_domains=self.settings.web_allow_domains, deny_domains=self.settings.web_deny_domains),
                 ensure_ascii=False)
+        if action.tool == "search_github_repositories":
+            return json.dumps(search_github_repositories(
+                args["query"], limit=args.get("max_results", 8)
+            ), ensure_ascii=False)
         if action.tool == "create_directory":
             self._check_scope(root, [args["path"]], scope)
             created = fs.create_directory(args["path"])
