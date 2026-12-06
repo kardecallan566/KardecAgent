@@ -3313,8 +3313,8 @@ function App() {
                 <div className="settings-page-heading"><strong>Aplicativos e conectores</strong><p>Gerencie quais serviços o agente pode consultar. As pesquisas desta primeira etapa são somente leitura e exigem ativação explícita.</p></div>
                 <div className="settings-section">
                   <div className="settings-section-title"><Search size={16}/><strong>Pesquisa na internet</strong></div>
-                  <label className="settings-toggle"><input type="checkbox" checked={appsSearchEnabled} onChange={event => setAppsSearchEnabled(event.target.checked)}/> Permitir pesquisa pública na internet</label>
-                  <p className="settings-help">Usa o endpoint HTML público do DuckDuckGo para localizar páginas. O KardecAgent recebe título, URL e resumo; nenhum login ou credencial é enviado.</p>
+                  <label className="settings-toggle"><input type="checkbox" checked={appsSearchEnabled} onChange={event => setAppsSearchEnabled(event.target.checked)}/> Permitir pesquisas públicas nos provedores selecionados</label>
+                  <p className="settings-help">A pesquisa na internet reutiliza o serviço web existente; a opção GitHub consulta a API pública oficial. O KardecAgent recebe título, URL e resumo; nenhum login ou credencial é enviado.</p>
                   <div className="settings-actions">
                     <button className={appsProvider === "web" ? "settings-primary" : "settings-secondary"} onClick={() => { setAppsProvider("web"); setAppsSearchResults([]); setAppsPageMarkdown(null); }}>Internet</button>
                     <button className={appsProvider === "github" ? "settings-primary" : "settings-secondary"} onClick={() => { setAppsProvider("github"); setAppsSearchResults([]); setAppsPageMarkdown(null); }}>GitHub</button>
