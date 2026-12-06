@@ -190,3 +190,6 @@ def search_github_repositories(query: str, *, limit: int = 8, timeout: float = D
             "snippet": " · ".join(details) + ((" — " + description[:700]) if isinstance(description, str) and description else ""),
         })
     return results
+
+def obscura_available() -> bool:
+    return shutil.which("obscura") is not None
