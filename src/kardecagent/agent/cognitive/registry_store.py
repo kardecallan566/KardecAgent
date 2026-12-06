@@ -63,7 +63,7 @@ class CognitiveRegistrySnapshot:
                 models=ModelRegistrySnapshot.from_dict(payload["models"]),
                 specialists=SpecialistRegistrySnapshot.from_dict(payload["specialists"]),
             )
-        except ContractError as exc:
+        except (ContractError, TypeError, ValueError) as exc:
             raise CognitiveRegistryStoreError(f"invalid cognitive registry contract: {exc}") from exc
 
 
@@ -71,7 +71,7 @@ class CognitiveRegistryStore:
     """Atomic project-local registry storage with strict path and schema checks."""
 
     DIRECTORY = ".kardecagent"
-    FILENAME = "cognitive-registry.json"
+    FILENAME = "cognitive-registry.json"\n    MAX_REGISTRY_BYTES = 2 * 1024 * 1024
 
     def __init__(self, project_root: str | Path) -> None:
         root = Path(project_root).expanduser()
@@ -109,6 +109,8 @@ class CognitiveRegistryStore:
         with self._lock:
             self._validate_path(writing=False)
             try:
+                if self._path.exists() and self._path.stat().st_size > self.MAX_REGISTRY_BYTES:
+                    raise CognitiveRegistryStoreError("cognitive registry exceeds the 2 MiB size limit")
                 raw = self._path.read_text(encoding="utf-8")
             except FileNotFoundError:
                 return CognitiveRegistrySnapshot(
