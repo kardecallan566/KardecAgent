@@ -824,6 +824,30 @@ class AgentLoop:
             ),
             verified_completion=False,
         )
+        state.record(
+            "cognitive_brain_context_prepared",
+            "Prepared a bounded cognitive decision context from the approved plan and runtime state.",
+            brain_model=brain_model,
+            authorized_model=context.authorized_model,
+            approved_plan_step_count=len(plan.steps),
+            project_file_count=inventory.get("total_files", 0),
+            specialist_count=len(context.available_specialists),
+            model_switch_declined=any(
+                event.event_type in {
+                    "model_switch_rejected", "model_switch_approval_required",
+                    "model_switch_refusal_persisted",
+                } for event in state.events
+            ),
+            constraints=list(context.constraints),
+            executor="existing_agentloop",
+        )
+        state.record(
+            "cognitive_brain_inference_started",
+            "Persistent cognitive brain inference started; no tools or permissions are delegated to the brain.",
+            model=brain_model,
+            context_kind="approved_plan_summary",
+            executor="existing_agentloop",
+        )
         try:
             decision = self._cognitive_brain.decide(context)
         except Exception as exc:
@@ -843,6 +867,9 @@ class AgentLoop:
             specialist_id=decision.specialist_id,
             requires_user_approval=decision.requires_user_approval,
             model=brain_model,
+            authorized_model=context.authorized_model,
+            specialist_available=decision.specialist_id in context.available_specialists if decision.specialist_id else False,
+            fallback_policy="preserve_authorized_model_and_decompose",
             executor="existing_agentloop",
         )
         return decision
