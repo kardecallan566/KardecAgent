@@ -63,3 +63,7 @@ A seção **Configurações → Inteligências** também apresenta um catálogo 
 - Uma capacidade só deve mudar para disponível quando sua integração real, detecção do provedor, tratamento de erros e testes estiverem implementados.
 
 A interface diferencia capacidade (por exemplo, geração de imagens), provedor (por exemplo, Ollama ou serviço especializado) e modelo concreto. Isso evita apresentar uma modalidade planejada como funcional apenas porque existe um modelo registrado.
+
+## Aplicativos e conectores
+
+A seção **Configurações → Aplicativos** fornece pesquisa pública na internet e no GitHub, além de leitura opcional de páginas com Obscura. Consulte [APP_CONNECTORS.md](./APP_CONNECTORS.md) para os contratos, limites e controles de segurança. GitHub autenticado, acesso privado e operações de escrita continuam em desenvolvimento; não são simulados como conectados.

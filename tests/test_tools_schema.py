@@ -261,3 +261,9 @@ def test_inspect_file_legacy_alias_maps_to_read_file():
 def test_unknown_tool_is_still_rejected_after_alias_normalization():
     with pytest.raises(ToolCallError, match="unknown tool: arbitrary_file_reader"):
         parse_tool_call('{"tool":"arbitrary_file_reader","arguments":{},"plan_step":1}')
+
+
+def test_github_repository_search_tool_schema():
+    action = parse_tool_call('{"tool":"search_github_repositories","arguments":{"query":"headless browser","max_results":5}}')
+    assert action.tool == "search_github_repositories"
+    assert action.arguments == {"query": "headless browser", "max_results": 5}

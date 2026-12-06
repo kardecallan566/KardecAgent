@@ -38,7 +38,8 @@ type StudioSettings = {
   shell: "powershell" | "cmd"; terminalFontSize: number;
   uiTheme: "dark" | "midnight" | "light"; uiFontFamily: string; uiFontSize: number; accentColor: "violet" | "cyan" | "blue" | "green";
 };
-type SettingsSection = "core" | "intelligence" | "editor" | "appearance" | "terminal" | "memory" | "diagnostics";
+type SettingsSection = "core" | "intelligence" | "apps" | "editor" | "appearance" | "terminal" | "memory" | "diagnostics";
+type AppSearchResult = { title: string; url: string; snippet: string };
 type CoreDiagnostics = { running: boolean; pid: number | null; python_executable: string | null; launch_mode: string | null; project_root: string | null; last_exit_code: number | null };
 type TerminalDiagnostics = { running: boolean; pid: number | null; last_exit_code: number | null };
 type GitFileChange = { path: string; status: string; staged: boolean; unstaged: boolean; untracked: boolean };
@@ -534,6 +535,16 @@ function App() {
   const [cognitiveRegistrySaving, setCognitiveRegistrySaving] = useState(false);
   const [cognitiveRegistryError, setCognitiveRegistryError] = useState<string | null>(null);
   const [cognitiveRegistryNotice, setCognitiveRegistryNotice] = useState<string | null>(null);
+  const [appsProvider, setAppsProvider] = useState<"web" | "github">("web");
+  const [appsSearchQuery, setAppsSearchQuery] = useState("");
+  const [appsSearchResults, setAppsSearchResults] = useState<AppSearchResult[]>([]);
+  const [appsSearchLoading, setAppsSearchLoading] = useState(false);
+  const [appsSearchError, setAppsSearchError] = useState<string | null>(null);
+  const [appsSearchEnabled, setAppsSearchEnabled] = useState(false);
+  const [obscuraEnabled, setObscuraEnabled] = useState(false);
+  const [obscuraAvailable, setObscuraAvailable] = useState(false);
+  const [appsPageMarkdown, setAppsPageMarkdown] = useState<string | null>(null);
+  const [appsPageLoading, setAppsPageLoading] = useState(false);
   const [ollamaTest, setOllamaTest] = useState<{ ok: boolean; message: string; version?: string; models?: string[]; fastModel?: string | null; routingEnabled?: boolean } | null>(null);
   const [ollamaTesting, setOllamaTesting] = useState(false);
   const [terminalReady, setTerminalReady] = useState(false);
@@ -599,6 +610,8 @@ function App() {
   const pendingInstructionCommandId = useRef<string | null>(null);
   const memoryCommandId = useRef<string | null>(null);
   const cognitiveRegistryCommandId = useRef<string | null>(null);
+  const appsSearchCommandId = useRef<string | null>(null);
+  const appsPageCommandId = useRef<string | null>(null);
   const memoryRequestTimer = useRef<ReturnType<typeof window.setTimeout> | null>(null);
   const pendingTaskDeleteCommands = useRef(new Map<string, string>());
   const [skillItems, setSkillItems] = useState<Array<{ id: string; name: string; description: string; version: string; tags: string[]; dependencies: string[]; requires_approval: boolean; source?: "builtin" | "project"; editable?: boolean }>>([]);
@@ -1256,6 +1269,24 @@ function App() {
         setCognitiveRegistrySaving(false);
         setCognitiveRegistryError(message.payload?.message || "Não foi possível acessar os registros cognitivos.");
         setCognitiveRegistryNotice(null);
+      } else if (message.type === "apps.search.response") {
+        if (message.command_id !== appsSearchCommandId.current) return;
+        appsSearchCommandId.current = null;
+        setAppsSearchLoading(false);
+        setObscuraAvailable(message.payload?.obscura_available === true);
+        if (message.payload?.available !== true) {
+          setAppsSearchError(message.payload?.message || "A pesquisa não está disponível.");
+          setAppsSearchResults([]);
+        } else {
+          setAppsSearchResults(Array.isArray(message.payload?.results) ? message.payload.results : []);
+          setAppsSearchError(null);
+        }
+      } else if (message.type === "apps.page.response") {
+        if (message.command_id !== appsPageCommandId.current) return;
+        appsPageCommandId.current = null;
+        setAppsPageLoading(false);
+        if (message.payload?.available === true && typeof message.payload?.markdown === "string") setAppsPageMarkdown(message.payload.markdown);
+        else setAppsSearchError(message.payload?.message || "Obscura não conseguiu ler a página.");
       } else if (message.type === "memory.snapshot" || message.type === "memory.updated") {
         if (!finishMemoryRequest(message.command_id)) return;
         setMemoryItems(Array.isArray(message.payload?.items) ? message.payload.items : []);
@@ -2414,6 +2445,52 @@ function App() {
     }
   }
 
+  async function searchApps() {
+    if (!projectRoot || runtimeStatus !== "online" || runtimeBusy) {
+      setAppsSearchError("Abra um projeto e aguarde o Core ficar ocioso para pesquisar.");
+      return;
+    }
+    if (!appsSearchEnabled) {
+      setAppsSearchError("Ative explicitamente o aplicativo antes de pesquisar.");
+      return;
+    }
+    if (!appsSearchQuery.trim()) return;
+    const commandId = "apps-search-" + crypto.randomUUID();
+    appsSearchCommandId.current = commandId;
+    setAppsSearchLoading(true);
+    setAppsSearchError(null);
+    setAppsSearchResults([]);
+    setAppsPageMarkdown(null);
+    try {
+      await invoke("send_runtime_command", { message: {
+        type: "apps.search", schema_version: 1, command_id: commandId,
+        payload: { project_root: projectRoot, provider: appsProvider, query: appsSearchQuery.trim(), enabled: true }
+      }});
+    } catch (error) {
+      appsSearchCommandId.current = null;
+      setAppsSearchLoading(false);
+      setAppsSearchError(String(error));
+    }
+  }
+
+  async function readAppPage(url: string) {
+    if (!projectRoot || runtimeStatus !== "online" || runtimeBusy || !obscuraEnabled) return;
+    const commandId = "apps-page-" + crypto.randomUUID();
+    appsPageCommandId.current = commandId;
+    setAppsPageLoading(true);
+    setAppsSearchError(null);
+    try {
+      await invoke("send_runtime_command", { message: {
+        type: "apps.page.read", schema_version: 1, command_id: commandId,
+        payload: { project_root: projectRoot, url, enabled: true }
+      }});
+    } catch (error) {
+      appsPageCommandId.current = null;
+      setAppsPageLoading(false);
+      setAppsSearchError(String(error));
+    }
+  }
+
   async function loadMemory() {
     if (!projectRoot || runtimeStatus !== "online" || runtimeBusy) {
       setMemoryError("Conecte o Core e aguarde ocioso para consultar a memória.");
@@ -3101,6 +3178,7 @@ function App() {
             <nav className="settings-nav" aria-label="Categorias de configuração">
               <button className={settingsSection === "core" ? "active" : ""} onClick={() => setSettingsSection("core")}><Bot size={15}/> Core e IA</button>
               <button className={settingsSection === "intelligence" ? "active" : ""} onClick={() => setSettingsSection("intelligence")}><Workflow size={15}/> Inteligências</button>
+              <button className={settingsSection === "apps" ? "active" : ""} onClick={() => setSettingsSection("apps")}><Search size={15}/> Aplicativos</button>
               <button className={settingsSection === "editor" ? "active" : ""} onClick={() => setSettingsSection("editor")}><FileCode2 size={15}/> Editor</button>
               <button className={settingsSection === "appearance" ? "active" : ""} onClick={() => setSettingsSection("appearance")}><Activity size={15}/> Aparência</button>
               <button className={settingsSection === "terminal" ? "active" : ""} onClick={() => setSettingsSection("terminal")}><Terminal size={15}/> Terminal</button>
@@ -3229,6 +3307,60 @@ function App() {
                     })}
                   </div>
                   <p className="settings-help" style={{marginTop:12}}>Importante: “Disponível” confirma a base integrada e o modelo principal instalado, não significa que todo modelo Ollama ofereça todas as capacidades. Imagem, áudio, vídeo e demais integrações só serão ativadas após implementação do provedor, testes e verificação de disponibilidade.</p>
+                </div>
+              </>}
+              {settingsSection === "apps" && <>
+                <div className="settings-page-heading"><strong>Aplicativos e conectores</strong><p>Gerencie quais serviços o agente pode consultar. As pesquisas desta primeira etapa são somente leitura e exigem ativação explícita.</p></div>
+                <div className="settings-section">
+                  <div className="settings-section-title"><Search size={16}/><strong>Pesquisa na internet</strong></div>
+                  <label className="settings-toggle"><input type="checkbox" checked={appsSearchEnabled} onChange={event => setAppsSearchEnabled(event.target.checked)}/> Permitir pesquisas públicas nos provedores selecionados</label>
+                  <p className="settings-help">A pesquisa na internet reutiliza o serviço web existente; a opção GitHub consulta a API pública oficial. O KardecAgent recebe título, URL e resumo; nenhum login ou credencial é enviado.</p>
+                  <div className="settings-actions">
+                    <button className={appsProvider === "web" ? "settings-primary" : "settings-secondary"} onClick={() => { setAppsProvider("web"); setAppsSearchResults([]); setAppsPageMarkdown(null); }}>Internet</button>
+                    <button className={appsProvider === "github" ? "settings-primary" : "settings-secondary"} onClick={() => { setAppsProvider("github"); setAppsSearchResults([]); setAppsPageMarkdown(null); }}>GitHub</button>
+                  </div>
+                  <label>O que deseja pesquisar?
+                    <input value={appsSearchQuery} maxLength={500} onChange={event => setAppsSearchQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") void searchApps(); }} placeholder={appsProvider === "github" ? "Ex.: headless browser Rust automation" : "Ex.: documentação de Python asyncio"}/>
+                  </label>
+                  <div className="settings-actions"><button className="settings-primary" disabled={!appsSearchEnabled || !appsSearchQuery.trim() || appsSearchLoading || runtimeStatus !== "online" || runtimeBusy} onClick={() => void searchApps()}>{appsSearchLoading ? "Pesquisando..." : "Pesquisar"}</button></div>
+                  {appsSearchError && <div className="ollama-test-result error"><AlertCircle size={15}/><p>{appsSearchError}</p></div>}
+                  {appsSearchResults.map((result, index) => <article className="memory-record" key={result.url + index}>
+                    <div className="diagnostic-row"><strong>{result.title}</strong><span>{appsProvider === "github" ? "GitHub público" : "Web"}</span></div>
+                    <p>{result.snippet || result.url}</p>
+                    <div className="settings-actions"><button className="settings-secondary" onClick={() => void copyActivityText(result.url)}>Copiar URL</button><button className="settings-secondary" disabled={!obscuraAvailable || !obscuraEnabled || appsPageLoading} onClick={() => void readAppPage(result.url)}>{appsPageLoading ? "Lendo..." : "Ler página com Obscura"}</button></div>
+                    <small>{result.url}</small>
+                  </article>)}
+                  {appsSearchResults.length === 0 && !appsSearchLoading && <p className="settings-help">Os resultados aparecerão aqui. Ative a pesquisa e envie uma consulta.</p>}
+                </div>
+                <div className="settings-section">
+                  <div className="settings-section-title"><Workflow size={16}/><strong>Navegador Obscura</strong></div>
+                  <label className="settings-toggle"><input type="checkbox" checked={obscuraEnabled} disabled={!obscuraAvailable} onChange={event => setObscuraEnabled(event.target.checked)}/> Permitir leitura de páginas com Obscura</label>
+                  <p className="settings-help">{obscuraAvailable ? "Obscura foi encontrado no PATH. A leitura de páginas usa o modo normal, sem stealth e sem acesso à rede privada." : "Obscura não foi detectado no PATH nesta sessão. Instale o binário oficial para habilitar a leitura de páginas completas."}</p>
+                  {appsPageMarkdown && <pre className="diagnostic-logs" style={{maxHeight:420,overflow:"auto",whiteSpace:"pre-wrap"}}>{appsPageMarkdown}</pre>}
+                  <small>Projeto de referência: h4ckf0r0day/obscura · navegador headless em Rust, compatibilidade CDP e servidor MCP.</small>
+                </div>
+                <div className="settings-section">
+                  <div className="settings-section-title"><GitBranch size={16}/><strong>GitHub</strong></div>
+                  <p className="settings-help">A pesquisa pública de repositórios já funciona pela API oficial do GitHub. A conexão autenticada ainda não está ativa: acesso a repositórios privados, Issues, Pull Requests e operações de escrita exigirá OAuth ou GitHub App com escopos mínimos e aprovação por operação.</p>
+                  <div className="diagnostic-row"><span>Pesquisa de repositórios públicos</span><strong>Disponível · somente leitura</strong></div>
+                  <div className="diagnostic-row"><span>Repositórios privados e escrita</span><strong>Em desenvolvimento</strong></div>
+                </div>
+                <div className="settings-section">
+                  <div className="settings-section-title"><Workflow size={16}/><strong>Outros aplicativos planejados</strong></div>
+                  <p className="settings-help">Estes conectores aparecem no catálogo para deixar claro o que está no roadmap. Permanecem desativados até existir autenticação, escopo e integração testada.</p>
+                  <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:10}}>
+                    {[
+                      {name:"Google Drive",detail:"Arquivos e documentos",icon:"☁️"},
+                      {name:"Slack e Discord",detail:"Mensagens e canais",icon:"💬"},
+                      {name:"Notion e Jira",detail:"Conhecimento e tarefas",icon:"📚"},
+                      {name:"GitLab e Bitbucket",detail:"Repositórios e CI",icon:"🦊"},
+                      {name:"Servidores MCP",detail:"Ferramentas externas",icon:"🔌"}
+                    ].map(item => <article key={item.name} style={{padding:12,border:"1px solid var(--border-color,rgba(148,163,184,.18))",borderRadius:10,opacity:.48,filter:"grayscale(.8)"}}>
+                      <div style={{display:"flex",gap:8,alignItems:"center"}}><span>{item.icon}</span><strong style={{fontSize:12}}>{item.name}</strong></div>
+                      <p className="settings-help" style={{margin:"6px 0 8px"}}>{item.detail}</p>
+                      <small>Em desenvolvimento</small>
+                    </article>)}
+                  </div>
                 </div>
               </>}
               {settingsSection === "editor" && <>
