@@ -58,11 +58,11 @@ def search_github_repositories(query: str, *, limit: int = 8, timeout: float = D
     return results
 
 
-def fetch_page_with_obscura(url: str, *, executable: str | None = None, timeout: float = 15.0) -> dict[str, str]:
+def fetch_page_with_obscura(url: str, *, executable: str | None = None, timeout: float = 15.0, allow_domains: tuple[str, ...] = (), deny_domains: tuple[str, ...] = ()) -> dict[str, str]:
     """Read a public page through Obscura without stealth or private-network access."""
     if not isinstance(url, str) or len(url) > 2048:
         raise ValueError("URL inválida ou muito longa.")
-    _validate_url(url)
+    _validate_url(url, allow_domains=allow_domains, deny_domains=deny_domains)
     binary = executable or shutil.which("obscura")
     if not binary:
         raise FileNotFoundError("Obscura não está instalado ou não foi encontrado no PATH.")
