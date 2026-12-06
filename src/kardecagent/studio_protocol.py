@@ -351,7 +351,7 @@ def _read_message() -> dict:
         raise StudioProtocolError("Command must be a valid JSON object.") from exc
     if not isinstance(message, dict):
         raise StudioProtocolError("Command must be a JSON object.")
-    limit = MAX_SEMANTIC_MESSAGE_BYTES if message.get("type") in {"editor.semantic", "editor.rename.preview", "editor.code_actions", "files.restore.preview"} else (256 * 1024 if message.get("type") == "skills.save" else MAX_MESSAGE_BYTES)
+    limit = MAX_SEMANTIC_MESSAGE_BYTES if message.get("type") in {"editor.semantic", "editor.rename.preview", "editor.code_actions", "files.restore.preview"} else (2 * 1024 * 1024 + 64 * 1024 if message.get("type") == "cognitive.registry.save" else (256 * 1024 if message.get("type") == "skills.save" else MAX_MESSAGE_BYTES))
     if encoded_size > limit:
         raise StudioProtocolError("Command exceeds the 64 KiB protocol limit.")
     return message
