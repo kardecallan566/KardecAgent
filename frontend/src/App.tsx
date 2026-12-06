@@ -1231,7 +1231,7 @@ function App() {
         setActiveRuntimeStep(null);
         const terminalSummary = message.payload?.result_summary || message.payload?.message ||
           (message.type === "task.completed" ? "Tarefa concluída." : "A tarefa falhou.");
-        setRuntimeEvents(items => [...items, { id: message.event_id, type: message.type, message: terminalSummary, timestamp: message.timestamp, taskId: message.task_id }].slice(-250));
+        setRuntimeEvents(items => [...items, { id: message.event_id, type: message.type, message: terminalSummary, timestamp: message.timestamp, taskId: message.task_id, executionId: message.execution_id }].slice(-250));
       } else if (message.type === "command.accepted" && message.command_id === pendingInstructionCommandId.current) {
         const acceptedId = pendingInstructionCommandId.current;
         pendingInstructionCommandId.current = null;
