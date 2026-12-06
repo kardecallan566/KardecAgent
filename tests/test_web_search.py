@@ -56,3 +56,8 @@ def test_github_repository_search_uses_official_api(monkeypatch):
 def test_github_search_rejects_invalid_arguments(query, limit):
     with pytest.raises(ValueError):
         web_search.search_github_repositories(query, limit=limit)
+
+def test_github_search_respects_domain_allowlist(monkeypatch):
+    monkeypatch.setattr(web_search.httpx, "get", lambda *args, **kwargs: pytest.fail("network must not be called"))
+    with pytest.raises(PermissionError):
+        web_search.search_github_repositories("browser", allow_domains=("example.com",))
