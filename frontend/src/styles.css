@@ -1686,3 +1686,42 @@ body { min-width:900px; }
 @media (max-width: 900px) {
   .integration-sidebar { padding: 9px; }
 }
+
+
+/* Portable Studio settings backup and restore. */
+.settings-transfer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 12px;
+}
+.settings-transfer-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 7px 11px;
+  border: 1px solid var(--border, #393d49);
+  border-radius: 7px;
+  background: var(--surface-raised, #242731);
+  color: var(--text-primary, #e4e6ed);
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease;
+}
+.settings-transfer-actions button:hover {
+  border-color: var(--accent, #8b75d7);
+  background: var(--surface-hover, #2d303b);
+}
+.settings-transfer-notice {
+  margin-top: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--border, #393d49);
+  border-radius: 7px;
+  background: var(--surface, #1b1e26);
+  color: var(--text-secondary, #aab0bd);
+  font-size: 10px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
