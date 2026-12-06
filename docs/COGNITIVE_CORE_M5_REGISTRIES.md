@@ -26,9 +26,9 @@ This slice supplies durable project-scoped metadata only. It does not load a mod
 
 The active Studio Core process exposes two versioned JSONL commands:
 
-- \`cognitive.registry.get\`: loads the validated snapshot for the already-bound workspace.
-- \`cognitive.registry.save\`: validates the complete submitted snapshot, writes it atomically through \`CognitiveRegistryStore\`, then reads it back before acknowledging.
+- `cognitive.registry.get`: loads the validated snapshot for the already-bound workspace.
+- `cognitive.registry.save`: validates the complete submitted snapshot, writes it atomically through `CognitiveRegistryStore`, then reads it back before acknowledging.
 
-Both commands require \`project_root\` to resolve to the runtime's existing workspace. A mismatched root, invalid schema, malformed registry or unsafe path is rejected. Responses use \`cognitive.registry.snapshot\`; failures use \`cognitive.registry.error\`.
+Both commands require `project_root` to resolve to the runtime's existing workspace. A mismatched root, invalid schema, malformed registry or unsafe path is rejected. Responses use `cognitive.registry.snapshot`; failures use `cognitive.registry.error`.
 
 This is the backend protocol slice. It does not yet add the profile editor UI or connect the registry to automatic specialist selection. The registry remains declarative; the dispatcher still requires admission, fresh resource data and explicit user approval.
