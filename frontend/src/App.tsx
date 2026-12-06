@@ -1117,6 +1117,8 @@ function App() {
         return;
       }
       if (message.type === "runtime.ready") {
+        setAppsSearchEnabled(false);
+        setObscuraEnabled(false);
         setModelAvailability("checking");
         if (typeof message.project_root === "string" && message.project_root.trim()) {
           // Use the canonical workspace path reported by the Core for memory and file commands.
@@ -3340,8 +3342,8 @@ function App() {
                   <label className="settings-toggle"><input type="checkbox" checked={appsSearchEnabled} onChange={event => void updateAppPermission(appsProvider, "search", event.target.checked)}/> Permitir pesquisas públicas nos provedores selecionados</label>
                   <p className="settings-help">A pesquisa na internet reutiliza o serviço web existente; a opção GitHub consulta a API pública oficial. O KardecAgent recebe título, URL e resumo; nenhum login ou credencial é enviado.</p>
                   <div className="settings-actions">
-                    <button className={appsProvider === "web" ? "settings-primary" : "settings-secondary"} onClick={() => { setAppsProvider("web"); setAppsSearchEnabled(false); setAppsSearchResults([]); setAppsPageMarkdown(null); }}>Internet</button>
-                    <button className={appsProvider === "github" ? "settings-primary" : "settings-secondary"} onClick={() => { setAppsProvider("github"); setAppsSearchEnabled(false); setAppsSearchResults([]); setAppsPageMarkdown(null); }}>GitHub</button>
+                    <button className={appsProvider === "web" ? "settings-primary" : "settings-secondary"} onClick={() => { if (appsSearchEnabled) void updateAppPermission(appsProvider, "search", false); setAppsProvider("web"); setAppsSearchEnabled(false); setAppsSearchResults([]); setAppsPageMarkdown(null); }}>Internet</button>
+                    <button className={appsProvider === "github" ? "settings-primary" : "settings-secondary"} onClick={() => { if (appsSearchEnabled) void updateAppPermission(appsProvider, "search", false); setAppsProvider("github"); setAppsSearchEnabled(false); setAppsSearchResults([]); setAppsPageMarkdown(null); }}>GitHub</button>
                   </div>
                   <label>O que deseja pesquisar?
                     <input value={appsSearchQuery} maxLength={500} onChange={event => setAppsSearchQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") void searchApps(); }} placeholder={appsProvider === "github" ? "Ex.: headless browser Rust automation" : "Ex.: documentação de Python asyncio"}/>
