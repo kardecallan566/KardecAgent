@@ -136,9 +136,9 @@ class CognitiveRegistryStore:
                     prefix=f".{self.FILENAME}.", suffix=".tmp", dir=self._path.parent
                 )
                 temporary = Path(name)
-                with os.fdopen(descriptor, "w", encoding="utf-8", newline="\\n") as stream:
+                with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
                     json.dump(snapshot.as_dict(), stream, ensure_ascii=False, indent=2)
-                    stream.write("\\n")
+                    stream.write("\n")
                     stream.flush()
                     os.fsync(stream.fileno())
                 os.replace(temporary, self._path)
