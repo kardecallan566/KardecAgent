@@ -519,6 +519,57 @@ function App() {
       };
     } catch { return DEFAULT_SETTINGS; }
   });
+  const settingsImportInput = useRef<HTMLInputElement | null>(null);
+  const [settingsTransferNotice, setSettingsTransferNotice] = useState<string | null>(null);
+  function exportStudioSettings() {
+    const payload = { schemaVersion: 1, exportedAt: new Date().toISOString(), settings };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "kardecagent-settings.json";
+    link.click();
+    URL.revokeObjectURL(url);
+    setSettingsTransferNotice("Configurações exportadas. Guarde o arquivo em um local seguro.");
+  }
+
+  async function importStudioSettings(file: File) {
+    try {
+      if (file.size > 1024 * 1024) throw new Error("O arquivo excede o limite de 1 MB.");
+      const parsed: unknown = JSON.parse(await file.text());
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Estrutura JSON inválida.");
+      const payload = parsed as Record<string, unknown>;
+      if (payload.schemaVersion !== 1 || !payload.settings || typeof payload.settings !== "object" || Array.isArray(payload.settings)) {
+        throw new Error("Arquivo incompatível. Selecione uma exportação de configurações do KardecAgent (versão 1).");
+      }
+      const source = payload.settings as Record<string, unknown>;
+      const next = { ...DEFAULT_SETTINGS };
+      const booleanKeys: Array<keyof StudioSettings> = ["modelRoutingEnabled", "cognitiveBrainEnabled", "autoStartCore", "wordWrap", "showLineNumbers", "confirmBeforeTaskRemoval", "showWorkspaceOverview"];
+      const numberKeys: Array<keyof StudioSettings> = ["timeout", "editorFontSize", "lineHeight", "tabSize", "terminalFontSize", "uiFontSize"];
+      const enumValues: Partial<Record<keyof StudioSettings, string[]>> = {
+        shell: ["powershell", "cmd"], uiTheme: ["dark", "midnight", "light"], accentColor: ["violet", "cyan", "blue", "green"]
+      };
+      for (const key of Object.keys(DEFAULT_SETTINGS) as Array<keyof StudioSettings>) {
+        if (!(key in source)) continue;
+        const value = source[key];
+        if (booleanKeys.includes(key)) {
+          if (typeof value !== "boolean") throw new Error("Valor inválido para " + key + ".");
+        } else if (numberKeys.includes(key)) {
+          if (typeof value !== "number" || !Number.isFinite(value)) throw new Error("Valor inválido para " + key + ".");
+        } else {
+          if (typeof value !== "string" || value.length > 2048) throw new Error("Valor inválido para " + key + ".");
+          const allowed = enumValues[key];
+          if (allowed && !allowed.includes(value)) throw new Error("Opção inválida para " + key + ".");
+        }
+        (next as Record<string, unknown>)[key] = value;
+      }
+      setSettings(next);
+      setSettingsTransferNotice("Configurações importadas para revisão. Clique em “Salvar preferências” para aplicá-las.");
+    } catch (error) {
+      setSettingsTransferNotice("Não foi possível importar: " + (error instanceof Error ? error.message : String(error)));
+    }
+  }
+
   const [coreDiagnostics, setCoreDiagnostics] = useState<CoreDiagnostics | null>(null);
   const startupTimer = useRef<ReturnType<typeof window.setTimeout> | null>(null);
   const lastRuntimeHeartbeatAt = useRef<number | null>(null);
@@ -3492,6 +3543,16 @@ function App() {
               </>}
               {settingsSection === "workspace" && <>
                 <div className="settings-page-heading"><strong>Workspace e segurança</strong><p>Defina como o Studio confirma ações que alteram o histórico e organiza seu ambiente.</p></div>
+                <div className="settings-section">
+                  <div className="settings-section-title"><Save size={16}/><strong>Backup das configurações</strong></div>
+                  <p className="settings-help">Exporte suas preferências para transferi-las entre instalações ou recuperar sua configuração. O arquivo inclui endereço e nomes de modelos, mas não contém tokens ou credenciais de conectores.</p>
+                  <div className="settings-transfer-actions">
+                    <button onClick={exportStudioSettings}><Save size={14}/> Exportar configurações</button>
+                    <button onClick={() => settingsImportInput.current?.click()}><FolderOpen size={14}/> Importar arquivo</button>
+                    <input ref={settingsImportInput} type="file" accept="application/json,.json" hidden onChange={event => { const file = event.currentTarget.files?.[0]; if (file) void importStudioSettings(file); event.currentTarget.value = ""; }}/>
+                  </div>
+                  {settingsTransferNotice && <div className="settings-transfer-notice" role="status">{settingsTransferNotice}</div>}
+                </div>
                 <div className="settings-section">
                   <div className="settings-section-title"><ShieldCheck size={16}/><strong>Confirmações</strong></div>
                   <label className="settings-toggle"><input type="checkbox" checked={settings.confirmBeforeTaskRemoval} onChange={event => setSettings(current => ({...current, confirmBeforeTaskRemoval: event.target.checked}))}/> Confirmar antes de remover tarefas do histórico</label>
