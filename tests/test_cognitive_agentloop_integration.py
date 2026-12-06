@@ -85,7 +85,8 @@ def test_agentloop_requests_brain_strategy_with_compact_approved_context(tmp_pat
         event for event in state.events
         if event.event_type == "cognitive_brain_context_prepared"
     )
-    assert context_event.data["brain_model"] == "authorized-small-model"
+    assert context_event.data["brain_model"] == "qwen3.5:4b"
+    assert context_event.data["authorized_model"] == "authorized-small-model"
     assert context_event.data["approved_plan_step_count"] == 2
     assert context_event.data["executor"] == "existing_agentloop"
 
