@@ -91,10 +91,10 @@ def classify_intent(message: str) -> IntentDecision:
     text = " ".join(message.strip().split())
     if conversational_reply(text) is not None:
         return IntentDecision("conversation", 1.0, "clear_greeting_or_capability_question", False, False)
-    if _ACTION.search(text):
-        return IntentDecision("execution", 0.96, "explicit_action_verb", True, True)
     if _PLANNING.search(text):
         return IntentDecision("planning", 0.93, "explicit_planning_request", True, True)
+    if _ACTION.search(text):
+        return IntentDecision("execution", 0.96, "explicit_action_verb", True, True)
     workspace = bool(_WORKSPACE.search(text))
     if workspace and (_INVESTIGATION.search(text) or _QUESTION.search(text)):
         return IntentDecision("investigation", 0.88, "question_or_analysis_about_workspace", True, True)
