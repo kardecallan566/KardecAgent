@@ -10,9 +10,9 @@ _GREETING = re.compile(
     re.IGNORECASE,
 )
 _CAPABILITY_QUESTION = re.compile(
-    r"\b(?:o que|que)\s+(?:voc[eê]|vc)\s+(?:consegue|pode|sabe)\s+fazer\b|"
+    r"\b(?:o\s+que|oque|que)\s+(?:voc[eê]|vc)\s+(?:consegue|pode|sabe)\s+fazer\b|"
     r"\bquais\s+(?:s[aã]o\s+)?(?:suas|as\s+suas)\s+(?:capacidades|fun[cç][oõ]es)\b|"
-    r"\bcomo\s+(?:voc[eê]|vc)\s+ pode\s+ me\s+ ajudar\b|"
+    r"\bcomo\s+(?:voc[eê]|vc)\s+pode\s+me\s+ajudar\b|"
     r"\bwhat\s+can\s+you\s+do\b",
     re.IGNORECASE,
 )
