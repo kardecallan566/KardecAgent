@@ -3327,7 +3327,7 @@ function App() {
                   {appsSearchResults.map((result, index) => <article className="memory-record" key={result.url + index}>
                     <div className="diagnostic-row"><strong>{result.title}</strong><span>{appsProvider === "github" ? "GitHub público" : "Web"}</span></div>
                     <p>{result.snippet || result.url}</p>
-                    <div className="settings-actions"><button className="settings-secondary" onClick={() => void navigator.clipboard.writeText(result.url)}>Copiar URL</button>{appsProvider === "web" && <button className="settings-secondary" disabled={!obscuraAvailable || !obscuraEnabled || appsPageLoading} onClick={() => void readAppPage(result.url)}>{appsPageLoading ? "Lendo..." : "Ler página com Obscura"}</button>}</div>
+                    <div className="settings-actions"><button className="settings-secondary" onClick={() => void navigator.clipboard.writeText(result.url)}>Copiar URL</button><button className="settings-secondary" disabled={!obscuraAvailable || !obscuraEnabled || appsPageLoading} onClick={() => void readAppPage(result.url)}>{appsPageLoading ? "Lendo..." : "Ler página com Obscura"}</button></div>
                     <small>{result.url}</small>
                   </article>)}
                   {appsSearchResults.length === 0 && !appsSearchLoading && <p className="settings-help">Os resultados aparecerão aqui. Ative a pesquisa e envie uma consulta.</p>}
