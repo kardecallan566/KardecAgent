@@ -621,11 +621,12 @@ function App() {
 
   const [eventSearch, setEventSearch] = useState("");
   const [copiedActivityId, setCopiedActivityId] = useState<string | null>(null);
-  const [activityFilter, setActivityFilter] = useState<"all" | "model" | "tools" | "files" | "tasks" | "alerts">("all");
+  const [activityFilter, setActivityFilter] = useState<"all" | "brain" | "model" | "tools" | "files" | "tasks" | "alerts">("all");
   const filteredEvents = runtimeEvents.filter(event => (event.type + " " + event.message + " " + runtimeEventDetails(event.data).join(" ")).toLowerCase().includes(eventSearch.trim().toLowerCase()));
-  const activityCategory = (type: string): "model" | "tools" | "files" | "tasks" | "alerts" => {
+  const activityCategory = (type: string): "brain" | "model" | "tools" | "files" | "tasks" | "alerts" => {
     const value = type.toLowerCase();
-    if (value.includes("error") || value.includes("fail") || value.includes("warning") || value.includes("rejected")) return "alerts";
+    if (value.includes("error") || value.includes("fail") || value.includes("warning") || value.includes("rejected") || value.includes("unavailable")) return "alerts";
+    if (value.includes("cognitive") || value.includes("strategy") || value.includes("decision") || value.includes("specialist")) return "brain";
     if (value.includes("model") || value.includes("llm") || value.includes("context_budget")) return "model";
     if (value.includes("tool") || value.includes("command")) return "tools";
     if (value.includes("file") || value.includes("resource") || value.includes("workspace")) return "files";
@@ -2691,7 +2692,7 @@ function App() {
                 <div className="activity-console-heading"><div><span className="eyebrow">RASTRO OPERACIONAL</span><h3>Decisões e eventos do agente</h3><p>Registros observáveis de planejamento, estratégia, modelos, ferramentas e verificações.</p></div><button type="button" className="activity-copy-all" disabled={!activityFilteredEvents.length} onClick={() => void copyActivityText(activityFilteredEvents.slice().reverse().map(event => { const trace = runtimeDecisionTrace(event); return [event.timestamp || "", event.type, event.message, trace ? "Decisão: " + trace.decision : "", trace && trace.reason ? "Motivo: " + trace.reason : "", trace && trace.model ? "Modelo: " + trace.model : "", ...(trace ? trace.evidence : []), ...runtimeEventDetails(event.data)].filter(Boolean).join("\n"); }).join("\n\n"))}><Copy size={14}/> Copiar atividade</button></div>
                 <div className="activity-log-toolbar"><input className="event-search" aria-label="Filtrar atividade" placeholder="Buscar decisão, modelo, ferramenta, arquivo..." value={eventSearch} onChange={event => setEventSearch(event.target.value)} />
                   <div className="activity-filter-bar" role="group" aria-label="Filtrar categoria de atividade">
-                    {([{id:"all",label:"Tudo"},{id:"model",label:"Modelos"},{id:"tools",label:"Ferramentas"},{id:"files",label:"Arquivos"},{id:"tasks",label:"Tarefas"},{id:"alerts",label:"Alertas"}] as const).map(filter => <button key={filter.id} type="button" className={activityFilter === filter.id ? "activity-filter active" : "activity-filter"} onClick={() => setActivityFilter(filter.id)}>{filter.label}{filter.id === "alerts" && activityFailureCount > 0 ? <i>{activityFailureCount}</i> : null}</button>)}
+                    {([{id:"all",label:"Tudo"},{id:"brain",label:"Cérebro"},{id:"model",label:"Modelos"},{id:"tools",label:"Ferramentas"},{id:"files",label:"Arquivos"},{id:"tasks",label:"Tarefas"},{id:"alerts",label:"Alertas"}] as const).map(filter => <button key={filter.id} type="button" className={activityFilter === filter.id ? "activity-filter active" : "activity-filter"} onClick={() => setActivityFilter(filter.id)}>{filter.label}{filter.id === "alerts" && activityFailureCount > 0 ? <i>{activityFailureCount}</i> : null}</button>)}
                   </div>
                 </div>
                 {activityFilteredEvents.length ? activityFilteredEvents.slice().reverse().slice(0, 120).map((item,index) => {
