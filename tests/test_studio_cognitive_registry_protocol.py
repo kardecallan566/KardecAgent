@@ -76,3 +76,27 @@ def test_cognitive_registry_rejects_invalid_snapshot_without_overwriting(tmp_pat
         )
 
     assert store_path.read_text(encoding="utf-8") == '{"preserve": true}'
+
+
+
+def test_read_message_allows_bounded_cognitive_registry_save(monkeypatch):
+    import io
+    import json
+
+    from kardecagent import studio_protocol
+
+    command = {
+        "type": "cognitive.registry.save",
+        "schema_version": 1,
+        "command_id": "registry-large-save",
+        "payload": {"snapshot": {"padding": "x" * (studio_protocol.MAX_MESSAGE_BYTES + 100)}},
+    }
+    monkeypatch.setattr(
+        studio_protocol.sys,
+        "stdin",
+        io.StringIO(json.dumps(command) + "\n"),
+    )
+
+    parsed = studio_protocol._read_message()
+
+    assert parsed["command_id"] == "registry-large-save"
