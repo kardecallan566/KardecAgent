@@ -149,7 +149,6 @@ def fetch_page_with_obscura(url: str, *, executable: str | None = None, timeout:
     if completed.returncode != 0:
         raise RuntimeError((detail or output or "Obscura não conseguiu abrir a página.")[:1000])
     return {"url": safe_url, "markdown": output, "truncated": str(output_size > MAX_PAGE_BYTES).lower()}
-    return {"url": safe_url, "markdown": output, "truncated": str(len(completed.stdout) > MAX_PAGE_BYTES).lower()}
 
 def search_github_repositories(query: str, *, limit: int = 8, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> list[dict[str, str]]:
     """Search public GitHub repositories through the official read-only Search API."""
