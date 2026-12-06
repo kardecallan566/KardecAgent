@@ -149,3 +149,44 @@ def fetch_page_with_obscura(url: str, *, executable: str | None = None, timeout:
         detail = (completed.stderr or output or "Obscura não conseguiu abrir a página.").strip()
         raise RuntimeError(detail[:1000])
     return {"url": safe_url, "markdown": output, "truncated": str(len(completed.stdout) > MAX_PAGE_BYTES).lower()}
+
+def search_github_repositories(query: str, *, limit: int = 8, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> list[dict[str, str]]:
+    """Search public GitHub repositories through the official read-only Search API."""
+    if not isinstance(query, str) or not query.strip() or len(query) > MAX_QUERY_LENGTH:
+        raise ValueError("Informe uma pesquisa GitHub entre 1 e 500 caracteres.")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_RESULTS:
+        raise ValueError("limit deve estar entre 1 e 10.")
+    response = httpx.get(
+        "https://api.github.com/search/repositories",
+        params={"q": query.strip(), "per_page": limit, "sort": "stars", "order": "desc"},
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "KardecAgent/1.0"},
+        timeout=timeout,
+        follow_redirects=False,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    items = payload.get("items") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        raise ValueError("GitHub retornou uma resposta de pesquisa inválida.")
+    results: list[dict[str, str]] = []
+    for item in items[:limit]:
+        if not isinstance(item, dict):
+            continue
+        url = _normalize_search_result_url(item.get("html_url", ""))
+        name = item.get("full_name")
+        if not url or not isinstance(name, str):
+            continue
+        description = item.get("description")
+        language = item.get("language")
+        stars = item.get("stargazers_count")
+        details = []
+        if isinstance(language, str) and language:
+            details.append(language)
+        if isinstance(stars, int) and not isinstance(stars, bool):
+            details.append(f"{stars:,} stars")
+        results.append({
+            "title": name[:300],
+            "url": url,
+            "snippet": " · ".join(details) + ((" — " + description[:700]) if isinstance(description, str) and description else ""),
+        })
+    return results
