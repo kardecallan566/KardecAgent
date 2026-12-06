@@ -36,7 +36,8 @@ type StudioSettings = {
   ollamaUrl: string; model: string; fastModel: string; modelRoutingEnabled: boolean; cognitiveBrainEnabled: boolean; cognitiveBrainModel: string; timeout: number; pythonPath: string; autoStartCore: boolean;
   editorFontSize: number; editorFontFamily: string; lineHeight: number; tabSize: number; wordWrap: boolean; showLineNumbers: boolean;
   shell: "powershell" | "cmd"; terminalFontSize: number;
-  uiTheme: "dark" | "midnight" | "light"; uiFontFamily: string; uiFontSize: number; accentColor: "violet" | "cyan" | "blue" | "green";\n  confirmBeforeTaskRemoval: boolean; showWorkspaceOverview: boolean;
+  uiTheme: "dark" | "midnight" | "light"; uiFontFamily: string; uiFontSize: number; accentColor: "violet" | "cyan" | "blue" | "green";
+  confirmBeforeTaskRemoval: boolean; showWorkspaceOverview: boolean;
 };
 type SettingsSection = "core" | "intelligence" | "apps" | "editor" | "appearance" | "terminal" | "memory" | "diagnostics" | "workspace";
 type AppSearchResult = { title: string; url: string; snippet: string };
