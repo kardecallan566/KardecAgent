@@ -828,7 +828,8 @@ class AgentExecutor:
                 ensure_ascii=False)
         if action.tool == "search_github_repositories":
             return json.dumps(search_github_repositories(
-                args["query"], limit=args.get("max_results", 8)
+                args["query"], limit=args.get("max_results", 8),
+                allow_domains=self.settings.web_allow_domains, deny_domains=self.settings.web_deny_domains,
             ), ensure_ascii=False)
         if action.tool == "create_directory":
             self._check_scope(root, [args["path"]], scope)
