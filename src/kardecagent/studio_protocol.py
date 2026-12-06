@@ -933,7 +933,7 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                     results = search_github_repositories(query, limit=8)
                 else:
                     raise ValueError("Provedor de pesquisa desconhecido.")
-                _write({"type": "apps.search.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": True, "provider": provider, "query": query, "results": results}})
+                _write({"type": "apps.search.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": True, "provider": provider, "query": query, "results": results, "obscura_available": obscura_available()}})
             except Exception as exc:
                 _write({"type": "apps.search.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": False, "results": [], "message": str(exc)[:1000]}})
             continue
