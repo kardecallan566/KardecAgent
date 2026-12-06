@@ -8,7 +8,7 @@ def test_short_greeting_is_routed_without_task_planning():
 
 
 def test_capability_question_gets_local_capability_summary():
-    reply = conversational_reply("o que voce consegue fazer?")
+    reply = conversational_reply("oque voce consegue fazer?")
     assert reply is not None
     assert "analisar arquivos" in reply
     assert "aprovação" in reply
