@@ -78,6 +78,17 @@ def test_agentloop_requests_brain_strategy_with_compact_approved_context(tmp_pat
     assert "conversation" not in brain.context.current_state
     assert state.events[-1].event_type == "cognitive_strategy_selected"
     assert state.events[-1].data["executor"] == "existing_agentloop"
+    event_types = [event.event_type for event in state.events]
+    assert "cognitive_brain_context_prepared" in event_types
+    assert "cognitive_brain_inference_started" in event_types
+    context_event = next(
+        event for event in state.events
+        if event.event_type == "cognitive_brain_context_prepared"
+    )
+    assert context_event.data["brain_model"] == "qwen3.5:4b"
+    assert context_event.data["authorized_model"] == "authorized-small-model"
+    assert context_event.data["approved_plan_step_count"] == 2
+    assert context_event.data["executor"] == "existing_agentloop"
 
 
 def test_brain_residency_failure_falls_back_without_calling_brain(tmp_path):

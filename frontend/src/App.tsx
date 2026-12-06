@@ -5,7 +5,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type { RuntimeLimits, RuntimePlanStep, RuntimeSubtask } from "./types/runtime";
 import { getEditorCompletions, getLiveEditorDiagnostics, parseToolDiagnostics, type EditorCompletion, type EditorDiagnostic } from "./editor/intelligence";
 import {
-  Activity, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDot, WandSparkles,
+  Activity, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDot, WandSparkles, Copy,
   Clock3, FileCode2, Files, Folder, FolderOpen, GitBranch,
   ListTodo, Plus, Search, ShieldCheck, Workflow, Save,
   Zap, GitFork, Circle, AlertCircle, Settings, Wifi, RefreshCw, X, CheckCircle, Play, FilePlus2, FolderPlus, Terminal, Send, Square, IndentIncrease
@@ -263,9 +263,28 @@ function runtimeSpecialistActivity(events: RuntimeEventItem[]): SpecialistActivi
   return [...items.values()].reverse();
 }
 
+function runtimeDecisionTrace(event: RuntimeEventItem): { title: string; decision: string; reason: string; model: string; specialist: string; approval: string; evidence: string[] } | null {
+  const data = event.data || {};
+  if (!/cognitive|strategy|decision|plan|specialist|model_route/i.test(event.type)) return null;
+  const nested = data.decision && typeof data.decision === "object" ? data.decision as Record<string, unknown> : {};
+  const pick = (...keys: string[]) => { for (const key of keys) { const value = data[key]; if (typeof value === "string" && value.trim()) return value.trim(); } return ""; };
+  const reason = pick("reason", "reason_code", "rationale", "summary") || (typeof nested.reason === "string" ? nested.reason : "");
+  const evidence = ["goal", "objective", "constraints", "signals", "evidence", "selected_strategy", "action"].flatMap(key => {
+    const value = data[key] ?? nested[key];
+    if (typeof value === "string" && value.trim()) return [key.replaceAll("_", " ") + ": " + value.trim()];
+    if (Array.isArray(value)) return value.filter((item): item is string => typeof item === "string").slice(0, 6).map(item => key.replaceAll("_", " ") + ": " + item);
+    return [];
+  }).slice(0, 8);
+  return { title: event.message || event.type, decision: pick("action", "strategy", "selected_strategy", "decision") || (typeof nested.action === "string" ? nested.action : event.type), reason, model: pick("model", "brain_model", "authorized_model"), specialist: pick("specialist_id", "specialist", "role"), approval: data.requires_user_approval === true || data.approval_required === true ? "Aprovação necessária" : data.approved === true ? "Aprovado explicitamente" : "", evidence };
+}
+
+async function copyActivityText(value: string): Promise<void> {
+  try { await navigator.clipboard.writeText(value); }
+  catch { const area = document.createElement("textarea"); area.value = value; area.style.position = "fixed"; area.style.opacity = "0"; document.body.appendChild(area); area.select(); document.execCommand("copy"); area.remove(); }
+}
 function runtimeEventDetails(data?: Record<string, unknown>): string[] {
   if (!data) return [];
-  const visibleKeys = ["tool", "path", "changed_files", "changed_paths", "command", "kind", "step", "description", "evidence", "error", "returncode", "approved", "branch", "subtask_id", "resume_step", "from_status", "to_status", "summary", "reason", "iterations", "plan_steps", "scope", "details", "changes", "verification", "result", "model", "duration_seconds", "timeout_seconds", "plan_step", "iteration", "response_chars", "input_tokens", "output_tokens", "total_tokens", "provider_duration_seconds", "process_cpu_seconds", "process_memory_bytes", "process_memory_kind", "output_bytes", "tool_cpu_seconds", "ollama_template_status"];
+  const visibleKeys = ["tool", "path", "reason_code", "action", "strategy", "brain_model", "authorized_model", "specialist_id", "approved_plan_step_count", "project_file_count", "specialist_count", "constraints", "context_kind", "fallback_policy", "changed_files", "changed_paths", "command", "kind", "step", "description", "evidence", "error", "returncode", "approved", "branch", "subtask_id", "resume_step", "from_status", "to_status", "summary", "reason", "iterations", "plan_steps", "scope", "details", "changes", "verification", "result", "model", "duration_seconds", "timeout_seconds", "plan_step", "iteration", "response_chars", "input_tokens", "output_tokens", "total_tokens", "provider_duration_seconds", "process_cpu_seconds", "process_memory_bytes", "process_memory_kind", "output_bytes", "tool_cpu_seconds", "ollama_template_status"];
   const details: string[] = [];
   for (const key of visibleKeys) {
     const value = data[key];
@@ -483,6 +502,11 @@ function App() {
   const [memoryLoading, setMemoryLoading] = useState(false);
   const [memoryLoaded, setMemoryLoaded] = useState(false);
   const [memoryError, setMemoryError] = useState<string | null>(null);
+  const [cognitiveRegistryDraft, setCognitiveRegistryDraft] = useState("");
+  const [cognitiveRegistryLoading, setCognitiveRegistryLoading] = useState(false);
+  const [cognitiveRegistrySaving, setCognitiveRegistrySaving] = useState(false);
+  const [cognitiveRegistryError, setCognitiveRegistryError] = useState<string | null>(null);
+  const [cognitiveRegistryNotice, setCognitiveRegistryNotice] = useState<string | null>(null);
   const [ollamaTest, setOllamaTest] = useState<{ ok: boolean; message: string; version?: string; models?: string[]; fastModel?: string | null; routingEnabled?: boolean } | null>(null);
   const [ollamaTesting, setOllamaTesting] = useState(false);
   const [terminalReady, setTerminalReady] = useState(false);
@@ -547,6 +571,7 @@ function App() {
   const [collapsedChatDates, setCollapsedChatDates] = useState<Record<string, boolean>>({});
   const pendingInstructionCommandId = useRef<string | null>(null);
   const memoryCommandId = useRef<string | null>(null);
+  const cognitiveRegistryCommandId = useRef<string | null>(null);
   const memoryRequestTimer = useRef<ReturnType<typeof window.setTimeout> | null>(null);
   const pendingTaskDeleteCommands = useRef(new Map<string, string>());
   const [skillItems, setSkillItems] = useState<Array<{ id: string; name: string; description: string; version: string; tags: string[]; dependencies: string[]; requires_approval: boolean; source?: "builtin" | "project"; editable?: boolean }>>([]);
@@ -595,11 +620,13 @@ function App() {
 
 
   const [eventSearch, setEventSearch] = useState("");
-  const [activityFilter, setActivityFilter] = useState<"all" | "model" | "tools" | "files" | "tasks" | "alerts">("all");
+  const [copiedActivityId, setCopiedActivityId] = useState<string | null>(null);
+  const [activityFilter, setActivityFilter] = useState<"all" | "brain" | "model" | "tools" | "files" | "tasks" | "alerts">("all");
   const filteredEvents = runtimeEvents.filter(event => (event.type + " " + event.message + " " + runtimeEventDetails(event.data).join(" ")).toLowerCase().includes(eventSearch.trim().toLowerCase()));
-  const activityCategory = (type: string): "model" | "tools" | "files" | "tasks" | "alerts" => {
+  const activityCategory = (type: string): "brain" | "model" | "tools" | "files" | "tasks" | "alerts" => {
     const value = type.toLowerCase();
-    if (value.includes("error") || value.includes("fail") || value.includes("warning") || value.includes("rejected")) return "alerts";
+    if (value.includes("error") || value.includes("fail") || value.includes("warning") || value.includes("rejected") || value.includes("unavailable")) return "alerts";
+    if (value.includes("cognitive") || value.includes("strategy") || value.includes("decision") || value.includes("specialist")) return "brain";
     if (value.includes("model") || value.includes("llm") || value.includes("context_budget")) return "model";
     if (value.includes("tool") || value.includes("command")) return "tools";
     if (value.includes("file") || value.includes("resource") || value.includes("workspace")) return "files";
@@ -1182,6 +1209,26 @@ function App() {
         const acceptedId = pendingInstructionCommandId.current;
         pendingInstructionCommandId.current = null;
         setChatMessages(items => items.map(item => item.commandId === acceptedId ? { ...item, status: "sent" } : item));
+      } else if (message.type === "cognitive.registry.snapshot") {
+        if (!message.command_id || message.command_id !== cognitiveRegistryCommandId.current) return;
+        cognitiveRegistryCommandId.current = null;
+        setCognitiveRegistryLoading(false);
+        setCognitiveRegistrySaving(false);
+        const snapshot = message.payload?.snapshot;
+        if (!snapshot || typeof snapshot !== "object") {
+          setCognitiveRegistryError("O Core retornou um registro cognitivo inválido.");
+          return;
+        }
+        setCognitiveRegistryDraft(JSON.stringify(snapshot, null, 2));
+        setCognitiveRegistryError(null);
+        setCognitiveRegistryNotice("Registros do projeto carregados e validados pelo Core.");
+      } else if (message.type === "cognitive.registry.error") {
+        if (message.command_id && message.command_id !== cognitiveRegistryCommandId.current) return;
+        cognitiveRegistryCommandId.current = null;
+        setCognitiveRegistryLoading(false);
+        setCognitiveRegistrySaving(false);
+        setCognitiveRegistryError(message.payload?.message || "Não foi possível acessar os registros cognitivos.");
+        setCognitiveRegistryNotice(null);
       } else if (message.type === "memory.snapshot" || message.type === "memory.updated") {
         if (!finishMemoryRequest(message.command_id)) return;
         setMemoryItems(Array.isArray(message.payload?.items) ? message.payload.items : []);
@@ -2285,6 +2332,61 @@ function App() {
     return true;
   }
 
+  async function loadCognitiveRegistry() {
+    if (!projectRoot || runtimeStatus !== "online" || runtimeBusy) {
+      setCognitiveRegistryError("Abra um projeto e aguarde o Core ficar ocioso para consultar os registros.");
+      return;
+    }
+    const commandId = "cognitive-registry-" + crypto.randomUUID();
+    cognitiveRegistryCommandId.current = commandId;
+    setCognitiveRegistryLoading(true);
+    setCognitiveRegistryError(null);
+    setCognitiveRegistryNotice(null);
+    try {
+      await invoke("send_runtime_command", {
+        message: {
+          type: "cognitive.registry.get", schema_version: 1, command_id: commandId,
+          payload: { project_root: projectRoot }
+        }
+      });
+    } catch (error) {
+      cognitiveRegistryCommandId.current = null;
+      setCognitiveRegistryLoading(false);
+      setCognitiveRegistryError(String(error));
+    }
+  }
+
+  async function saveCognitiveRegistry() {
+    if (!projectRoot || runtimeStatus !== "online" || runtimeBusy) {
+      setCognitiveRegistryError("Abra um projeto e aguarde o Core ficar ocioso para salvar os registros.");
+      return;
+    }
+    let snapshot: unknown;
+    try {
+      snapshot = JSON.parse(cognitiveRegistryDraft);
+    } catch (error) {
+      setCognitiveRegistryError("JSON inválido: " + String(error));
+      return;
+    }
+    const commandId = "cognitive-registry-" + crypto.randomUUID();
+    cognitiveRegistryCommandId.current = commandId;
+    setCognitiveRegistrySaving(true);
+    setCognitiveRegistryError(null);
+    setCognitiveRegistryNotice(null);
+    try {
+      await invoke("send_runtime_command", {
+        message: {
+          type: "cognitive.registry.save", schema_version: 1, command_id: commandId,
+          payload: { project_root: projectRoot, snapshot }
+        }
+      });
+    } catch (error) {
+      cognitiveRegistryCommandId.current = null;
+      setCognitiveRegistrySaving(false);
+      setCognitiveRegistryError(String(error));
+    }
+  }
+
   async function loadMemory() {
     if (!projectRoot || runtimeStatus !== "online" || runtimeBusy) {
       setMemoryError("Conecte o Core e aguarde ocioso para consultar a memória.");
@@ -2586,11 +2688,24 @@ function App() {
                 </div>
               </section>}
               <div className="activity-metric-grid"><article><span>CHAMADAS AO MODELO</span><strong>{runtimeEvents.filter(event => event.type === "model_request_started").length}</strong><small>{modelResponseEvents.length} respostas observadas</small></article><article><span>TOKENS (ENTRADA / SAÍDA)</span><strong>{formatTelemetryCount(modelInputTokens)} / {formatTelemetryCount(modelOutputTokens)}</strong><small>Entrada em {knownInputTokenResponses}/{modelResponseEvents.length} respostas · saída em {knownOutputTokenResponses}/{modelResponseEvents.length}</small></article><article><span>LATÊNCIA LLM</span><strong>{formatTelemetryDuration(modelLatencySeconds)}</strong><small>Tempo medido no executor</small></article><article><span>LATÊNCIA DO PROVEDOR</span><strong>{formatTelemetryDuration(providerLatencySeconds)}</strong><small>Informada pelo provedor</small></article><article><span>FERRAMENTAS</span><strong>{toolFinishedEvents.length}</strong><small>{formatTelemetryDuration(toolLatencySeconds)} de execução</small></article><article><span>CPU / MEMÓRIA</span><strong>{formatTelemetryDuration(processCpuSeconds)} / {formatTelemetryBytes(processMemoryBytes)}</strong><small>{processMemoryKind === "peak_rss" ? "Pico RSS do processo" : processMemoryKind === "working_set" ? "Working set atual" : "Memória indisponível"}</small></article><article><span>ETAPAS CONCLUÍDAS</span><strong>{runtimePlanSteps.filter(step => step.status === "completed").length}/{runtimePlanSteps.length}</strong><small>Plano atual</small></article><article><span>ALERTAS / FALHAS</span><strong>{activityFailureCount}</strong><small>Eventos de erro e bloqueio observados</small></article><article><span>EVENTOS DE ARQUIVOS</span><strong>{activityFileCount}</strong><small>Operações e alterações registradas</small></article><article><span>APROVAÇÕES</span><strong>{activityApprovalCount}</strong><small>Solicitações e decisões observadas</small></article></div>
-              <section className="activity-timeline"><div className="process-section-title"><strong>Linha do tempo</strong><span>{activityFilteredEvents.length} de {runtimeEvents.length} eventos · mais recentes primeiro</span></div><input className="event-search" aria-label="Filtrar atividade" placeholder="Filtrar eventos, ferramentas ou mensagens..." value={eventSearch} onChange={event => setEventSearch(event.target.value)} />
-                <div className="activity-filter-bar" role="group" aria-label="Filtrar categoria de atividade">
-                  {([{id:"all",label:"Tudo"},{id:"model",label:"Modelos"},{id:"tools",label:"Ferramentas"},{id:"files",label:"Arquivos"},{id:"tasks",label:"Tarefas"},{id:"alerts",label:"Alertas"}] as const).map(filter => <button key={filter.id} type="button" className={activityFilter === filter.id ? "activity-filter active" : "activity-filter"} onClick={() => setActivityFilter(filter.id)}>{filter.label}{filter.id === "alerts" && activityFailureCount > 0 ? <i>{activityFailureCount}</i> : null}</button>)}
+              <section className="activity-timeline activity-log-console">
+                <div className="activity-console-heading"><div><span className="eyebrow">RASTRO OPERACIONAL</span><h3>Decisões e eventos do agente</h3><p>Registros observáveis de planejamento, estratégia, modelos, ferramentas e verificações.</p></div><button type="button" className="activity-copy-all" disabled={!activityFilteredEvents.length} onClick={() => void copyActivityText(activityFilteredEvents.slice().reverse().map(event => { const trace = runtimeDecisionTrace(event); return [event.timestamp || "", event.type, event.message, trace ? "Decisão: " + trace.decision : "", trace && trace.reason ? "Motivo: " + trace.reason : "", trace && trace.model ? "Modelo: " + trace.model : "", ...(trace ? trace.evidence : []), ...runtimeEventDetails(event.data)].filter(Boolean).join("\n"); }).join("\n\n"))}><Copy size={14}/> Copiar atividade</button></div>
+                <div className="activity-log-toolbar"><input className="event-search" aria-label="Filtrar atividade" placeholder="Buscar decisão, modelo, ferramenta, arquivo..." value={eventSearch} onChange={event => setEventSearch(event.target.value)} />
+                  <div className="activity-filter-bar" role="group" aria-label="Filtrar categoria de atividade">
+                    {([{id:"all",label:"Tudo"},{id:"brain",label:"Cérebro"},{id:"model",label:"Modelos"},{id:"tools",label:"Ferramentas"},{id:"files",label:"Arquivos"},{id:"tasks",label:"Tarefas"},{id:"alerts",label:"Alertas"}] as const).map(filter => <button key={filter.id} type="button" className={activityFilter === filter.id ? "activity-filter active" : "activity-filter"} onClick={() => setActivityFilter(filter.id)}>{filter.label}{filter.id === "alerts" && activityFailureCount > 0 ? <i>{activityFailureCount}</i> : null}</button>)}
+                  </div>
                 </div>
-                {activityFilteredEvents.length ? activityFilteredEvents.slice().reverse().map((item,index) => <article className="activity-timeline-item" key={item.id}><span className={"activity-event-marker " + (index === 0 && runtimeBusy ? "pulse" : "")}><i/></span><div className="activity-event-body"><div><strong>{item.message || item.type}</strong><time>{item.timestamp && !Number.isNaN(Date.parse(item.timestamp)) ? new Date(item.timestamp).toLocaleString("pt-BR") : "Agora"}</time></div><small>{item.type.replaceAll("_"," ")}</small>{runtimeEventDetails(item.data).length > 0 && <p>{runtimeEventDetails(item.data).slice(0,4).join(" · ")}</p>}</div></article>) : <div className="activity-empty"><Activity size={25}/><strong>Nenhuma atividade registrada</strong><p>As etapas e operações aparecerão aqui quando o Core receber uma instrução.</p></div>}
+                {activityFilteredEvents.length ? activityFilteredEvents.slice().reverse().slice(0, 120).map((item,index) => {
+                  const trace = runtimeDecisionTrace(item); const details = runtimeEventDetails(item.data); const copied = copiedActivityId === item.id;
+                  return <article className={"activity-timeline-item activity-log-card " + (trace ? "has-decision-trace" : "")} key={item.id}>
+                    <span className={"activity-event-marker " + (index === 0 && runtimeBusy ? "pulse" : "")}><i/></span>
+                    <div className="activity-event-body"><div className="activity-log-card-heading"><div><strong>{item.message || item.type.replaceAll("_", " ")}</strong><time>{item.timestamp && !Number.isNaN(Date.parse(item.timestamp)) ? new Date(item.timestamp).toLocaleString("pt-BR") : "Agora"}</time></div>
+                      <button type="button" className="activity-copy-button" title="Copiar registro" aria-label="Copiar registro" onClick={() => { void copyActivityText([item.type, item.message, item.timestamp || "", ...(trace ? ["Decisão: " + trace.decision, trace.reason ? "Motivo: " + trace.reason : "", trace.model ? "Modelo: " + trace.model : "", trace.specialist ? "Especialista: " + trace.specialist : "", trace.approval, ...trace.evidence] : []), ...details].filter(Boolean).join("\n")); setCopiedActivityId(item.id); }}><Copy size={13}/>{copied ? "Copiado" : "Copiar"}</button></div>
+                      <small className="activity-event-type">{item.type.replaceAll("_"," ")}</small>
+                      {trace && <div className="activity-decision-trace"><div className="activity-decision-label"><Bot size={13}/> Registro de decisão</div><div className="activity-decision-grid"><div><span>ESTRATÉGIA / AÇÃO</span><strong>{trace.decision.replaceAll("_", " ")}</strong></div>{trace.model && <div><span>MODELO</span><strong>{trace.model}</strong></div>}{trace.specialist && <div><span>ESPECIALISTA</span><strong>{trace.specialist}</strong></div>}{trace.approval && <div><span>AUTORIZAÇÃO</span><strong>{trace.approval}</strong></div>}</div>{trace.reason && <p><b>Justificativa registrada:</b> {trace.reason}</p>}{trace.evidence.length > 0 && <ul>{trace.evidence.map((line,i) => <li key={i}>{line}</li>)}</ul>}</div>}
+                      {details.length > 0 && <details className="process-event-details"><summary>Dados do evento ({details.length})</summary><ul>{details.map((detail, detailIndex) => <li key={detailIndex}>{detail}</li>)}</ul><button type="button" className="activity-copy-details" onClick={() => void copyActivityText(details.join("\n"))}><Copy size={12}/> Copiar detalhes</button></details>}
+                    </div></article>;
+                }) : <div className="activity-empty"><Activity size={25}/><strong>Nenhuma atividade registrada</strong><p>As etapas e operações aparecerão aqui quando o Core receber uma instrução.</p></div>}
               </section>
             </div>
           ) : activeNav === "tasks" ? (
@@ -3016,6 +3131,7 @@ function App() {
                 <div className="settings-section">
                   <div className="settings-section-title"><Bot size={16}/><strong>Cérebro cognitivo persistente</strong></div>
                   <label className="settings-toggle"><input type="checkbox" checked={settings.cognitiveBrainEnabled} onChange={event => setSettings(current => ({ ...current, cognitiveBrainEnabled: event.target.checked }))}/> Ativar cérebro cognitivo</label>
+                  <p className="settings-help"><code>KARDECAGENT_COGNITIVE_BRAIN_ENABLED={settings.cognitiveBrainEnabled ? "true" : "false"}</code></p>
                   <p className="settings-help">O cérebro recebe contexto compacto para selecionar estratégias. Ele não executa ferramentas, não concede permissões e não substitui o executor principal. Requer Ollama e um modelo instalado.</p>
                   <label>Modelo do cérebro
                     <select value={settings.cognitiveBrainModel} onChange={event => setSettings(current => ({ ...current, cognitiveBrainModel: event.target.value }))}>
@@ -3024,8 +3140,30 @@ function App() {
                       {(ollamaTest?.models || []).map(model => <option key={model} value={model}>{model}</option>)}
                     </select>
                   </label>
+                  <p className="settings-help"><code>KARDECAGENT_COGNITIVE_BRAIN_MODEL={settings.cognitiveBrainModel.trim() || "(vazio: usa o modelo principal)"}</code></p>
                   <p className="settings-help">O modelo escolhido permanece dedicado ao raciocínio e à coordenação. Deixe em branco para reutilizar o modelo principal. A ativação é opcional e pode ser ligada após confirmar que o modelo está instalado.</p>
                   {settings.cognitiveBrainEnabled && <div className="ollama-test-result"><CheckCircle2 size={15}/><div><strong>Configuração preparada</strong><p>As opções serão aplicadas ao iniciar novamente o Core. O cérebro não altera o modelo autorizado para executar tarefas.</p></div></div>}
+                </div>
+                <div className="settings-section">
+                  <div className="settings-section-title"><Workflow size={16}/><strong>Registros cognitivos do projeto</strong></div>
+                  <p className="settings-help">Consulte e edite os perfis persistentes de modelos e especialistas deste projeto. O Core valida o contrato antes de gravar; cadastrar um perfil não carrega modelos, ativa especialistas ou concede permissões.</p>
+                  <div className="settings-actions">
+                    <button className="settings-secondary" disabled={cognitiveRegistryLoading || cognitiveRegistrySaving || runtimeStatus !== "online" || runtimeBusy} onClick={() => void loadCognitiveRegistry()}>{cognitiveRegistryLoading ? "Carregando..." : "Carregar registros"}</button>
+                    <button className="settings-primary" disabled={!cognitiveRegistryDraft.trim() || cognitiveRegistryLoading || cognitiveRegistrySaving || runtimeStatus !== "online" || runtimeBusy} onClick={() => void saveCognitiveRegistry()}>{cognitiveRegistrySaving ? "Validando e salvando..." : "Validar e salvar"}</button>
+                  </div>
+                  <label>Snapshot JSON
+                    <textarea
+                      value={cognitiveRegistryDraft}
+                      onChange={event => { setCognitiveRegistryDraft(event.target.value); setCognitiveRegistryNotice(null); }}
+                      spellCheck={false}
+                      rows={18}
+                      placeholder={'Clique em “Carregar registros” para obter o snapshot do projeto.'}
+                      style={{ width: "100%", minHeight: 300, resize: "vertical", fontFamily: "ui-monospace, SFMono-Regular, Consolas, monospace", fontSize: 12, lineHeight: 1.5 }}
+                    />
+                  </label>
+                  {cognitiveRegistryError && <p className="settings-error" role="alert">{cognitiveRegistryError}</p>}
+                  {cognitiveRegistryNotice && <p className="settings-help" role="status">{cognitiveRegistryNotice}</p>}
+                  <p className="settings-help">Os identificadores de perfis devem ser únicos. Especialistas que referenciam um modelo precisam usar um <code>profile_id</code> existente. Requisitos de RAM, VRAM e CPU desconhecidos devem permanecer como <code>null</code>, nunca como zero.</p>
                 </div>
                 <div className="settings-section">
                   <div className="settings-section-title"><Workflow size={16}/><strong>Próximas inteligências</strong></div>

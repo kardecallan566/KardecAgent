@@ -1014,7 +1014,7 @@ fn send_runtime_command(state: State<'_, RuntimeState>, mut message: Value) -> R
     // The runtime owns one canonical workspace. Do not trust a raw frontend path here:
     // Windows may represent the same directory differently (case, junctions, long paths).
     // Inject the exact workspace associated with this live process for task commands.
-    if matches!(message.get("type").and_then(Value::as_str), Some("task.submit") | Some("task.resume") | Some("editor.semantic")) {
+    if matches!(message.get("type").and_then(Value::as_str), Some("task.submit") | Some("task.resume") | Some("editor.semantic") | Some("cognitive.registry.get") | Some("cognitive.registry.save")) {
         let payload = message.get_mut("payload")
             .and_then(Value::as_object_mut)
             .ok_or("Payload do comando inválido.")?;
@@ -1025,12 +1025,14 @@ fn send_runtime_command(state: State<'_, RuntimeState>, mut message: Value) -> R
     let message_type = message.get("type").and_then(Value::as_str);
     let limit = match message_type {
         Some("editor.semantic") => 6_200_000,
+        Some("cognitive.registry.save") => 2 * 1024 * 1024 + 64 * 1024,
         Some("skills.save") => 256 * 1024,
         _ => 64 * 1024,
     };
     if encoded.len() > limit {
         return Err(match message_type {
             Some("editor.semantic") => "Solicitação semântica excede o limite de 6 MiB.".into(),
+            Some("cognitive.registry.save") => "Registro cognitivo excede o limite de 2 MiB do protocolo.".into(),
             Some("skills.save") => "Conteúdo da Skill excede o limite de 256 KiB do protocolo.".into(),
             _ => "Comando excede o limite de 64 KiB.".into(),
         });
