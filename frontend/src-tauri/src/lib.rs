@@ -726,6 +726,8 @@ fn start_runtime(
     fast_model: String,
     model_routing_enabled: bool,
     llm_timeout_seconds: f64,
+    cognitive_brain_enabled: bool,
+    cognitive_brain_model: String,
     python_executable: Option<String>,
 ) -> Result<(), String> {
     let root = Path::new(&project_path)
@@ -750,6 +752,7 @@ fn start_runtime(
     if !(base.starts_with("http://") || base.starts_with("https://")) || base.len() > 500 { return Err("Endereço Ollama inválido.".into()); }
     if llm_model.trim().is_empty() || llm_model.len() > 200 { return Err("Modelo Ollama inválido.".into()); }
     if fast_model.len() > 200 || (model_routing_enabled && fast_model.trim().is_empty()) { return Err("Configure um modelo rápido válido antes de ativar o roteamento.".into()); }
+    if cognitive_brain_model.len() > 200 { return Err("Nome do modelo cerebral inválido.".into()); }
     if !llm_timeout_seconds.is_finite() || !(10.0..=900.0).contains(&llm_timeout_seconds) { return Err("Timeout Ollama deve estar entre 10 e 900 segundos.".into()); }
     let has_python_override = python_executable.as_deref().map(str::trim).filter(|value| !value.is_empty()).is_some()
         || std::env::var_os("KARDECAGENT_PYTHON").is_some();
@@ -787,6 +790,8 @@ fn start_runtime(
         .env("KARDECAGENT_LLM_MODEL", llm_model.trim())
         .env("KARDECAGENT_FAST_MODEL", fast_model.trim())
         .env("KARDECAGENT_MODEL_ROUTING_ENABLED", if model_routing_enabled { "true" } else { "false" })
+        .env("KARDECAGENT_COGNITIVE_BRAIN_ENABLED", if cognitive_brain_enabled { "true" } else { "false" })
+        .env("KARDECAGENT_COGNITIVE_BRAIN_MODEL", cognitive_brain_model.trim())
         .env("KARDECAGENT_LLM_TIMEOUT", llm_timeout_seconds.to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
