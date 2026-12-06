@@ -6,7 +6,7 @@ from tempfile import TemporaryFile
 
 import httpx
 
-from .web import _validate_url
+from .web import _validate_url, validate_domain_policy
 
 MAX_QUERY_LENGTH = 500
 MAX_RESULTS = 10
@@ -14,12 +14,13 @@ MAX_PAGE_BYTES = 32_000
 DEFAULT_TIMEOUT_SECONDS = 12.0
 
 
-def search_github_repositories(query: str, *, limit: int = 8, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> list[dict[str, str]]:
+def search_github_repositories(query: str, *, limit: int = 8, timeout: float = DEFAULT_TIMEOUT_SECONDS, allow_domains: tuple[str, ...] = (), deny_domains: tuple[str, ...] = ()) -> list[dict[str, str]]:
     """Search public GitHub repositories through the official read-only Search API."""
     if not isinstance(query, str) or not query.strip() or len(query) > MAX_QUERY_LENGTH:
         raise ValueError("Informe uma pesquisa GitHub entre 1 e 500 caracteres.")
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_RESULTS:
         raise ValueError("limit deve estar entre 1 e 10.")
+    validate_domain_policy("https://api.github.com/search/repositories", allow_domains=allow_domains, deny_domains=deny_domains)
     response = httpx.get(
         "https://api.github.com/search/repositories",
         params={"q": query.strip(), "per_page": limit, "sort": "stars", "order": "desc"},
@@ -40,6 +41,7 @@ def search_github_repositories(query: str, *, limit: int = 8, timeout: float = D
         name = item.get("full_name")
         if not isinstance(url, str) or not url.startswith("https://github.com/") or not isinstance(name, str):
             continue
+        validate_domain_policy(url, allow_domains=allow_domains, deny_domains=deny_domains)
         description = item.get("description")
         language = item.get("language")
         stars = item.get("stargazers_count")
