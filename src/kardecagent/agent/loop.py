@@ -1337,15 +1337,17 @@ class AgentLoop:
                 **(route_decision.get("switch_request") or {}),
             )
         for _ in range(min(2, self.settings.max_iterations)):
+            response = None
+            provider_error = None
             try:
                 response = self.llm.chat(messages)
             except Exception as exc:
+                provider_error = exc
                 # A context-budget rejection is deterministic evidence that the
                 # current prompt does not fit. Retry only with progressively
                 # smaller optional context; never repeat the same prompt or
                 # switch models without explicit user approval.
                 if "insufficient safe output-token headroom" in str(exc).casefold():
-                    last_budget_error = exc
                     for compaction_level in (1, 2, 3):
                         compacted_messages, compaction_report = compact_planning_messages(
                             base_messages, level=compaction_level
@@ -1363,19 +1365,15 @@ class AgentLoop:
                         )
                         try:
                             response = self.llm.chat(messages)
+                            provider_error = None
                             break
                         except Exception as compacted_error:
+                            provider_error = compacted_error
                             if "insufficient safe output-token headroom" not in str(compacted_error).casefold():
-                                raise
-                            last_budget_error = compacted_error
-                    else:
-                        raise last_budget_error
-                else:
-                    raise
-            except Exception as exc:
-                # Provider-level empty responses are not malformed plan JSON.
-                # Record the actual failure and stop instead of asking the model
-                # to repair an output that never existed.
+                                break
+
+            if provider_error is not None or response is None:
+                exc = provider_error or RuntimeError("Planning provider returned no response.")
                 failure_text = str(exc).casefold()
                 state.record(
                     "plan_error",
@@ -1387,7 +1385,7 @@ class AgentLoop:
                         else "empty_or_unavailable_model_response"
                     ),
                 )
-                if "empty response" in str(exc).casefold():
+                if "empty response" in failure_text:
                     fallback_plan = _deterministic_simple_file_plan(
                         task, conversation_history, active_editor_context
                     )
@@ -1397,8 +1395,8 @@ class AgentLoop:
                             "A bounded deterministic single-file plan was created after an empty model response.",
                             fallback_kind="single_file_operation",
                             target_path=(
-                                re.search(r"\barquivo\s+(.+?)\s+conforme", fallback_plan.summary).group(1)
-                                if re.search(r"\barquivo\s+(.+?)\s+conforme", fallback_plan.summary)
+                                re.search(r"\\barquivo\\s+(.+?)\\s+conforme", fallback_plan.summary).group(1)
+                                if re.search(r"\\barquivo\\s+(.+?)\\s+conforme", fallback_plan.summary)
                                 else None
                             ),
                             model=getattr(self.llm, "model", None),
