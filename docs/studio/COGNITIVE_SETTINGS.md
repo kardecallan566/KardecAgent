@@ -46,3 +46,8 @@ Os eventos `cognitive_brain_context_prepared`, `cognitive_brain_inference_starte
 A interface mostra ação/estratégia, reason code, modelo cerebral, modelo autorizado, especialista e exigência de aprovação quando esses campos existem no evento. Os botões de cópia exportam um registro individual, seus detalhes ou a atividade filtrada. Esses dados são telemetria operacional; não incluem chain-of-thought, tokens internos de pensamento ou prompts privados do modelo.
 
 Os eventos são limitados ao buffer da sessão já mantido pelo runtime; esta evolução não cria armazenamento persistente de logs nem promete histórico entre reinicializações.
+## Histórico de atividade agrupado por tarefa
+
+A linha do tempo de Atividades agrupa eventos pelo par task_id + execution_id enviado pelo Core, evitando misturar execuções diferentes da mesma tarefa. Cada grupo apresenta o título e o estado conhecido da tarefa, o total de eventos, os identificadores e uma ação para copiar o rastro daquela execução. Eventos auxiliares sem task_id permanecem em um grupo separado da sessão; não são atribuídos artificialmente a uma tarefa.
+
+Eventos de criação, aprovação, execução e encerramento também recebem os vínculos da tarefa e da execução no frontend. Os filtros e a busca são aplicados antes do agrupamento, permitindo copiar apenas o subconjunto visível. A lista continua limitada ao buffer recente da sessão/workspace e não representa um arquivo histórico permanente nem substitui o TaskStore.
