@@ -51,3 +51,15 @@ Os eventos são limitados ao buffer da sessão já mantido pelo runtime; esta ev
 A linha do tempo de Atividades agrupa eventos pelo par task_id + execution_id enviado pelo Core, evitando misturar execuções diferentes da mesma tarefa. Cada grupo apresenta o título e o estado conhecido da tarefa, o total de eventos, os identificadores e uma ação para copiar o rastro daquela execução. Eventos auxiliares sem task_id permanecem em um grupo separado da sessão; não são atribuídos artificialmente a uma tarefa.
 
 Eventos de criação, aprovação, execução e encerramento também recebem os vínculos da tarefa e da execução no frontend. Os filtros e a busca são aplicados antes do agrupamento, permitindo copiar apenas o subconjunto visível. A lista continua limitada ao buffer recente da sessão/workspace e não representa um arquivo histórico permanente nem substitui o TaskStore.
+
+## Catálogo de inteligências e capacidades
+
+A seção **Configurações → Inteligências** também apresenta um catálogo visual de capacidades do KardecAgent, incluindo texto/conversação, código, raciocínio, especialistas, geração de imagens, visão, áudio, transcrição, vídeo, embeddings, pesquisa, automação multimodal e geração 3D.
+
+- Capacidades com base operacional aparecem normalmente; o estado depende da confirmação de conexão Ollama e da presença do modelo principal na lista retornada pelo próprio servidor.
+- Capacidades ainda sem integração funcional aparecem esmaecidas e identificadas como **Em desenvolvimento**.
+- A presença de um modelo no Ollama não é tratada como prova de que ele oferece qualquer modalidade específica.
+- O catálogo é informativo nesta etapa: não instala provedores, não baixa modelos, não inicia serviços externos e não concede permissões.
+- Uma capacidade só deve mudar para disponível quando sua integração real, detecção do provedor, tratamento de erros e testes estiverem implementados.
+
+A interface diferencia capacidade (por exemplo, geração de imagens), provedor (por exemplo, Ollama ou serviço especializado) e modelo concreto. Isso evita apresentar uma modalidade planejada como funcional apenas porque existe um modelo registrado.
