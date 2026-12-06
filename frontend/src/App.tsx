@@ -2471,6 +2471,16 @@ function App() {
     }
   }
 
+  function selectAppsProvider(provider: "web" | "github") {
+    if (appsProvider === provider) return;
+    if (appsSearchEnabled) void updateAppPermission(appsProvider, "search", false);
+    setAppsProvider(provider);
+    setAppsSearchEnabled(false);
+    setAppsSearchResults([]);
+    setAppsSearchError(null);
+    setAppsPageMarkdown(null);
+  }
+
   async function searchApps() {
     if (!projectRoot || runtimeStatus !== "online" || runtimeBusy) {
       setAppsSearchError("Abra um projeto e aguarde o Core ficar ocioso para pesquisar.");
@@ -2620,7 +2630,7 @@ function App() {
           <button className={activeNav === "approvals" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("approvals")} title="Aprovações"><ShieldCheck /></button>
           <button className={activeNav === "skills" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("skills")} title="Skills"><WandSparkles /></button>
           <div className="rail-section-divider" />
-          <button className={activeNav === "github" ? "rail-button selected" : "rail-button"} onClick={() => { setActiveNav("github"); setAppsProvider("github"); }} title="GitHub"><Github /></button>
+          <button className={activeNav === "github" ? "rail-button selected" : "rail-button"} onClick={() => { setActiveNav("github"); selectAppsProvider("github"); }} title="GitHub"><Github /></button>
           <button className={activeNav === "apps" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("apps")} title="Aplicativos"><Plug /></button>
           <div className="rail-spacer" />
           <button className={activeNav === "activity" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("activity")} title="Atividade"><Activity /></button>
@@ -2660,7 +2670,7 @@ function App() {
                 <input value={appsSearchQuery} maxLength={500} onChange={event => setAppsSearchQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") void searchApps(); }} placeholder="Repositórios, bibliotecas, issues..."/>
               </label>
               <label className="settings-toggle integration-permission"><input type="checkbox" checked={appsProvider === "github" && appsSearchEnabled} onChange={event => { setAppsProvider("github"); void updateAppPermission("github", "search", event.target.checked); }}/> Autorizar pesquisa nesta sessão</label>
-              <button className="integration-primary" disabled={!appsSearchEnabled || !appsSearchQuery.trim() || appsSearchLoading || runtimeStatus !== "online" || runtimeBusy} onClick={() => { setAppsProvider("github"); void searchApps(); }}>{appsSearchLoading ? "Pesquisando..." : "Pesquisar no GitHub"}</button>
+              <button className="integration-primary" disabled={!appsSearchEnabled || !appsSearchQuery.trim() || appsSearchLoading || runtimeStatus !== "online" || runtimeBusy} onClick={() => { selectAppsProvider("github"); if (appsProvider === "github") void searchApps(); }}>{appsSearchLoading ? "Pesquisando..." : "Pesquisar no GitHub"}</button>
               {appsSearchError && <div className="integration-error" role="alert">{appsSearchError}</div>}
               {appsSearchResults.map((result,index) => <article className="integration-result" key={result.url+index}><strong>{result.title}</strong><p>{result.snippet || result.url}</p><a href={result.url} target="_blank" rel="noreferrer">Abrir resultado ↗</a></article>)}
               <div className="integration-note">Acesso autenticado, repositórios privados, Issues e Pull Requests ainda não estão habilitados. Nenhuma credencial é solicitada nesta integração.</div>
@@ -2669,8 +2679,8 @@ function App() {
           ) : activeNav === "apps" ? (
             <div className="integration-sidebar">
               <div className="integration-intro"><Plug size={24}/><strong>Central de aplicativos</strong><p>Serviços que o KardecAgent pode utilizar, com permissões explícitas e estado de disponibilidade.</p></div>
-              <div className="integration-card"><div><strong>Internet</strong><span className="integration-status-ready">Pesquisa disponível</span></div><p>Busca pública e leitura de páginas com autorização por capacidade.</p><button onClick={() => { setAppsProvider("web"); setSettingsSection("apps"); setSettingsOpen(true); }}>Configurar Internet</button></div>
-              <div className="integration-card"><div><strong>GitHub</strong><span className="integration-status-ready">Pesquisa pública</span></div><p>Consulta de repositórios públicos. Operações autenticadas ainda em desenvolvimento.</p><button onClick={() => { setAppsProvider("github"); setSettingsSection("apps"); setSettingsOpen(true); }}>Configurar GitHub</button></div>
+              <div className="integration-card"><div><strong>Internet</strong><span className="integration-status-ready">Pesquisa disponível</span></div><p>Busca pública e leitura de páginas com autorização por capacidade.</p><button onClick={() => { selectAppsProvider("web"); setSettingsSection("apps"); setSettingsOpen(true); }}>Configurar Internet</button></div>
+              <div className="integration-card"><div><strong>GitHub</strong><span className="integration-status-ready">Pesquisa pública</span></div><p>Consulta de repositórios públicos. Operações autenticadas ainda em desenvolvimento.</p><button onClick={() => { selectAppsProvider("github"); setSettingsSection("apps"); setSettingsOpen(true); }}>Configurar GitHub</button></div>
               <div className="integration-card"><div><strong>Obscura</strong><span className={obscuraAvailable ? "integration-status-ready" : "integration-status-pending"}>{obscuraAvailable ? "Instalado" : "Não detectado"}</span></div><p>Leitura de páginas em navegador headless, quando instalado e autorizado.</p><button onClick={() => { setSettingsSection("apps"); setSettingsOpen(true); }}>Configurar Obscura</button></div>
               <div className="integration-card integration-planned"><div><strong>Google Drive · Slack · Discord · Notion · Jira</strong><span>Roadmap</span></div><p>Conectores futuros permanecem indisponíveis até implementação e validação.</p></div>
               <button className="project-sidebar-action" onClick={() => { setSettingsSection("apps"); setSettingsOpen(true); }}>Abrir central de permissões</button>
