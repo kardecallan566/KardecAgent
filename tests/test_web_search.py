@@ -41,7 +41,8 @@ def test_obscura_fetch_does_not_enable_stealth_or_private_network(monkeypatch):
     monkeypatch.setattr(web_search.shutil, "which", lambda _: "/usr/bin/obscura")
     def fake_run(args, **kwargs):
         calls["args"] = args
-        return SimpleNamespace(returncode=0, stdout="# Page", stderr="")
+        kwargs["stdout"].write(b"# Page")
+        return SimpleNamespace(returncode=0)
     monkeypatch.setattr(web_search.subprocess, "run", fake_run)
     result = web_search.fetch_page_with_obscura("https://example.org")
     assert result["markdown"] == "# Page"
