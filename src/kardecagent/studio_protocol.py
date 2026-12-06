@@ -975,7 +975,10 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 if not isinstance(url, str):
                     raise ValueError("url é obrigatória.")
                 from .tools.web_search import fetch_page_with_obscura
-                result = fetch_page_with_obscura(url)
+                result = fetch_page_with_obscura(
+                    url, allow_domains=agent.settings.web_allow_domains,
+                    deny_domains=agent.settings.web_deny_domains,
+                )
                 _write({"type": "apps.page.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": True, **result}})
             except Exception as exc:
                 _write({"type": "apps.page.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": False, "message": str(exc)[:1000]}})
