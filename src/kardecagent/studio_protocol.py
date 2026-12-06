@@ -668,6 +668,8 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
     recent_task_outcomes: list[dict] = []
     # Activation consent is held only in memory: project files/skills cannot self-authorize.
     approved_skill_fingerprints: dict[str, str] = {}
+    from .tools.connector_authorization import ConnectorAuthorizationManager
+    connector_authorizations = ConnectorAuthorizationManager()
     restore_previews: dict[str, dict] = {}
     restore_undo_records: dict[str, dict] = {}
     parallel_limit = max(1, min(4, int(getattr(agent.settings, "max_parallel_subtasks", 1))))
@@ -902,6 +904,38 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 })
             continue
 
+        if message.get("schema_version") == 1 and message.get("type") == "apps.permission.set":
+            command_identifier = message.get("command_id")
+            payload = message.get("payload")
+            payload = payload if isinstance(payload, dict) else {}
+            if not isinstance(command_identifier, str) or not command_identifier.strip() or command_identifier in seen_command_ids:
+                _write({"type": "apps.permission.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": False, "message": "command_id inválido ou repetido."}})
+                continue
+            seen_command_ids[command_identifier] = None
+            if len(seen_command_ids) > MAX_SEEN_COMMAND_IDS:
+                del seen_command_ids[next(iter(seen_command_ids))]
+            try:
+                requested_root = payload.get("project_root")
+                try:
+                    workspace_matches = isinstance(requested_root, str) and Path(requested_root).resolve() == root
+                except (OSError, RuntimeError):
+                    workspace_matches = False
+                if not workspace_matches:
+                    raise ValueError("project_root does not match the active runtime workspace.")
+                provider = payload.get("provider")
+                capability = payload.get("capability")
+                enabled = payload.get("enabled")
+                if not isinstance(enabled, bool):
+                    raise ValueError("enabled deve ser booleano.")
+                if enabled:
+                    connector_authorizations.grant(provider, capability)
+                else:
+                    connector_authorizations.revoke(provider, capability)
+                _write({"type": "apps.permission.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": True, "provider": provider, "capability": capability, "enabled": enabled}})
+            except Exception as exc:
+                _write({"type": "apps.permission.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": False, "message": str(exc)[:1000]}})
+            continue
+
         if message.get("schema_version") == 1 and message.get("type") == "apps.search":
             command_identifier = message.get("command_id")
             payload = message.get("payload")
@@ -922,8 +956,7 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                     raise ValueError("project_root does not match the active runtime workspace.")
                 provider = payload.get("provider")
                 query = payload.get("query")
-                if payload.get("enabled") is not True:
-                    raise PermissionError("Ative explicitamente este aplicativo antes de pesquisar.")
+                connector_authorizations.require(provider, "search")
                 if not isinstance(query, str) or not query.strip() or len(query) > 500:
                     raise ValueError("A pesquisa deve conter entre 1 e 500 caracteres.")
                 from .tools.web import search_web
@@ -973,8 +1006,7 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                     workspace_matches = False
                 if not workspace_matches:
                     raise ValueError("project_root does not match the active runtime workspace.")
-                if payload.get("enabled") is not True:
-                    raise PermissionError("Ative explicitamente o navegador Obscura antes de ler uma página.")
+                connector_authorizations.require("obscura", "read_page")
                 url = payload.get("url")
                 if not isinstance(url, str):
                     raise ValueError("url é obrigatória.")
