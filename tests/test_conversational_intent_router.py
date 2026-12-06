@@ -1,10 +1,14 @@
-from kardecagent.agent.cognitive.intent_router import conversational_reply
+from kardecagent.agent.cognitive.intent_router import (
+    classify_intent,
+    conversational_reply,
+)
 
 
 def test_short_greeting_is_routed_without_task_planning():
     reply = conversational_reply("oi")
     assert reply is not None
     assert "conversar" in reply
+    assert classify_intent("oi").category == "conversation"
 
 
 def test_capability_question_gets_local_capability_summary():
@@ -12,17 +16,51 @@ def test_capability_question_gets_local_capability_summary():
     assert reply is not None
     assert "analisar arquivos" in reply
     assert "aprovação" in reply
+    assert classify_intent("oque voce consegue fazer?").category == "conversation"
 
 
 def test_action_request_is_not_misclassified_as_conversation():
     assert conversational_reply("oi, edite o arquivo app.py") is None
     assert conversational_reply("implemente autenticação no projeto") is None
+    decision = classify_intent("implemente autenticação no projeto")
+    assert decision.category == "execution"
+    assert decision.requires_approval is True
 
 
-def test_ordinary_question_outside_supported_faq_uses_existing_flow():
-    assert conversational_reply("por que esse teste está falhando?") is None
+def test_general_information_question_avoids_workspace_planning():
+    decision = classify_intent("O que é uma API REST?")
+    assert decision.category == "informational"
+    assert decision.requires_workspace is False
+    assert decision.requires_approval is False
 
 
-def test_empty_and_non_text_inputs_are_ignored():
+def test_workspace_question_is_an_investigation():
+    decision = classify_intent("Por que esse teste está falhando no projeto?")
+    assert decision.category == "investigation"
+    assert decision.requires_workspace is True
+    assert decision.requires_approval is True
+
+
+def test_explicit_planning_request_has_its_own_route():
+    decision = classify_intent("Planeje a próxima evolução do KardecAgent")
+    assert decision.category == "planning"
+    assert decision.requires_approval is True
+
+
+def test_file_mutation_takes_precedence_over_question_mark():
+    decision = classify_intent("Você pode alterar o arquivo app.py?")
+    assert decision.category == "execution"
+    assert decision.requires_approval is True
+
+
+def test_ambiguous_messages_default_to_approval_gated_execution():
+    decision = classify_intent("Preciso de ajuda com isso")
+    assert decision.category == "execution"
+    assert decision.requires_approval is True
+
+
+def test_empty_and_non_text_inputs_are_conservative():
     assert conversational_reply("") is None
     assert conversational_reply(None) is None
+    assert classify_intent("").category == "execution"
+    assert classify_intent(None).requires_approval is True
