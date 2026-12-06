@@ -931,7 +931,11 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 if provider == "web":
                     results = search_web(query, limit=8)
                 elif provider == "github":
-                    results = search_github_repositories(query, limit=8)
+                    results = search_github_repositories(
+                        query, limit=8,
+                        allow_domains=agent.settings.web_allow_domains,
+                        deny_domains=agent.settings.web_deny_domains,
+                    )
                 else:
                     raise ValueError("Provedor de pesquisa desconhecido.")
                 bounded_results = [
