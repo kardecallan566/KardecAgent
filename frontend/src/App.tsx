@@ -3204,7 +3204,7 @@ function App() {
                       {icon:"💬",name:"Texto e conversação",group:"Linguagem",description:"Chat, explicações, síntese e interação com o usuário.",live:true},
                       {icon:"💻",name:"Código e engenharia",group:"Desenvolvimento",description:"Leitura e alteração de arquivos, planejamento, ferramentas e verificação pelo AgentLoop.",live:true},
                       {icon:"🧠",name:"Raciocínio e planejamento",group:"Cognitivo",description:"Cérebro persistente, decomposição de tarefas e coordenação de especialistas.",live:true},
-                      {icon:"🧩",name:"Agentes especialistas",group:"Agentes",description:"Despacho serial por perfis, contratos KIP, admissão e execução autorizada.",live:true},
+                      {icon:"🧩",name:"Agentes especialistas",group:"Agentes",description:"Base KIP, perfis, admissão e execução autorizada; integração automática ao fluxo principal ainda pendente.",live:false},
                       {icon:"🎨",name:"Geração de imagens",group:"Imagem",description:"Criação e edição de imagens por provedores especializados.",live:false},
                       {icon:"👁️",name:"Visão computacional",group:"Imagem",description:"Análise visual, leitura de imagens e compreensão multimodal.",live:false},
                       {icon:"🎙️",name:"Geração de áudio e voz",group:"Áudio",description:"Síntese de fala, vozes e geração de áudio.",live:false},
