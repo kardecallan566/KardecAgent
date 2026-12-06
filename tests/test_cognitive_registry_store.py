@@ -107,3 +107,11 @@ def test_registry_rejects_symlink_directory(tmp_path):
         pytest.skip("symlinks are unavailable on this platform")
     with pytest.raises(CognitiveRegistryStoreError, match="symlink"):
         CognitiveRegistryStore(tmp_path).save(_snapshot())
+
+
+def test_registry_rejects_oversized_file(tmp_path):
+    store = CognitiveRegistryStore(tmp_path)
+    store.path.parent.mkdir()
+    store.path.write_text(" " * (store.MAX_REGISTRY_BYTES + 1), encoding="utf-8")
+    with pytest.raises(CognitiveRegistryStoreError, match="2 MiB"):
+        store.load()
