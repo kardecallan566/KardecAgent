@@ -926,7 +926,8 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                     raise PermissionError("Ative explicitamente este aplicativo antes de pesquisar.")
                 if not isinstance(query, str) or not query.strip() or len(query) > 500:
                     raise ValueError("A pesquisa deve conter entre 1 e 500 caracteres.")
-                from .tools.web_search import obscura_available, search_github_repositories, search_web
+                from .tools.web import search_web
+                from .tools.web_search import obscura_available, search_github_repositories
                 if provider == "web":
                     results = search_web(query, limit=8)
                 elif provider == "github":
