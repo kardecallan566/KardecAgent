@@ -21,7 +21,7 @@ def test_obscura_fetch_rejects_unsafe_urls(url):
 
 def test_obscura_fetch_does_not_enable_stealth_or_private_network(monkeypatch):
     calls = {}
-    monkeypatch.setattr(web_search, "_validate_url", lambda _: None)
+    monkeypatch.setattr(web_search, "_validate_url", lambda *args, **kwargs: None)
     monkeypatch.setattr(web_search.shutil, "which", lambda _: "/usr/bin/obscura")
     def fake_run(args, **kwargs):
         calls["args"] = args
