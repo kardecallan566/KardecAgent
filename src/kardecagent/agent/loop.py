@@ -1395,8 +1395,8 @@ class AgentLoop:
                             "A bounded deterministic single-file plan was created after an empty model response.",
                             fallback_kind="single_file_operation",
                             target_path=(
-                                re.search(r"\\barquivo\\s+(.+?)\\s+conforme", fallback_plan.summary).group(1)
-                                if re.search(r"\\barquivo\\s+(.+?)\\s+conforme", fallback_plan.summary)
+                                re.search(r"\barquivo\s+(.+?)\s+conforme", fallback_plan.summary).group(1)
+                                if re.search(r"\barquivo\s+(.+?)\s+conforme", fallback_plan.summary)
                                 else None
                             ),
                             model=getattr(self.llm, "model", None),
