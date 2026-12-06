@@ -1,4 +1,7 @@
-from types import SimpleNamespace\n\nfrom kardecagent.agent.loop import AgentLoop\nfrom kardecagent.agent.cognitive.intent_router import (
+from types import SimpleNamespace
+
+from kardecagent.agent.loop import AgentLoop
+from kardecagent.agent.cognitive.intent_router import (
     classify_intent,
     conversational_reply,
 )
