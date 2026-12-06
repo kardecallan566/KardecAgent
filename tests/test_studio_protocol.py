@@ -76,7 +76,7 @@ def test_run_stdio_forwards_real_state_events_and_execution_identity(monkeypatch
     messages = [json.loads(line) for line in output.getvalue().splitlines()]
     ready = next(item for item in messages if item["type"] == "runtime.ready")
     created = next(item for item in messages if item["type"] == "task.created")
-    core_event = next(item for item in messages if item["type"] == "core.event")
+    core_event = next(item for item in messages if item["type"] == "core.event" and item.get("payload", {}).get("event_type") == "plan_created")
     terminal = next(item for item in messages if item["type"] == "task.completed")
     rejected = next(item for item in messages if item["type"] == "command.rejected")
 

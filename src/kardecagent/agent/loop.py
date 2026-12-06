@@ -1450,6 +1450,45 @@ class AgentLoop:
             return plan
         return None
 
+    def answer_informational_question(
+        self, question: str, *, conversation_history: list[dict] | None = None,
+    ) -> str:
+        """Answer a general knowledge question without indexing the workspace or exposing tools."""
+        if not isinstance(question, str) or not question.strip():
+            raise ValueError("question must be a non-empty string")
+        history = []
+        for item in (conversation_history or [])[-6:]:
+            if (
+                isinstance(item, dict)
+                and item.get("role") in {"user", "assistant"}
+                and isinstance(item.get("content"), str)
+                and item["content"].strip()
+            ):
+                history.append({
+                    "role": item["role"],
+                    "content": item["content"][-1200:],
+                })
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "Você é o assistente conversacional do KardecAgent. Responda perguntas "
+                    "gerais de forma direta, útil e no idioma do usuário. Esta rota não tem "
+                    "acesso ao workspace nem ferramentas: não afirme ter lido arquivos, "
+                    "executado comandos ou verificado fatos externos. Se a pergunta depender "
+                    "do projeto aberto, explique que ela deve ser tratada como investigação "
+                    "do workspace. Se houver incerteza, deixe isso claro."
+                ),
+            },
+            *history,
+            {"role": "user", "content": question.strip()[:8000]},
+        ]
+        response = self.llm.chat(messages)
+        answer = getattr(response, "content", response)
+        if not isinstance(answer, str) or not answer.strip():
+            raise RuntimeError("Informational response was empty.")
+        return answer.strip()
+
     def run(
         self,
         project_root: Path,
