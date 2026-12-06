@@ -20,3 +20,15 @@ The project-scoped registry is stored at `.kardecagent/cognitive-registry.json`.
 ## Runtime boundary
 
 This slice supplies durable project-scoped metadata only. It does not load a model, activate a specialist, grant app/tool permissions, or dispatch work. The next integration connects validated snapshots to Studio's registry editor and the existing admission/dispatcher path, retaining user approval and the single AgentLoop executor.
+
+
+## Studio protocol integration (M5.4.1)
+
+The active Studio Core process exposes two versioned JSONL commands:
+
+- \`cognitive.registry.get\`: loads the validated snapshot for the already-bound workspace.
+- \`cognitive.registry.save\`: validates the complete submitted snapshot, writes it atomically through \`CognitiveRegistryStore\`, then reads it back before acknowledging.
+
+Both commands require \`project_root\` to resolve to the runtime's existing workspace. A mismatched root, invalid schema, malformed registry or unsafe path is rejected. Responses use \`cognitive.registry.snapshot\`; failures use \`cognitive.registry.error\`.
+
+This is the backend protocol slice. It does not yet add the profile editor UI or connect the registry to automatic specialist selection. The registry remains declarative; the dispatcher still requires admission, fresh resource data and explicit user approval.
