@@ -5,13 +5,13 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type { RuntimeLimits, RuntimePlanStep, RuntimeSubtask } from "./types/runtime";
 import { getEditorCompletions, getLiveEditorDiagnostics, parseToolDiagnostics, type EditorCompletion, type EditorDiagnostic } from "./editor/intelligence";
 import {
-  Activity, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDot, WandSparkles, Copy,
+  Activity, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDot, WandSparkles, Copy, Github, Plug,
   Clock3, FileCode2, Files, Folder, FolderOpen, GitBranch,
   ListTodo, Plus, Search, ShieldCheck, Workflow, Save,
   Zap, GitFork, Circle, AlertCircle, Settings, Wifi, RefreshCw, X, CheckCircle, Play, FilePlus2, FolderPlus, Terminal, Send, Square, IndentIncrease
 } from "lucide-react";
 
-type NavItem = "explorer" | "projects" | "agent" | "tasks" | "approvals" | "activity" | "skills";
+type NavItem = "explorer" | "projects" | "agent" | "tasks" | "approvals" | "activity" | "skills" | "github" | "apps";
 type SkillLearningProposal = {
   proposal_id: string;
   kind: "improve_skill" | "create_skill";
@@ -36,9 +36,9 @@ type StudioSettings = {
   ollamaUrl: string; model: string; fastModel: string; modelRoutingEnabled: boolean; cognitiveBrainEnabled: boolean; cognitiveBrainModel: string; timeout: number; pythonPath: string; autoStartCore: boolean;
   editorFontSize: number; editorFontFamily: string; lineHeight: number; tabSize: number; wordWrap: boolean; showLineNumbers: boolean;
   shell: "powershell" | "cmd"; terminalFontSize: number;
-  uiTheme: "dark" | "midnight" | "light"; uiFontFamily: string; uiFontSize: number; accentColor: "violet" | "cyan" | "blue" | "green";
+  uiTheme: "dark" | "midnight" | "light"; uiFontFamily: string; uiFontSize: number; accentColor: "violet" | "cyan" | "blue" | "green";\n  confirmBeforeTaskRemoval: boolean;
 };
-type SettingsSection = "core" | "intelligence" | "apps" | "editor" | "appearance" | "terminal" | "memory" | "diagnostics";
+type SettingsSection = "core" | "intelligence" | "apps" | "editor" | "appearance" | "terminal" | "memory" | "diagnostics" | "workspace";
 type AppSearchResult = { title: string; url: string; snippet: string };
 type CoreDiagnostics = { running: boolean; pid: number | null; python_executable: string | null; launch_mode: string | null; project_root: string | null; last_exit_code: number | null };
 type TerminalDiagnostics = { running: boolean; pid: number | null; last_exit_code: number | null };
@@ -364,7 +364,7 @@ const DEFAULT_SETTINGS: StudioSettings = {
   ollamaUrl: "http://127.0.0.1:11434", model: "qwen3.5:4b", fastModel: "", modelRoutingEnabled: false, cognitiveBrainEnabled: false, cognitiveBrainModel: "", timeout: 180, pythonPath: "", autoStartCore: true,
   editorFontSize: 13, editorFontFamily: "Shantell Sans", lineHeight: 1.6, tabSize: 2, wordWrap: false, showLineNumbers: true,
   shell: "powershell", terminalFontSize: 12,
-  uiTheme: "dark", uiFontFamily: "Shantell Sans", uiFontSize: 13, accentColor: "violet"
+  uiTheme: "dark", uiFontFamily: "Shantell Sans", uiFontSize: 13, accentColor: "violet", confirmBeforeTaskRemoval: true
 };
 type ProjectEntry = { name: string; path: string; is_dir: boolean };
 type RecentProject = { path: string; name: string; lastOpenedAt: string };
@@ -2554,6 +2554,7 @@ function App() {
     if (!projectRoot || runtimeStatus !== "online" || pendingTaskDeleteCommands.current.has(task.id) || ["Em execução", "Validando", "Retomando", "Recebida", "Aguardando aprovação", "Decisão enviada"].includes(
       runtimeTasks.find(item => item.executionId === task.executionId)?.status || ""
     )) return;
+    if (settings.confirmBeforeTaskRemoval && !window.confirm("Remover esta tarefa do histórico do KardecAgent? Os arquivos do projeto não serão apagados.")) return;
     const commandId = crypto.randomUUID();
     pendingTaskDeleteCommands.current.set(task.id, commandId);
     setDeletingTaskIds(items => items.includes(task.id) ? items : [...items, task.id]);
@@ -2618,13 +2619,16 @@ function App() {
           <button className={activeNav === "tasks" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("tasks")} title="Tarefas"><Workflow /></button>
           <button className={activeNav === "approvals" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("approvals")} title="Aprovações"><ShieldCheck /></button>
           <button className={activeNav === "skills" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("skills")} title="Skills"><WandSparkles /></button>
+          <div className="rail-section-divider" />
+          <button className={activeNav === "github" ? "rail-button selected" : "rail-button"} onClick={() => { setActiveNav("github"); setAppsProvider("github"); }} title="GitHub"><Github /></button>
+          <button className={activeNav === "apps" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("apps")} title="Aplicativos"><Plug /></button>
           <div className="rail-spacer" />
           <button className={activeNav === "activity" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("activity")} title="Atividade"><Activity /></button>
           <button className="rail-button" title="Configurações" onClick={() => setSettingsOpen(true)}><Settings /></button>
         </nav>
 
         {!leftPaneCollapsed && <aside className="sidebar">
-          <div className="sidebar-heading"><span>{activeNav === "explorer" ? "EXPLORER" : activeNav.toUpperCase()}</span>{activeNav === "explorer" && projectRoot ? <div className="sidebar-actions"><button className="icon-button" title="Novo arquivo" onClick={() => void createProjectItem("file")}><FilePlus2 size={14}/></button><button className="icon-button" title="Nova pasta" onClick={() => void createProjectItem("directory")}><FolderPlus size={14}/></button></div> : <button className="icon-button" title="Nova ação"><Plus size={15}/></button>}</div>
+          <div className="sidebar-heading"><span>{activeNav === "explorer" ? "EXPLORER" : activeNav === "github" ? "GITHUB" : activeNav === "apps" ? "APLICATIVOS" : activeNav.toUpperCase()}</span>{activeNav === "explorer" && projectRoot ? <div className="sidebar-actions"><button className="icon-button" title="Novo arquivo" onClick={() => void createProjectItem("file")}><FilePlus2 size={14}/></button><button className="icon-button" title="Nova pasta" onClick={() => void createProjectItem("directory")}><FolderPlus size={14}/></button></div> : (activeNav === "github" || activeNav === "apps") ? <button className="icon-button" title="Configurar aplicativos" onClick={() => { setSettingsSection("apps"); setSettingsOpen(true); }}><Settings size={14}/></button> : <button className="icon-button" title="Nova ação"><Plus size={15}/></button>}</div>
           {activeNav === "explorer" ? (
             <>
               <div className="project-heading"><ChevronDown size={14}/><Folder size={15} className="folder-icon"/> {projectRoot ? projectRoot.replaceAll("\\\\", "/").split("/").filter(Boolean).pop() : "KARDECAGENT"}</div>
@@ -2647,6 +2651,29 @@ function App() {
               <button className="project-sidebar-action" onClick={() => void createNewProject()}><FolderPlus size={14}/> Criar projeto</button>
               <div className="project-sidebar-heading">Recentes · {recentProjects.length}/10</div>
               {recentProjects.length ? recentProjects.map(project => <button key={project.path} className={projectRoot === project.path ? "project-recent-item selected" : "project-recent-item"} onClick={() => void activateProject(project.path)}><Folder size={14}/><span><strong>{project.name}</strong><small>{project.path}</small></span></button>) : <div className="empty-state"><FolderOpen/><strong>Nenhum projeto recente</strong><small>Abra ou crie um projeto para começar.</small></div>}
+            </div>
+          ) : activeNav === "github" ? (
+            <div className="integration-sidebar">
+              <div className="integration-intro"><Github size={24}/><strong>GitHub</strong><p>Pesquise repositórios e projetos públicos sem sair do Studio.</p></div>
+              <div className="integration-status-row"><span>Pesquisa pública</span><strong className="integration-status-ready">Disponível</strong></div>
+              <label className="integration-search-label">Pesquisar no GitHub
+                <input value={appsSearchQuery} maxLength={500} onChange={event => setAppsSearchQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") void searchApps(); }} placeholder="Repositórios, bibliotecas, issues..."/>
+              </label>
+              <label className="settings-toggle integration-permission"><input type="checkbox" checked={appsProvider === "github" && appsSearchEnabled} onChange={event => { setAppsProvider("github"); void updateAppPermission("github", "search", event.target.checked); }}/> Autorizar pesquisa nesta sessão</label>
+              <button className="integration-primary" disabled={!appsSearchEnabled || !appsSearchQuery.trim() || appsSearchLoading || runtimeStatus !== "online" || runtimeBusy} onClick={() => { setAppsProvider("github"); void searchApps(); }}>{appsSearchLoading ? "Pesquisando..." : "Pesquisar no GitHub"}</button>
+              {appsSearchError && <div className="integration-error" role="alert">{appsSearchError}</div>}
+              {appsSearchResults.map((result,index) => <article className="integration-result" key={result.url+index}><strong>{result.title}</strong><p>{result.snippet || result.url}</p><a href={result.url} target="_blank" rel="noreferrer">Abrir resultado ↗</a></article>)}
+              <div className="integration-note">Acesso autenticado, repositórios privados, Issues e Pull Requests ainda não estão habilitados. Nenhuma credencial é solicitada nesta integração.</div>
+              <button className="project-sidebar-action" onClick={() => { setSettingsSection("apps"); setSettingsOpen(true); }}>Gerenciar permissões e conectores</button>
+            </div>
+          ) : activeNav === "apps" ? (
+            <div className="integration-sidebar">
+              <div className="integration-intro"><Plug size={24}/><strong>Central de aplicativos</strong><p>Serviços que o KardecAgent pode utilizar, com permissões explícitas e estado de disponibilidade.</p></div>
+              <div className="integration-card"><div><strong>Internet</strong><span className="integration-status-ready">Pesquisa disponível</span></div><p>Busca pública e leitura de páginas com autorização por capacidade.</p><button onClick={() => { setAppsProvider("web"); setSettingsSection("apps"); setSettingsOpen(true); }}>Configurar Internet</button></div>
+              <div className="integration-card"><div><strong>GitHub</strong><span className="integration-status-ready">Pesquisa pública</span></div><p>Consulta de repositórios públicos. Operações autenticadas ainda em desenvolvimento.</p><button onClick={() => { setAppsProvider("github"); setSettingsSection("apps"); setSettingsOpen(true); }}>Configurar GitHub</button></div>
+              <div className="integration-card"><div><strong>Obscura</strong><span className={obscuraAvailable ? "integration-status-ready" : "integration-status-pending"}>{obscuraAvailable ? "Instalado" : "Não detectado"}</span></div><p>Leitura de páginas em navegador headless, quando instalado e autorizado.</p><button onClick={() => { setSettingsSection("apps"); setSettingsOpen(true); }}>Configurar Obscura</button></div>
+              <div className="integration-card integration-planned"><div><strong>Google Drive · Slack · Discord · Notion · Jira</strong><span>Roadmap</span></div><p>Conectores futuros permanecem indisponíveis até implementação e validação.</p></div>
+              <button className="project-sidebar-action" onClick={() => { setSettingsSection("apps"); setSettingsOpen(true); }}>Abrir central de permissões</button>
             </div>
           ) : activeNav === "tasks" ? (
             <div className="task-sidebar">{runtimeTasks.length ? runtimeTasks.slice().reverse().map(task => { const removable = !["Em execução", "Validando", "Retomando", "Recebida", "Aguardando aprovação", "Decisão enviada"].includes(task.status); return <div className="task-mini" key={task.executionId}><CircleDot className={task.status === "Em execução" || task.status === "Validando" || task.status === "Retomando" ? "active" : task.status === "Concluída" || task.status === "Verificada" ? "done" : task.status === "Falhou" || task.status === "Recuperável" ? "failed" : "queued"}/><div className="task-mini-content"><strong>{task.title}</strong><small>{task.id.slice(0, 8)} · {task.status}</small>{task.recoverable && <button className="task-resume-button" disabled={runtimeBusy || runtimeStatus !== "online"} onClick={() => resumeTask(task)}><GitBranch size={12}/> Retomar tarefa</button>}</div>{removable && <button className="task-remove-button" disabled={deletingTaskIds.includes(task.id)} title={deletingTaskIds.includes(task.id) ? "Aguardando confirmação do Core" : "Remover do histórico (não apaga arquivos)"} aria-label={"Remover tarefa " + task.title + " do histórico"} onClick={() => void removeTask(task)}>{deletingTaskIds.includes(task.id) ? <RefreshCw size={13} className="spin"/> : <X size={13}/>}</button>}</div>; }) : <div className="empty-state"><ListTodo/><strong>Nenhuma tarefa recebida</strong><small>Envie uma instrução ao gestor na área Agent.</small></div>}</div>
@@ -3223,6 +3250,7 @@ function App() {
               <button className={settingsSection === "terminal" ? "active" : ""} onClick={() => setSettingsSection("terminal")}><Terminal size={15}/> Terminal</button>
               <button className={settingsSection === "memory" ? "active" : ""} onClick={() => { setSettingsSection("memory"); void loadMemory(); }}><Bot size={15}/> Memória do agente</button>
               <button className={settingsSection === "diagnostics" ? "active" : ""} onClick={() => { setSettingsSection("diagnostics"); void refreshCoreDiagnostics(); }}><Activity size={15}/> Diagnóstico</button>
+              <button className={settingsSection === "workspace" ? "active" : ""} onClick={() => setSettingsSection("workspace")}><Folder size={15}/> Workspace e segurança</button>
             </nav>
             <div className="settings-page">
               {settingsSection === "core" && <>
@@ -3449,6 +3477,21 @@ function App() {
                     <div className="diagnostic-row"><span>{item.scope === "project" ? "Este projeto" : "Preferência geral"} · {item.category}</span><button className="settings-secondary" disabled={memoryLoading || runtimeBusy} onClick={() => void forgetMemory(item.id)}>Esquecer</button></div>
                     <p>{item.content}</p>
                   </article>)}
+                </div>
+              </>}
+              {settingsSection === "workspace" && <>
+                <div className="settings-page-heading"><strong>Workspace e segurança</strong><p>Defina como o Studio confirma ações que alteram o histórico e organiza seu ambiente.</p></div>
+                <div className="settings-section">
+                  <div className="settings-section-title"><ShieldCheck size={16}/><strong>Confirmações</strong></div>
+                  <label className="settings-toggle"><input type="checkbox" checked={settings.confirmBeforeTaskRemoval} onChange={event => setSettings(current => ({...current, confirmBeforeTaskRemoval: event.target.checked}))}/> Confirmar antes de remover tarefas do histórico</label>
+                  <p className="settings-help">Quando ativada, o Studio pede confirmação antes de remover uma tarefa concluída ou falha do histórico. Isso não apaga arquivos do projeto.</p>
+                </div>
+                <div className="settings-section">
+                  <div className="settings-section-title"><Folder size={16}/><strong>Workspace atual</strong></div>
+                  <div className="diagnostic-row"><span>Projeto ativo</span><strong>{projectRoot || "Nenhum projeto aberto"}</strong></div>
+                  <div className="diagnostic-row"><span>Arquivos listados</span><strong>{projectEntries.length}</strong></div>
+                  <div className="diagnostic-row"><span>Abas abertas</span><strong>{openTabs.length}</strong></div>
+                  <p className="settings-help">As permissões dos conectores são temporárias por sessão e precisam ser concedidas explicitamente. Ações externas continuam sujeitas às aprovações do Core.</p>
                 </div>
               </>}
               {settingsSection === "diagnostics" && <>
