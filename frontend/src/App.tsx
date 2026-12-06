@@ -483,6 +483,11 @@ function App() {
   const [memoryLoading, setMemoryLoading] = useState(false);
   const [memoryLoaded, setMemoryLoaded] = useState(false);
   const [memoryError, setMemoryError] = useState<string | null>(null);
+  const [cognitiveRegistryDraft, setCognitiveRegistryDraft] = useState("");
+  const [cognitiveRegistryLoading, setCognitiveRegistryLoading] = useState(false);
+  const [cognitiveRegistrySaving, setCognitiveRegistrySaving] = useState(false);
+  const [cognitiveRegistryError, setCognitiveRegistryError] = useState<string | null>(null);
+  const [cognitiveRegistryNotice, setCognitiveRegistryNotice] = useState<string | null>(null);
   const [ollamaTest, setOllamaTest] = useState<{ ok: boolean; message: string; version?: string; models?: string[]; fastModel?: string | null; routingEnabled?: boolean } | null>(null);
   const [ollamaTesting, setOllamaTesting] = useState(false);
   const [terminalReady, setTerminalReady] = useState(false);
@@ -547,6 +552,7 @@ function App() {
   const [collapsedChatDates, setCollapsedChatDates] = useState<Record<string, boolean>>({});
   const pendingInstructionCommandId = useRef<string | null>(null);
   const memoryCommandId = useRef<string | null>(null);
+  const cognitiveRegistryCommandId = useRef<string | null>(null);
   const memoryRequestTimer = useRef<ReturnType<typeof window.setTimeout> | null>(null);
   const pendingTaskDeleteCommands = useRef(new Map<string, string>());
   const [skillItems, setSkillItems] = useState<Array<{ id: string; name: string; description: string; version: string; tags: string[]; dependencies: string[]; requires_approval: boolean; source?: "builtin" | "project"; editable?: boolean }>>([]);
@@ -1182,6 +1188,26 @@ function App() {
         const acceptedId = pendingInstructionCommandId.current;
         pendingInstructionCommandId.current = null;
         setChatMessages(items => items.map(item => item.commandId === acceptedId ? { ...item, status: "sent" } : item));
+      } else if (message.type === "cognitive.registry.snapshot") {
+        if (!message.command_id || message.command_id !== cognitiveRegistryCommandId.current) return;
+        cognitiveRegistryCommandId.current = null;
+        setCognitiveRegistryLoading(false);
+        setCognitiveRegistrySaving(false);
+        const snapshot = message.payload?.snapshot;
+        if (!snapshot || typeof snapshot !== "object") {
+          setCognitiveRegistryError("O Core retornou um registro cognitivo inválido.");
+          return;
+        }
+        setCognitiveRegistryDraft(JSON.stringify(snapshot, null, 2));
+        setCognitiveRegistryError(null);
+        setCognitiveRegistryNotice("Registros do projeto carregados e validados pelo Core.");
+      } else if (message.type === "cognitive.registry.error") {
+        if (message.command_id && message.command_id !== cognitiveRegistryCommandId.current) return;
+        cognitiveRegistryCommandId.current = null;
+        setCognitiveRegistryLoading(false);
+        setCognitiveRegistrySaving(false);
+        setCognitiveRegistryError(message.payload?.message || "Não foi possível acessar os registros cognitivos.");
+        setCognitiveRegistryNotice(null);
       } else if (message.type === "memory.snapshot" || message.type === "memory.updated") {
         if (!finishMemoryRequest(message.command_id)) return;
         setMemoryItems(Array.isArray(message.payload?.items) ? message.payload.items : []);
@@ -2285,6 +2311,61 @@ function App() {
     return true;
   }
 
+  async function loadCognitiveRegistry() {
+    if (!projectRoot || runtimeStatus !== "online" || runtimeBusy) {
+      setCognitiveRegistryError("Abra um projeto e aguarde o Core ficar ocioso para consultar os registros.");
+      return;
+    }
+    const commandId = "cognitive-registry-" + crypto.randomUUID();
+    cognitiveRegistryCommandId.current = commandId;
+    setCognitiveRegistryLoading(true);
+    setCognitiveRegistryError(null);
+    setCognitiveRegistryNotice(null);
+    try {
+      await invoke("send_runtime_command", {
+        message: {
+          type: "cognitive.registry.get", schema_version: 1, command_id: commandId,
+          payload: { project_root: projectRoot }
+        }
+      });
+    } catch (error) {
+      cognitiveRegistryCommandId.current = null;
+      setCognitiveRegistryLoading(false);
+      setCognitiveRegistryError(String(error));
+    }
+  }
+
+  async function saveCognitiveRegistry() {
+    if (!projectRoot || runtimeStatus !== "online" || runtimeBusy) {
+      setCognitiveRegistryError("Abra um projeto e aguarde o Core ficar ocioso para salvar os registros.");
+      return;
+    }
+    let snapshot: unknown;
+    try {
+      snapshot = JSON.parse(cognitiveRegistryDraft);
+    } catch (error) {
+      setCognitiveRegistryError("JSON inválido: " + String(error));
+      return;
+    }
+    const commandId = "cognitive-registry-" + crypto.randomUUID();
+    cognitiveRegistryCommandId.current = commandId;
+    setCognitiveRegistrySaving(true);
+    setCognitiveRegistryError(null);
+    setCognitiveRegistryNotice(null);
+    try {
+      await invoke("send_runtime_command", {
+        message: {
+          type: "cognitive.registry.save", schema_version: 1, command_id: commandId,
+          payload: { project_root: projectRoot, snapshot }
+        }
+      });
+    } catch (error) {
+      cognitiveRegistryCommandId.current = null;
+      setCognitiveRegistrySaving(false);
+      setCognitiveRegistryError(String(error));
+    }
+  }
+
   async function loadMemory() {
     if (!projectRoot || runtimeStatus !== "online" || runtimeBusy) {
       setMemoryError("Conecte o Core e aguarde ocioso para consultar a memória.");
@@ -3026,6 +3107,27 @@ function App() {
                   </label>
                   <p className="settings-help">O modelo escolhido permanece dedicado ao raciocínio e à coordenação. Deixe em branco para reutilizar o modelo principal. A ativação é opcional e pode ser ligada após confirmar que o modelo está instalado.</p>
                   {settings.cognitiveBrainEnabled && <div className="ollama-test-result"><CheckCircle2 size={15}/><div><strong>Configuração preparada</strong><p>As opções serão aplicadas ao iniciar novamente o Core. O cérebro não altera o modelo autorizado para executar tarefas.</p></div></div>}
+                </div>
+                <div className="settings-section">
+                  <div className="settings-section-title"><Workflow size={16}/><strong>Registros cognitivos do projeto</strong></div>
+                  <p className="settings-help">Consulte e edite os perfis persistentes de modelos e especialistas deste projeto. O Core valida o contrato antes de gravar; cadastrar um perfil não carrega modelos, ativa especialistas ou concede permissões.</p>
+                  <div className="settings-actions">
+                    <button className="settings-secondary" disabled={cognitiveRegistryLoading || cognitiveRegistrySaving || runtimeStatus !== "online" || runtimeBusy} onClick={() => void loadCognitiveRegistry()}>{cognitiveRegistryLoading ? "Carregando..." : "Carregar registros"}</button>
+                    <button className="settings-primary" disabled={!cognitiveRegistryDraft.trim() || cognitiveRegistryLoading || cognitiveRegistrySaving || runtimeStatus !== "online" || runtimeBusy} onClick={() => void saveCognitiveRegistry()}>{cognitiveRegistrySaving ? "Validando e salvando..." : "Validar e salvar"}</button>
+                  </div>
+                  <label>Snapshot JSON
+                    <textarea
+                      value={cognitiveRegistryDraft}
+                      onChange={event => { setCognitiveRegistryDraft(event.target.value); setCognitiveRegistryNotice(null); }}
+                      spellCheck={false}
+                      rows={18}
+                      placeholder={'Clique em “Carregar registros” para obter o snapshot do projeto.'}
+                      style={{ width: "100%", minHeight: 300, resize: "vertical", fontFamily: "ui-monospace, SFMono-Regular, Consolas, monospace", fontSize: 12, lineHeight: 1.5 }}
+                    />
+                  </label>
+                  {cognitiveRegistryError && <p className="settings-error" role="alert">{cognitiveRegistryError}</p>}
+                  {cognitiveRegistryNotice && <p className="settings-help" role="status">{cognitiveRegistryNotice}</p>}
+                  <p className="settings-help">Os identificadores de perfis devem ser únicos. Especialistas que referenciam um modelo precisam usar um <code>profile_id</code> existente. Requisitos de RAM, VRAM e CPU desconhecidos devem permanecer como <code>null</code>, nunca como zero.</p>
                 </div>
                 <div className="settings-section">
                   <div className="settings-section-title"><Workflow size={16}/><strong>Próximas inteligências</strong></div>
