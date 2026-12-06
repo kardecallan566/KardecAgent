@@ -3097,6 +3097,7 @@ function App() {
                 <div className="settings-section">
                   <div className="settings-section-title"><Bot size={16}/><strong>Cérebro cognitivo persistente</strong></div>
                   <label className="settings-toggle"><input type="checkbox" checked={settings.cognitiveBrainEnabled} onChange={event => setSettings(current => ({ ...current, cognitiveBrainEnabled: event.target.checked }))}/> Ativar cérebro cognitivo</label>
+                  <p className="settings-help"><code>KARDECAGENT_COGNITIVE_BRAIN_ENABLED={settings.cognitiveBrainEnabled ? "true" : "false"}</code></p>
                   <p className="settings-help">O cérebro recebe contexto compacto para selecionar estratégias. Ele não executa ferramentas, não concede permissões e não substitui o executor principal. Requer Ollama e um modelo instalado.</p>
                   <label>Modelo do cérebro
                     <select value={settings.cognitiveBrainModel} onChange={event => setSettings(current => ({ ...current, cognitiveBrainModel: event.target.value }))}>
@@ -3105,6 +3106,7 @@ function App() {
                       {(ollamaTest?.models || []).map(model => <option key={model} value={model}>{model}</option>)}
                     </select>
                   </label>
+                  <p className="settings-help"><code>KARDECAGENT_COGNITIVE_BRAIN_MODEL={settings.cognitiveBrainModel.trim() || "(vazio: usa o modelo principal)"}</code></p>
                   <p className="settings-help">O modelo escolhido permanece dedicado ao raciocínio e à coordenação. Deixe em branco para reutilizar o modelo principal. A ativação é opcional e pode ser ligada após confirmar que o modelo está instalado.</p>
                   {settings.cognitiveBrainEnabled && <div className="ollama-test-result"><CheckCircle2 size={15}/><div><strong>Configuração preparada</strong><p>As opções serão aplicadas ao iniciar novamente o Core. O cérebro não altera o modelo autorizado para executar tarefas.</p></div></div>}
                 </div>
