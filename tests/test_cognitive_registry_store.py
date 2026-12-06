@@ -56,7 +56,17 @@ def test_registry_round_trips_atomically(tmp_path):
     store = CognitiveRegistryStore(tmp_path)
     path = store.save(_snapshot())
     assert path == tmp_path / ".kardecagent" / "cognitive-registry.json"
-    loaded = store.load()\n    expected = _snapshot()\n    assert [item.profile_id for item in loaded.models.profiles] == [item.profile_id for item in expected.models.profiles]\n    assert [item.model_id for item in loaded.models.profiles] == [item.model_id for item in expected.models.profiles]\n    assert [item.specialist_id for item in loaded.specialists.specialists] == [item.specialist_id for item in expected.specialists.specialists]
+    loaded = store.load()
+    expected = _snapshot()
+    assert [item.profile_id for item in loaded.models.profiles] == [
+        item.profile_id for item in expected.models.profiles
+    ]
+    assert [item.model_id for item in loaded.models.profiles] == [
+        item.model_id for item in expected.models.profiles
+    ]
+    assert [item.specialist_id for item in loaded.specialists.specialists] == [
+        item.specialist_id for item in expected.specialists.specialists
+    ]
     assert not list(path.parent.glob("*.tmp"))
 
 
