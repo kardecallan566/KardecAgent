@@ -1159,3 +1159,70 @@ body { min-width:900px; }
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+
+/* Activity console refresh: structured decision traces and frictionless copying. */
+.activity-log-console {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid var(--border-color, rgba(148, 163, 184, .16));
+  border-radius: 16px;
+  background: linear-gradient(145deg, rgba(30, 41, 59, .34), rgba(15, 23, 42, .18));
+}
+.activity-console-heading, .activity-log-card-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.activity-console-heading h3 { margin: 5px 0 4px; font-size: 18px; letter-spacing: -.025em; }
+.activity-console-heading p { margin: 0; color: var(--text-muted, #94a3b8); font-size: 12px; line-height: 1.55; }
+.activity-copy-all, .activity-copy-button, .activity-copy-details {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  border: 1px solid var(--border-color, rgba(148,163,184,.2)); border-radius: 9px;
+  background: rgba(99,102,241,.10); color: var(--text-primary, inherit);
+  padding: 8px 11px; font-size: 11px; font-weight: 650; cursor: pointer;
+  transition: background .16s ease, border-color .16s ease, transform .16s ease;
+}
+.activity-copy-all:hover, .activity-copy-button:hover, .activity-copy-details:hover {
+  background: rgba(99,102,241,.2); border-color: rgba(129,140,248,.55);
+}
+.activity-copy-all:active, .activity-copy-button:active { transform: translateY(1px); }
+.activity-copy-all:disabled { opacity: .4; cursor: not-allowed; }
+.activity-log-toolbar { display: flex; flex-direction: column; gap: 10px; }
+.activity-log-toolbar .event-search { width: 100%; box-sizing: border-box; }
+.activity-log-card {
+  position: relative; margin: 0 0 10px; padding: 14px 15px 14px 22px;
+  border: 1px solid var(--border-color, rgba(148,163,184,.14)); border-radius: 13px;
+  background: rgba(15,23,42,.22); transition: border-color .16s ease, background .16s ease;
+}
+.activity-log-card:hover { border-color: rgba(129,140,248,.38); background: rgba(30,41,59,.34); }
+.activity-log-card.has-decision-trace { border-left: 3px solid #818cf8; padding-left: 19px; }
+.activity-log-card-heading > div { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.activity-log-card-heading strong { font-size: 13px; line-height: 1.45; }
+.activity-log-card-heading time { color: var(--text-muted, #94a3b8); font-size: 10px; }
+.activity-copy-button { flex: 0 0 auto; padding: 6px 9px; background: transparent; }
+.activity-event-type { display: inline-block; margin-top: 7px; color: #a5b4fc; font-size: 10px; text-transform: uppercase; letter-spacing: .07em; }
+.activity-decision-trace {
+  margin-top: 12px; padding: 12px 13px; border-radius: 10px;
+  background: rgba(99,102,241,.075); border: 1px solid rgba(129,140,248,.18);
+}
+.activity-decision-label { display: flex; align-items: center; gap: 7px; margin-bottom: 10px; color: #c7d2fe; font-size: 11px; font-weight: 700; }
+.activity-decision-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 9px; }
+.activity-decision-grid > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.activity-decision-grid span { color: var(--text-muted, #94a3b8); font-size: 9px; letter-spacing: .07em; }
+.activity-decision-grid strong { overflow-wrap: anywhere; font-size: 11px; font-weight: 650; }
+.activity-decision-trace p { margin: 10px 0 0; color: var(--text-secondary, #cbd5e1); font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
+.activity-decision-trace ul { margin: 8px 0 0; padding-left: 18px; color: var(--text-muted, #a8b3c7); font-size: 10px; line-height: 1.6; }
+.activity-copy-details { margin-top: 8px; padding: 5px 8px; background: transparent; }
+.activity-log-card .process-event-details { margin-top: 10px; }
+@media (max-width: 680px) {
+  .activity-log-console { padding: 13px; }
+  .activity-console-heading { flex-direction: column; }
+  .activity-copy-all { width: 100%; }
+  .activity-log-card-heading { gap: 8px; }
+  .activity-copy-button { font-size: 0; padding: 7px; }
+  .activity-copy-button svg { width: 14px; height: 14px; }
+}
