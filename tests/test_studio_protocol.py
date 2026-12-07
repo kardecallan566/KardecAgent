@@ -1255,3 +1255,48 @@ def test_studio_reports_pending_transaction_recovery_conflicts(monkeypatch, tmp_
     }]
     assert target.read_bytes() == b"# external user edit\n"
     assert journal._journal_path(transaction_id).is_file()
+
+
+def test_run_stdio_forwards_specialist_dispatch_approval(monkeypatch, tmp_path):
+    from kardecagent.agent.loop import SpecialistDispatchApprovalRequest
+
+    command = {
+        "type": "task.submit",
+        "schema_version": 1,
+        "command_id": "specialist-approval-task",
+        "payload": {"instruction": "update app.py", "project_root": str(tmp_path)},
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    captured_kinds = []
+
+    def fake_approval(task_id, execution_id, request, *, kind):
+        captured_kinds.append((kind, request.format_for_review()))
+        return True
+
+    monkeypatch.setattr(studio_protocol, "_approval", fake_approval)
+
+    class FakeAgent:
+        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0)
+
+        def run(self, root, instruction, *, specialist_approval_callback=None, **kwargs):
+            assert callable(specialist_approval_callback)
+            approved = specialist_approval_callback(
+                SpecialistDispatchApprovalRequest(
+                    specialist_id="coding-specialist",
+                    display_name="Coding Specialist",
+                    role="developer",
+                    model_id="coder:7b",
+                    objective="Update app.py",
+                    allowed_paths=("app.py",),
+                )
+            )
+            assert approved is True
+            return SimpleNamespace(status=TaskStatus.COMPLETED, events=[])
+
+    assert studio_protocol.run_stdio(Path(tmp_path), FakeAgent()) == 0
+    assert len(captured_kinds) == 1
+    assert captured_kinds[0][0] == "specialist_dispatch"
+    assert "coding-specialist" in captured_kinds[0][1]

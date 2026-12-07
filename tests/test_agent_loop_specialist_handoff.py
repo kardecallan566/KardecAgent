@@ -108,3 +108,38 @@ def test_agent_loop_adapter_rejects_cross_task_or_workspace_handoffs():
         loop.execute_specialist_handoff(
             Path("/tmp/other"), parent_plan(), parent, handoff(),
         )
+
+
+def test_agent_loop_adapter_maps_step_numbers_and_structured_criteria_evidence():
+    loop = AgentLoop.__new__(AgentLoop)
+    loop.settings = SimpleNamespace(max_iterations=20)
+
+    def execute_approved_plan(root, task, plan, state, **kwargs):
+        state.record("plan_step_completed", "Step 2 finished", step=2, evidence="Implemented")
+        state.transition(TaskStatus.VERIFYING, reason="Verify")
+        state.transition(TaskStatus.VERIFIED, reason="Verified")
+        state.transition(TaskStatus.COMPLETED, reason="Done")
+        state.record(
+            "completed",
+            "Completed with structured evidence.",
+            criteria_evidence=[{"criterion": "API behavior matches contract", "evidence": "Tests passed"}],
+        )
+        return state
+
+    loop.execute_approved_plan = execute_approved_plan
+    parent = active_parent_state()
+    result = loop.execute_specialist_handoff(
+        Path("/tmp/project"),
+        parent_plan(),
+        parent,
+        handoff(),
+    )
+
+    assert result.status == "completed"
+    assert result.evidence == ("Tests passed",)
+    forwarded_step = next(e for e in parent.events if e.event_type == "plan_step_completed")
+    assert forwarded_step.data["step"] == 3
+    finished = next(e for e in parent.events if e.event_type == "specialist_subtask_finished")
+    assert finished.data["criteria_evidence"] == [
+        {"criterion": "API behavior matches contract", "evidence": "Tests passed"}
+    ]

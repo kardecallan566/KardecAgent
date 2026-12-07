@@ -804,9 +804,9 @@ function App() {
   const [activeRuntimeSubtask, setActiveRuntimeSubtask] = useState<string | null>(null);
   const [activeRuntimeStep, setActiveRuntimeStep] = useState<number | null>(null);
   const [runtimeLimits, setRuntimeLimits] = useState<RuntimeLimits | null>(null);
-  const [pendingApproval, setPendingApproval] = useState<{ approvalId: string; kind: "plan" | "high_risk" | "model_switch"; summary: string; risk: string } | null>(null);
+  const [pendingApproval, setPendingApproval] = useState<{ approvalId: string; kind: "plan" | "high_risk" | "model_switch" | "specialist_dispatch"; summary: string; risk: string } | null>(null);
   const [approvalSubmitting, setApprovalSubmitting] = useState(false);
-  const [approvalHistory, setApprovalHistory] = useState<Array<{ approvalId: string; kind: "plan" | "high_risk" | "model_switch"; summary: string; risk: string; status: string }>>([]);
+  const [approvalHistory, setApprovalHistory] = useState<Array<{ approvalId: string; kind: "plan" | "high_risk" | "model_switch" | "specialist_dispatch"; summary: string; risk: string; status: string }>>([]);
   const seenEventIds = useRef(new Set<string>());
   const approvalCommandId = useRef<string | null>(null);
   const runtimeListenersReady = useRef<Promise<void>>(Promise.resolve());
@@ -1193,7 +1193,7 @@ function App() {
         const approval = { approvalId: message.payload.approval_id, kind: message.payload.kind, summary: message.payload.summary, risk: message.payload.risk };
         setPendingApproval(approval);
         setApprovalHistory(items => [...items.filter(item => item.approvalId !== approval.approvalId), { ...approval, status: "Pendente" }].slice(-30));
-        setRuntimeEvents(items => [...items, { id: message.event_id, type: message.type, message: approval.kind === "model_switch" ? "Troca de modelo aguardando sua aprovação." : "Plano aguardando sua aprovação.", taskId: message.task_id, executionId: message.execution_id }].slice(-250));
+        setRuntimeEvents(items => [...items, { id: message.event_id, type: message.type, message: approval.kind === "model_switch" ? "Troca de modelo aguardando sua aprovação." : approval.kind === "specialist_dispatch" ? "Despacho de especialista aguardando sua aprovação." : "Plano aguardando sua aprovação.", taskId: message.task_id, executionId: message.execution_id }].slice(-250));
       } else if (message.type === "core.event") {
         const coreType = message.payload?.event_type || "core.event";
         const eventData = message.payload?.data || {};
@@ -2758,7 +2758,7 @@ function App() {
                       </>
                     : <p>Nenhuma transação interrompida ou conflito de recuperação foi encontrado neste workspace.</p>}
             </section>
-            {pendingApproval ? <div className="approval-sidebar-card"><ShieldCheck/><strong>Aprovação pendente</strong><small>{pendingApproval.kind === "high_risk" ? "Confirmação adicional de alto risco" : pendingApproval.kind === "model_switch" ? "Troca de modelo aguardando sua decisão" : "Plano aguardando sua decisão"}</small><span>Risco: {pendingApproval.risk}</span></div> : null}{approvalHistory.length ? <div className="approval-history"><strong>Histórico de aprovações</strong>{approvalHistory.slice().reverse().map(item => <article key={item.approvalId}><span>{item.kind === "high_risk" ? "Alto risco" : item.kind === "model_switch" ? "Troca de modelo" : "Plano"}</span><small>{item.status} · risco {item.risk}</small><p>{item.summary}</p></article>)}</div> : !pendingApproval ? <div className="empty-state"><ShieldCheck/><strong>Nenhuma aprovação registrada</strong><small>Solicitações do gestor aparecerão aqui.</small></div> : null}</>) :
+            {pendingApproval ? <div className="approval-sidebar-card"><ShieldCheck/><strong>Aprovação pendente</strong><small>{pendingApproval.kind === "high_risk" ? "Confirmação adicional de alto risco" : pendingApproval.kind === "model_switch" ? "Troca de modelo aguardando sua decisão" : pendingApproval.kind === "specialist_dispatch" ? "Especialista aguardando sua decisão" : "Plano aguardando sua decisão"}</small><span>Risco: {pendingApproval.risk}</span></div> : null}{approvalHistory.length ? <div className="approval-history"><strong>Histórico de aprovações</strong>{approvalHistory.slice().reverse().map(item => <article key={item.approvalId}><span>{item.kind === "high_risk" ? "Alto risco" : item.kind === "model_switch" ? "Troca de modelo" : item.kind === "specialist_dispatch" ? "Especialista" : "Plano"}</span><small>{item.status} · risco {item.risk}</small><p>{item.summary}</p></article>)}</div> : !pendingApproval ? <div className="empty-state"><ShieldCheck/><strong>Nenhuma aprovação registrada</strong><small>Solicitações do gestor aparecerão aqui.</small></div> : null}</>) :
           <div className="empty-state"><Bot/><strong>Agent Workspace</strong><small>Conecte o core para iniciar tarefas.</small></div>}
         </aside>}
 
@@ -3282,10 +3282,10 @@ function App() {
               })()}
             </div>}
             {pendingApproval ? <div className="approval-prompt">
-              <div className="approval-prompt-head"><ShieldCheck size={18}/><strong>{pendingApproval.kind === "high_risk" ? "Aprovação adicional de alto risco" : pendingApproval.kind === "model_switch" ? "Autorizar troca de modelo" : "Aprovar plano de execução"}</strong></div>
+              <div className="approval-prompt-head"><ShieldCheck size={18}/><strong>{pendingApproval.kind === "high_risk" ? "Aprovação adicional de alto risco" : pendingApproval.kind === "model_switch" ? "Autorizar troca de modelo" : pendingApproval.kind === "specialist_dispatch" ? "Autorizar despacho de especialista" : "Aprovar plano de execução"}</strong></div>
               <span className="approval-risk">RISCO: {pendingApproval.risk.toUpperCase()}</span>
               <pre>{pendingApproval.summary}</pre>
-              <div className="approval-actions"><button onClick={() => respondToApproval("reject")} className="approval-reject" disabled={approvalSubmitting}>Rejeitar</button><button onClick={() => respondToApproval("approve")} className="approval-accept" disabled={approvalSubmitting}>{approvalSubmitting ? "Enviando..." : pendingApproval.kind === "model_switch" ? "Aprovar troca" : "Aprovar execução"}</button></div>
+              <div className="approval-actions"><button onClick={() => respondToApproval("reject")} className="approval-reject" disabled={approvalSubmitting}>Rejeitar</button><button onClick={() => respondToApproval("approve")} className="approval-accept" disabled={approvalSubmitting}>{approvalSubmitting ? "Enviando..." : pendingApproval.kind === "model_switch" ? "Aprovar troca" : pendingApproval.kind === "specialist_dispatch" ? "Aprovar especialista" : "Aprovar execução"}</button></div>
             </div> : chatMessages.length === 0 ? <div className="agent-empty"><div className="agent-orb"><Bot size={24}/></div><strong>Pronto para trabalhar</strong><p>Abra um projeto e descreva o que deseja construir. O KardecAgent planeja, executa e valida com você no controle.</p></div> : null}
             <div className="agent-composer">
               <label htmlFor="manager-instruction">Instrução para o gestor</label>
@@ -3411,7 +3411,7 @@ function App() {
                       {icon:"💬",name:"Texto e conversação",group:"Linguagem",description:"Chat, explicações, síntese e interação com o usuário.",live:true},
                       {icon:"💻",name:"Código e engenharia",group:"Desenvolvimento",description:"Leitura e alteração de arquivos, planejamento, ferramentas e verificação pelo AgentLoop.",live:true},
                       {icon:"🧠",name:"Raciocínio e planejamento",group:"Cognitivo",description:"Cérebro persistente, decomposição de tarefas e coordenação de especialistas.",live:true},
-                      {icon:"🧩",name:"Agentes especialistas",group:"Agentes",description:"Base KIP, perfis, admissão e execução autorizada; integração automática ao fluxo principal ainda pendente.",live:false},
+                      {icon:"🧩",name:"Agentes especialistas",group:"Agentes",description:"Registro do projeto, admissão M4, protocolo KIP e delegação com aprovação explícita integrados ao AgentLoop (opt-in via cérebro cognitivo).",live:true},
                       {icon:"🎨",name:"Geração de imagens",group:"Imagem",description:"Criação e edição de imagens por provedores especializados.",live:false},
                       {icon:"👁️",name:"Visão computacional",group:"Imagem",description:"Análise visual, leitura de imagens e compreensão multimodal.",live:false},
                       {icon:"🎙️",name:"Geração de áudio e voz",group:"Áudio",description:"Síntese de fala, vozes e geração de áudio.",live:false},

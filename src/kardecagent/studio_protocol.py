@@ -1210,6 +1210,9 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                         skill_approval_callback=lambda skill_ids: _skill_approval_valid(
                             root, approved_skill_fingerprints, list(skill_ids)
                         ),
+                        specialist_approval_callback=lambda request: _approval(
+                            identifier, execution_id, request, kind="specialist_dispatch"
+                        ),
                     )
                     recent_task_outcomes.append(_task_outcome_from_state(text.strip(), state))
                     del recent_task_outcomes[:-20]
@@ -2036,6 +2039,9 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 ),
                 skill_approval_callback=lambda skill_ids: _skill_approval_valid(
                     root, approved_skill_fingerprints, list(skill_ids)
+                ),
+                specialist_approval_callback=lambda request: _approval(
+                    identifier, execution_id, request, kind="specialist_dispatch"
                 ),
             )
             recent_task_outcomes.append(_task_outcome_from_state(instruction, state))
