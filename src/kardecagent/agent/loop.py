@@ -735,12 +735,117 @@ SYSTEM_PROMPT = (
 class AgentLoop:
     """Public task workflow: inspect, plan, obtain approval, then execute."""
 
-    def __init__(self, llm: ChatClient, settings: Settings) -> None:
+    def __init__(
+        self, llm: ChatClient, settings: Settings, *,
+        cognitive_brain=None, cognitive_lifecycle=None,
+    ) -> None:
         self.llm = llm
         self.settings = settings
         self.executor = AgentExecutor(llm, settings)
         self.recovery = RecoveryManager()
         self.retry_policy = RetryPolicy()
+        self._cognitive_brain = cognitive_brain
+        self._cognitive_lifecycle = cognitive_lifecycle
+        if (
+            self._cognitive_brain is None
+            and getattr(settings, "cognitive_brain_enabled", False)
+            and getattr(settings, "llm_provider", "ollama") == "ollama"
+        ):
+            from ..llm.ollama import OllamaClient
+            from ..llm.model_lifecycle import OllamaModelLifecycleManager
+            from .cognitive.brain_runtime import CognitiveBrainRuntime
+
+            brain_model = (
+                getattr(settings, "cognitive_brain_model", "").strip()
+                or settings.llm_model
+            )
+            brain_client = OllamaClient(
+                settings.ollama_base_url, brain_model,
+                settings.llm_timeout_seconds,
+            )
+            self._cognitive_brain = CognitiveBrainRuntime(brain_client)
+            self._cognitive_lifecycle = OllamaModelLifecycleManager(
+                settings.ollama_base_url, brain_model=brain_model,
+                timeout=settings.llm_timeout_seconds,
+            )
+
+    def _decide_cognitive_strategy(self, root, task, plan, state, inventory):
+        """Ask the persistent brain for a bounded strategy after user approval."""
+        if self._cognitive_brain is None:
+            return None
+        from .cognitive.brain_runtime import BrainContext
+
+        brain_model = (
+            getattr(self.settings, "cognitive_brain_model", "").strip()
+            or getattr(self.settings, "llm_model", "unknown")
+        )
+        if self._cognitive_lifecycle is not None:
+            residency = self._cognitive_lifecycle.retain_brain()
+            if not residency.success:
+                state.record(
+                    "cognitive_brain_unavailable",
+                    "Persistent cognitive brain could not be retained; existing deterministic orchestration remains active.",
+                    reason_code="brain_residency_failed",
+                    detail=residency.detail[:500],
+                )
+                return None
+        context = BrainContext(
+            task_id=hashlib.sha256(
+                f"{root.as_posix()}:{task}".encode("utf-8")
+            ).hexdigest()[:24],
+            goal=task,
+            current_state=json.dumps({
+                "status": state.status.value,
+                "approved_plan_summary": plan.summary,
+                "approved_step_count": len(plan.steps),
+                "approved_step_titles": [
+                    str(getattr(step, "title", step))[:240]
+                    for step in plan.steps[:20]
+                ],
+                "project_file_count": inventory.get("total_files", 0),
+                "project_kind": next((
+                    event.data.get("kind") for event in state.events
+                    if event.event_type == "project_detected"
+                ), "unknown"),
+                "model_switch_declined": any(
+                    event.event_type in {
+                        "model_switch_rejected", "model_switch_approval_required",
+                        "model_switch_refusal_persisted",
+                    } for event in state.events
+                ),
+            }, ensure_ascii=False),
+            authorized_model=str(getattr(self.llm, "model", "unknown")),
+            available_specialists=(),
+            constraints=(
+                "user_approved_plan_only",
+                "existing_agentloop_is_the_only_executor",
+                "no_permission_or_model_changes",
+                "no_verified_completion_yet",
+            ),
+            verified_completion=False,
+        )
+        try:
+            decision = self._cognitive_brain.decide(context)
+        except Exception as exc:
+            state.record(
+                "cognitive_brain_decision_unavailable",
+                "Cognitive decision failed validation or inference; existing orchestration remains the fallback.",
+                reason_code="brain_decision_unavailable",
+                error_type=type(exc).__name__,
+                detail=str(exc)[:500],
+            )
+            return None
+        state.record(
+            "cognitive_strategy_selected",
+            "Persistent cognitive brain selected a bounded task strategy after plan approval.",
+            action=decision.action.value,
+            reason_code=decision.reason_code,
+            specialist_id=decision.specialist_id,
+            requires_user_approval=decision.requires_user_approval,
+            model=brain_model,
+            executor="existing_agentloop",
+        )
+        return decision
 
     def _review_subtask_integration(
         self, root: Path, task: str, plan: ExecutionPlan, state: TaskState,
@@ -1538,6 +1643,15 @@ class AgentLoop:
         # microtask. Only an operation with a fully prepared, approved payload
         # may bypass decomposition and model execution.
         deterministic_single_file = plan.deterministic_operation is not None
+        cognitive_decision = (
+            None if deterministic_single_file
+            else self._decide_cognitive_strategy(root, task, plan, state, inventory)
+        )
+        cognitive_action = (
+            cognitive_decision.action.value if cognitive_decision is not None else None
+        )
+        brain_forces_decomposition = cognitive_action in {"decompose", "investigate", "delegate"}
+        brain_forces_single_executor = cognitive_action == "execute"
         if deterministic_single_file_event is not None:
             target_path = deterministic_single_file_event.data.get("target_path")
             # A one-file operation has a fixed inspect/edit/read-back workflow.
@@ -1581,11 +1695,19 @@ class AgentLoop:
                 selected_model=str(getattr(self.llm, "model", "unknown")),
                 model_switch_performed=False,
             )
-        if not deterministic_single_file and orchestrator.should_decompose(
-            plan, root, assessment=adaptive_assessment,
-            project_file_count=inventory["total_files"],
-            force=model_switch_declined,
-        ):
+        should_decompose = (
+            model_switch_declined
+            or brain_forces_decomposition
+            or (
+                not brain_forces_single_executor
+                and orchestrator.should_decompose(
+                    plan, root, assessment=adaptive_assessment,
+                    project_file_count=inventory["total_files"],
+                    force=False,
+                )
+            )
+        )
+        if not deterministic_single_file and should_decompose:
             state.record(
                 "subtask_decomposition_started",
                 "Approved plan is being decomposed into smaller logical tasks."

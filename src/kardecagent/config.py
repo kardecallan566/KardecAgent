@@ -21,6 +21,8 @@ class Settings:
     llm_base_url: str = "http://127.0.0.1:8080/v1"
     llm_model: str = "qwen3.5:4b"
     llm_fast_model: str = ""
+    cognitive_brain_enabled: bool = False
+    cognitive_brain_model: str = ""
     llm_routing_enabled: bool = False
     max_parallel_subtasks: int = 2
     llm_api_key: str = "local"
@@ -42,6 +44,8 @@ class Settings:
             llm_base_url=_env("KARDEC_LLM_BASE_URL", "KARDEC_LLM_BASE_URL", cls.llm_base_url).rstrip("/"),
             llm_model=_env("KARDECAGENT_LLM_MODEL", "KARDEC_LLM_MODEL", cls.llm_model),
             llm_fast_model=_env("KARDECAGENT_FAST_MODEL", "KARDEC_FAST_MODEL", cls.llm_fast_model).strip(),
+            cognitive_brain_enabled=_env("KARDECAGENT_COGNITIVE_BRAIN_ENABLED", "KARDEC_COGNITIVE_BRAIN_ENABLED", str(cls.cognitive_brain_enabled)).lower() in {"1", "true", "yes", "on"},
+            cognitive_brain_model=_env("KARDECAGENT_COGNITIVE_BRAIN_MODEL", "KARDEC_COGNITIVE_BRAIN_MODEL", cls.cognitive_brain_model).strip(),
             llm_routing_enabled=_env("KARDECAGENT_MODEL_ROUTING_ENABLED", "KARDEC_MODEL_ROUTING_ENABLED", str(cls.llm_routing_enabled)).lower() in {"1", "true", "yes", "on"},
             max_parallel_subtasks=max(1, min(4, int(_env("KARDECAGENT_MAX_PARALLEL_SUBTASKS", "KARDEC_MAX_PARALLEL_SUBTASKS", str(cls.max_parallel_subtasks))))),
             llm_api_key=_env("KARDECAGENT_LLM_API_KEY", "KARDEC_LLM_API_KEY", cls.llm_api_key),
