@@ -286,7 +286,7 @@ def test_end_to_end_edits_existing_function_without_touching_unrelated_code(tmp_
     )
     target = tmp_path / "src" / "service.py"
     target.parent.mkdir()
-    target.write_text(source, encoding="utf-8")
+    target.write_text(source, encoding="utf-8", newline="\n")
     expected = source.replace(
         "def total(values):\n    return len(values)",
         "def total(values):\n    return sum(values)",

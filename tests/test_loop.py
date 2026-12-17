@@ -615,7 +615,7 @@ def test_deterministic_plan_fallback_handles_single_file_edit():
 def test_calculator_replacement_prepares_exact_single_file_snapshot_for_typoed_request(tmp_path: Path):
     target = tmp_path / "loucura.py"
     original = 'a = 5+5\nprint(a)\nprint("kardec")\n'
-    target.write_text(original, encoding="utf-8")
+    target.write_text(original, encoding="utf-8", newline="\n")
     task = "excelente vamos subistutir todos esses conteudo por uma calculadora simples em python"
     history = [
         {"role": "user", "content": "oque tem dentro do arquivo loucura.py?"},
@@ -1340,7 +1340,7 @@ def test_python_symbol_removal_prepares_exact_decorated_function_span(tmp_path: 
         "@staticmethod\ndef apagar():\n    return 2\n\n"
         "class Other:\n    pass\n"
     )
-    target.write_text(source, encoding="utf-8")
+    target.write_text(source, encoding="utf-8", newline="\n")
 
     operation = _deterministic_python_symbol_remove_operation(
         tmp_path, "remova a função apagar do arquivo loucura.py", "loucura.py"
@@ -1430,7 +1430,7 @@ def test_python_symbol_removal_refuses_concurrent_change_after_approval(tmp_path
 
 def test_python_symbol_replacement_extracts_only_one_valid_fenced_definition(tmp_path: Path):
     target = tmp_path / "loucura.py"
-    target.write_text("def greet():\n    return 'old'\n", encoding="utf-8")
+    target.write_text("def greet():\n    return 'old'\n", encoding="utf-8", newline="\n")
     task = (
         "substitua a função greet do arquivo loucura.py por esta implementação:\n"
         "```python\n"
@@ -1575,8 +1575,8 @@ def test_approved_multi_file_transaction_completes_with_exact_readback(tmp_path:
 
     one = "value = 1\n"
     two = "value = 2\n"
-    (tmp_path / "one.py").write_text(one, encoding="utf-8")
-    (tmp_path / "two.py").write_text(two, encoding="utf-8")
+    (tmp_path / "one.py").write_text(one, encoding="utf-8", newline="\n")
+    (tmp_path / "two.py").write_text(two, encoding="utf-8", newline="\n")
     operation = {
         "kind": "batch_write_files",
         "files": [
@@ -1649,7 +1649,7 @@ def test_deterministic_remove_last_line_builds_exact_fingerprint_guarded_operati
 
     original = 'print("first")\nprint("last")\n'
     target = tmp_path / "loucura.py"
-    target.write_text(original, encoding="utf-8")
+    target.write_text(original, encoding="utf-8", newline="\n")
 
     operation = _deterministic_literal_remove_operation(
         tmp_path, "apague a ultima linha do arquivo loucura.py", "loucura.py"

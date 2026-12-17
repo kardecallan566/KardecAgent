@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import ast
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import re
@@ -718,6 +718,49 @@ def _validate_specialist_reassignment(state: TaskState, board, payload: dict | N
     }
 
 
+@dataclass(frozen=True, slots=True)
+class SpecialistDispatchApprovalRequest:
+    specialist_id: str
+    display_name: str
+    role: str
+    model_id: str
+    objective: str
+    allowed_paths: tuple[str, ...]
+    security_level: str = "normal"
+
+    def format_for_review(self) -> str:
+        scope = ", ".join(self.allowed_paths)
+        return (
+            "Solicitação de despacho para especialista local\n"
+            f"- Especialista: {self.display_name} ({self.specialist_id})\n"
+            f"- Papel: {self.role}\n"
+            f"- Modelo registrado: {self.model_id}\n"
+            f"- Escopo permitido: {scope}\n"
+            f"- Objetivo: {self.objective}"
+        )
+
+
+def _extract_specialist_scope(plan: ExecutionPlan) -> tuple[str, ...]:
+    """Extract only explicit safe workspace-relative paths from an approved plan."""
+    candidates: list[str] = []
+    if isinstance(plan.impact_analysis, dict):
+        for raw in plan.impact_analysis.get("planned_paths", ()):
+            if isinstance(raw, str):
+                safe = _safe_workspace_file_reference(raw)
+                if safe:
+                    candidates.append(safe)
+    if not candidates:
+        parts = [plan.summary, *plan.steps, *plan.validation, *plan.completion_criteria]
+        for text in parts:
+            if not isinstance(text, str):
+                continue
+            for match in _FILE_REFERENCE.finditer(text):
+                safe = _safe_workspace_file_reference(match.group(1))
+                if safe:
+                    candidates.append(safe)
+    return tuple(dict.fromkeys(candidates))
+
+
 SYSTEM_PROMPT = (
     "You are KardecAgent, a local software engineering agent. "
     "Work only inside the configured project. Never claim completion before verification. "
@@ -739,6 +782,8 @@ class AgentLoop:
     def __init__(
         self, llm: ChatClient, settings: Settings, *,
         cognitive_brain=None, cognitive_lifecycle=None,
+        specialist_dispatcher=None, hardware_provider=None,
+        specialist_llm_factory=None,
     ) -> None:
         self.llm = llm
         self.settings = settings
@@ -747,6 +792,9 @@ class AgentLoop:
         self.retry_policy = RetryPolicy()
         self._cognitive_brain = cognitive_brain
         self._cognitive_lifecycle = cognitive_lifecycle
+        self._specialist_dispatcher = specialist_dispatcher
+        self._hardware_provider = hardware_provider
+        self._specialist_llm_factory = specialist_llm_factory
         if (
             self._cognitive_brain is None
             and getattr(settings, "cognitive_brain_enabled", False)
@@ -769,8 +817,49 @@ class AgentLoop:
                 settings.ollama_base_url, brain_model=brain_model,
                 timeout=settings.llm_timeout_seconds,
             )
+        if self._specialist_dispatcher is None:
+            from ..llm.model_lifecycle import OllamaModelLifecycleManager
+            if isinstance(self._cognitive_lifecycle, OllamaModelLifecycleManager):
+                from .cognitive.admission_lease import SpecialistAdmissionLeaseCoordinator
+                from .cognitive.specialist_dispatcher import SpecialistDispatcher
 
-    def _decide_cognitive_strategy(self, root, task, plan, state, inventory):
+                self._specialist_dispatcher = SpecialistDispatcher(
+                    lease_coordinator=SpecialistAdmissionLeaseCoordinator(),
+                    lifecycle=self._cognitive_lifecycle,
+                )
+        if self._hardware_provider is None:
+            from ..llm.hardware import detect_hardware
+
+            self._hardware_provider = detect_hardware
+        if (
+            self._specialist_llm_factory is None
+            and getattr(settings, "llm_provider", "ollama") == "ollama"
+        ):
+            from ..llm.ollama import OllamaClient
+
+            self._specialist_llm_factory = lambda model_id: OllamaClient(
+                self.settings.ollama_base_url,
+                model_id,
+                self.settings.llm_timeout_seconds,
+            )
+
+    def _load_cognitive_registry(self, root: Path, state: TaskState):
+        from .cognitive.registry_store import CognitiveRegistryStore, CognitiveRegistryStoreError
+
+        try:
+            return CognitiveRegistryStore(root).load()
+        except (CognitiveRegistryStoreError, OSError, ValueError) as exc:
+            state.record(
+                "cognitive_registry_unavailable",
+                "Project cognitive registry could not be loaded; continuing without registered specialists.",
+                reason_code="cognitive_registry_invalid",
+                detail=str(exc)[:500],
+            )
+            return None
+
+    def _decide_cognitive_strategy(
+        self, root, task, plan, state, inventory, *, registry_snapshot=None,
+    ):
         """Ask the persistent brain for a bounded strategy after user approval."""
         if self._cognitive_brain is None:
             return None
@@ -790,6 +879,12 @@ class AgentLoop:
                     detail=residency.detail[:500],
                 )
                 return None
+        if registry_snapshot is None:
+            registry_snapshot = self._load_cognitive_registry(root, state)
+        available_specialists = (
+            tuple(item.specialist_id for item in registry_snapshot.specialists.specialists[:32])
+            if registry_snapshot is not None else ()
+        )
         context = BrainContext(
             task_id=hashlib.sha256(
                 f"{root.as_posix()}:{task}".encode("utf-8")
@@ -816,7 +911,7 @@ class AgentLoop:
                 ),
             }, ensure_ascii=False),
             authorized_model=str(getattr(self.llm, "model", "unknown")),
-            available_specialists=(),
+            available_specialists=available_specialists,
             constraints=(
                 "user_approved_plan_only",
                 "existing_agentloop_is_the_only_executor",
@@ -833,6 +928,7 @@ class AgentLoop:
             approved_plan_step_count=len(plan.steps),
             project_file_count=inventory.get("total_files", 0),
             specialist_count=len(context.available_specialists),
+            registered_specialists=list(available_specialists),
             model_switch_declined=any(
                 event.event_type in {
                     "model_switch_rejected", "model_switch_approval_required",
@@ -885,6 +981,13 @@ class AgentLoop:
             for subtask in board.subtasks.values()
             for scope in subtask.scope
         ))
+        return self._review_scoped_integration(root, task, plan, state, verification, scopes)
+
+    def _review_scoped_integration(
+        self, root: Path, task: str, plan: ExecutionPlan, state: TaskState,
+        verification: dict, scopes: tuple[str, ...],
+    ) -> bool:
+        """Review an integrated scoped result and allow one evidence-driven correction round."""
         current_verification = verification
         max_review_attempts = 2
 
@@ -1501,6 +1604,7 @@ class AgentLoop:
         active_editor_context: dict | None = None,
         model_switch_approval_callback=None,
         skill_approval_callback=None,
+        specialist_approval_callback=None,
     ) -> TaskState:
         root = project_root.resolve()
         setter = getattr(self.llm, "set_approval_callback", None)
@@ -1746,14 +1850,21 @@ class AgentLoop:
         # microtask. Only an operation with a fully prepared, approved payload
         # may bypass decomposition and model execution.
         deterministic_single_file = plan.deterministic_operation is not None
+        registry_snapshot = (
+            None if deterministic_single_file or self._cognitive_brain is None
+            else self._load_cognitive_registry(root, state)
+        )
         cognitive_decision = (
             None if deterministic_single_file
-            else self._decide_cognitive_strategy(root, task, plan, state, inventory)
+            else self._decide_cognitive_strategy(
+                root, task, plan, state, inventory,
+                registry_snapshot=registry_snapshot,
+            )
         )
         cognitive_action = (
             cognitive_decision.action.value if cognitive_decision is not None else None
         )
-        brain_forces_decomposition = cognitive_action in {"decompose", "investigate", "delegate"}
+        brain_forces_decomposition = cognitive_action in {"decompose", "investigate"}
         brain_forces_single_executor = cognitive_action == "execute"
         if deterministic_single_file_event is not None:
             target_path = deterministic_single_file_event.data.get("target_path")
@@ -1798,6 +1909,18 @@ class AgentLoop:
                 selected_model=str(getattr(self.llm, "model", "unknown")),
                 model_switch_performed=False,
             )
+        if not deterministic_single_file and cognitive_action == "delegate":
+            delegated_state = self._try_dispatch_cognitive_specialist(
+                root, task, plan, state, store, cognitive_decision, registry_snapshot,
+                model_switch_declined=model_switch_declined,
+                approval_callback=approval_callback,
+                high_risk_approval_callback=high_risk_approval_callback,
+                specialist_approval_callback=specialist_approval_callback,
+                record_skill_outcome=record_skill_outcome,
+            )
+            if delegated_state is not None:
+                return delegated_state
+            brain_forces_decomposition = True
         should_decompose = (
             model_switch_declined
             or brain_forces_decomposition
@@ -1900,6 +2023,286 @@ class AgentLoop:
         store.save(result, plan=plan, approved=True)
         return result
 
+    def _try_dispatch_cognitive_specialist(
+        self,
+        root: Path,
+        task: str,
+        plan: ExecutionPlan,
+        state: TaskState,
+        store: TaskStore,
+        cognitive_decision,
+        registry_snapshot,
+        *,
+        model_switch_declined: bool,
+        approval_callback,
+        high_risk_approval_callback,
+        specialist_approval_callback,
+        record_skill_outcome,
+    ) -> TaskState | None:
+        """Attempt real M4-admitted KIP specialist dispatch; return None to fall back safely."""
+        from .cognitive.contracts import ResourceBudget
+        from .specialist_handoff import SpecialistHandoff
+
+        specialist_id = getattr(cognitive_decision, "specialist_id", None)
+        if model_switch_declined:
+            state.record(
+                "cognitive_specialist_fallback",
+                "Model switch was previously declined; keeping authorized model and decomposing instead.",
+                reason="model_switch_declined_sticky",
+                specialist_id=specialist_id,
+            )
+            return None
+        if registry_snapshot is None or not specialist_id:
+            state.record(
+                "cognitive_specialist_fallback",
+                "Specialist registry or specialist identifier is unavailable; falling back to decomposition.",
+                reason="specialist_not_in_project_registry",
+                specialist_id=specialist_id,
+            )
+            return None
+        if self._specialist_dispatcher is None:
+            state.record(
+                "cognitive_specialist_fallback",
+                "Specialist dispatcher is unavailable; falling back to decomposition.",
+                reason="specialist_dispatcher_unavailable",
+                specialist_id=specialist_id,
+            )
+            return None
+        specialist_profile = next(
+            (item for item in registry_snapshot.specialists.specialists if item.specialist_id == specialist_id),
+            None,
+        )
+        if specialist_profile is None:
+            state.record(
+                "cognitive_specialist_fallback",
+                "Requested specialist was not found in the validated project registry.",
+                reason="specialist_not_in_project_registry",
+                specialist_id=specialist_id,
+            )
+            return None
+        if specialist_profile.role not in SPECIALIST_ROLES:
+            state.record(
+                "cognitive_specialist_fallback",
+                "Registered specialist role is unsupported for KIP handoff; falling back to decomposition.",
+                reason="unsupported_specialist_role",
+                specialist_id=specialist_id,
+                role=specialist_profile.role,
+            )
+            return None
+        model_profile = next(
+            (
+                item for item in registry_snapshot.models.profiles
+                if specialist_profile.model_profile_id is not None
+                and item.profile_id == specialist_profile.model_profile_id
+            ),
+            None,
+        )
+        if model_profile is None:
+            state.record(
+                "cognitive_specialist_fallback",
+                "Registered specialist does not reference an existing model profile.",
+                reason="specialist_model_profile_missing",
+                specialist_id=specialist_id,
+            )
+            return None
+        allowed_paths = _extract_specialist_scope(plan)
+        if not allowed_paths:
+            state.record(
+                "cognitive_specialist_fallback",
+                "Approved plan does not declare explicit workspace paths for bounded specialist handoff.",
+                reason="specialist_scope_not_explicit_in_plan",
+                specialist_id=specialist_id,
+            )
+            return None
+
+        subtask_id = f"cognitive-{specialist_profile.specialist_id}"
+        handoff_id = hashlib.sha256(
+            json.dumps(
+                {
+                    "task": task,
+                    "subtask_id": subtask_id,
+                    "specialist_id": specialist_profile.specialist_id,
+                    "paths": list(allowed_paths),
+                },
+                sort_keys=True,
+                ensure_ascii=False,
+            ).encode("utf-8")
+        ).hexdigest()[:20]
+        handoff = SpecialistHandoff(
+            handoff_id=handoff_id,
+            parent_task=task,
+            subtask_id=subtask_id,
+            role=specialist_profile.role,
+            objective=cognitive_decision.objective,
+            approved_plan_steps=tuple(range(1, len(plan.steps) + 1)),
+            allowed_paths=allowed_paths,
+        )
+        budget = ResourceBudget(
+            max_iterations=max(1, int(self.settings.max_iterations)),
+            max_parallel_subtasks=1,
+        )
+        needs_approval = bool(
+            specialist_profile.requires_approval or cognitive_decision.requires_user_approval
+        )
+        if needs_approval:
+            if specialist_approval_callback is None:
+                approval_granted = False
+            else:
+                request = SpecialistDispatchApprovalRequest(
+                    specialist_id=specialist_profile.specialist_id,
+                    display_name=specialist_profile.display_name,
+                    role=specialist_profile.role,
+                    model_id=model_profile.model_id,
+                    objective=handoff.objective,
+                    allowed_paths=allowed_paths,
+                    security_level=plan.security_level,
+                )
+                approval_granted = bool(specialist_approval_callback(request))
+            state.record(
+                "cognitive_specialist_approval",
+                "Specialist dispatch approved by user." if approval_granted else "Specialist dispatch was not approved.",
+                specialist_id=specialist_profile.specialist_id,
+                model_id=model_profile.model_id,
+                approved=approval_granted,
+            )
+        else:
+            approval_granted = True
+
+        state.record(
+            "specialist_handoff_created",
+            "Prepared KIP specialist handoff for M4 resource admission.",
+            subtask_id=handoff.subtask_id,
+            handoff_id=handoff.handoff_id,
+            specialist_id=specialist_profile.specialist_id,
+            model_id=model_profile.model_id,
+            handoff=handoff.as_dict(),
+        )
+
+        def execute_existing(current_handoff, _kip_dispatch):
+            specialist_llm = (
+                self._specialist_llm_factory(model_profile.model_id)
+                if self._specialist_llm_factory is not None
+                else self.llm
+            )
+            return self.execute_specialist_handoff(
+                root,
+                plan,
+                state,
+                current_handoff,
+                specialist_llm=specialist_llm,
+                max_iterations=min(12, self.settings.max_iterations),
+                approval_callback=approval_callback,
+                high_risk_approval_callback=high_risk_approval_callback,
+                persistence_callback=lambda s, p: store.save(s, plan=p, approved=True),
+            )
+
+        try:
+            dispatch_result = self._specialist_dispatcher.dispatch(
+                handoff,
+                specialists=registry_snapshot.specialists.specialists,
+                model_profiles=registry_snapshot.models.profiles,
+                hardware_provider=self._hardware_provider,
+                budget=budget,
+                execute_existing=execute_existing,
+                approval_granted=approval_granted,
+                requested_specialist_id=specialist_profile.specialist_id,
+            )
+        except Exception as exc:
+            state.record(
+                "cognitive_specialist_fallback",
+                "Specialist execution failed; falling back to existing decomposition on the authorized model.",
+                reason="specialist_execution_error",
+                specialist_id=specialist_profile.specialist_id,
+                error_type=type(exc).__name__,
+                detail=str(exc)[:300],
+            )
+            return None
+
+        if dispatch_result.outcome is not None:
+            state.record(
+                "specialist_handoff_returned",
+                "Specialist KIP report returned to the parent Cognitive Core.",
+                subtask_id=handoff.subtask_id,
+                handoff_id=handoff.handoff_id,
+                specialist_id=specialist_profile.specialist_id,
+                dispatch_status=dispatch_result.status,
+                reason=dispatch_result.reason,
+                handoff=handoff.as_dict(),
+                outcome=dispatch_result.outcome.as_dict(),
+            )
+        if dispatch_result.should_decompose or dispatch_result.outcome is None:
+            state.record(
+                "cognitive_specialist_fallback",
+                "Specialist admission or load fell back to existing decomposition.",
+                reason=dispatch_result.reason or "specialist_not_admitted",
+                specialist_id=specialist_profile.specialist_id,
+                lease_released=dispatch_result.lease_released,
+            )
+            return None
+        if dispatch_result.outcome.status != "completed":
+            state.record(
+                "cognitive_specialist_fallback",
+                "Specialist did not complete the approved handoff; falling back to decomposition.",
+                reason=f"specialist_outcome_{dispatch_result.outcome.status}",
+                specialist_id=specialist_profile.specialist_id,
+                summary=dispatch_result.outcome.summary,
+            )
+            return None
+
+        state.transition(TaskStatus.VERIFYING, reason="Parent verification after specialist execution started.")
+        verification = self.executor.verify(
+            root, security_required=plan.security_level in {"sensitive", "high_risk"}
+        )
+        state.record("verification", "Parent task verification executed.", verification=verification)
+        if not verification["verified"]:
+            state.transition(TaskStatus.FAILED, reason="Parent verification failed after specialist execution.")
+            state.record("verification_failed", "Parent verification failed after specialist execution.")
+            record_skill_outcome(state, success=False)
+            self._record_execution_report(state, plan)
+            store.save(state, plan=plan, approved=True)
+            return state
+        if not self._review_scoped_integration(root, task, plan, state, verification, allowed_paths):
+            record_skill_outcome(state, success=False)
+            store.save(state, plan=plan, approved=True)
+            self._record_execution_report(state, plan)
+            store.save(state, plan=plan, approved=True)
+            return state
+
+        finished_event = next(
+            (
+                event for event in reversed(state.events)
+                if event.event_type == "specialist_subtask_finished"
+                and event.data.get("handoff_id") == handoff.handoff_id
+            ),
+            None,
+        )
+        raw_criteria = (
+            finished_event.data.get("criteria_evidence")
+            if finished_event is not None else None
+        )
+        criteria_evidence = (
+            list(raw_criteria)
+            if isinstance(raw_criteria, list) and raw_criteria
+            else list(dispatch_result.outcome.evidence)
+        )
+        state.transition(TaskStatus.VERIFIED, reason="Parent verification after specialist execution passed.")
+        state.transition(
+            TaskStatus.COMPLETED,
+            reason="Task completed through KIP specialist execution, verified, and independently reviewed.",
+        )
+        state.record(
+            "completed",
+            "Task completed through KIP specialist execution and verified.",
+            specialist_id=specialist_profile.specialist_id,
+            handoff_id=handoff.handoff_id,
+            criteria_evidence=criteria_evidence,
+            verification=verification,
+        )
+        record_skill_outcome(state, success=True)
+        self._record_execution_report(state, plan)
+        store.save(state, plan=plan, approved=True)
+        return state
+
     def execute_specialist_handoff(
         self,
         project_root: Path,
@@ -1907,6 +2310,7 @@ class AgentLoop:
         parent_state: TaskState,
         handoff,
         *,
+        specialist_llm: ChatClient | None = None,
         max_iterations: int = 12,
         approval_callback=None,
         high_risk_approval_callback=None,
@@ -1971,7 +2375,11 @@ class AgentLoop:
             executor="AgentLoop.execute_approved_plan",
         )
 
-        child_state = self.execute_approved_plan(
+        executor_loop = (
+            self if specialist_llm is None or specialist_llm is self.llm
+            else AgentLoop(specialist_llm, self.settings)
+        )
+        child_state = executor_loop.execute_approved_plan(
             root,
             handoff.objective,
             child_plan,
@@ -1992,16 +2400,48 @@ class AgentLoop:
         )
 
         evidence = []
+        raw_criteria_evidence = []
         summary = f"Specialist execution ended with status {child_state.status.value}."
         for event in child_state.events:
+            if event.event_type in {
+                "file_change", "integrity_change", "tool_started", "tool_result",
+                "tool_error", "model_request_started", "model_response_received",
+                "model_request_failed",
+            }:
+                parent_state.record(
+                    event.event_type,
+                    event.message,
+                    **{**event.data, "subtask_id": handoff.subtask_id, "handoff_id": handoff.handoff_id},
+                )
+            elif event.event_type == "plan_step_completed":
+                child_step = event.data.get("step")
+                mapped_step = (
+                    handoff.approved_plan_steps[child_step - 1]
+                    if type(child_step) is int and 1 <= child_step <= len(handoff.approved_plan_steps)
+                    else child_step
+                )
+                parent_state.record(
+                    "plan_step_completed",
+                    event.message,
+                    **{
+                        **event.data,
+                        "step": mapped_step,
+                        "subtask_id": handoff.subtask_id,
+                        "handoff_id": handoff.handoff_id,
+                    },
+                )
             if event.event_type == "completed":
                 summary = event.message
                 criteria = event.data.get("criteria_evidence", [])
                 if isinstance(criteria, (list, tuple)):
-                    evidence.extend(
-                        str(item).strip() for item in criteria
-                        if isinstance(item, str) and item.strip()
-                    )
+                    raw_criteria_evidence.extend(criteria)
+                    for item in criteria:
+                        if isinstance(item, str) and item.strip():
+                            evidence.append(item.strip())
+                        elif isinstance(item, dict):
+                            item_evidence = item.get("evidence")
+                            if isinstance(item_evidence, str) and item_evidence.strip():
+                                evidence.append(item_evidence.strip())
             elif event.event_type == "verification":
                 verification = event.data.get("verification", {})
                 if isinstance(verification, dict) and verification.get("verified") is True:
@@ -2034,6 +2474,7 @@ class AgentLoop:
             handoff_id=handoff.handoff_id,
             status=outcome.status,
             evidence=list(outcome.evidence),
+            criteria_evidence=raw_criteria_evidence,
             child_event_count=len(child_state.events),
         )
         return outcome
