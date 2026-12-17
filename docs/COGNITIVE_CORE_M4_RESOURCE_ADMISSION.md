@@ -48,3 +48,10 @@ fields that are not required by the candidate do not block selection.
 - [x] No eligible specialist produces a decomposition fallback.
 - [ ] Runtime dispatcher revalidates resource headroom immediately before load.
 - [ ] Model load/unload lifecycle is integrated with the shared resource budget.
+
+
+## Hardening complementar — admissão multi-GPU
+
+- A VRAM disponível para um especialista é limitada à maior GPU individual, não à soma das GPUs. A soma pode admitir incorretamente um modelo cujo footprint precisa caber em um único dispositivo. Estratégias de sharding só poderão relaxar esse limite quando forem declaradas e verificadas por contrato explícito.
+- Os parâmetros de capacidades rejeitam strings/bytes diretamente, evitando que um erro de chamada transforme cada caractere em uma capacidade independente.
+- Testes cobrem os dois cenários para manter a admissão conservadora e previsível.

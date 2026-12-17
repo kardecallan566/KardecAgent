@@ -222,3 +222,43 @@ def test_duplicate_model_profile_ids_are_rejected():
             (candidate,), hardware=hardware(), budget=ResourceBudget(),
             model_profiles=(model, model),
         )
+
+
+def test_vram_is_not_aggregated_across_independent_gpus():
+    candidate = specialist(resources=ResourceRequirements(vram_bytes=7_000_000_000))
+    two_gpus = HardwareSnapshot(
+        cpu_model="test-cpu",
+        logical_cores=8,
+        physical_memory_total_bytes=32_000_000_000,
+        physical_memory_available_bytes=16_000_000_000,
+        disk_free_bytes=None,
+        gpus=(
+            GPUDevice("gpu-a", "NVIDIA", 8_000_000_000, 4_000_000_000, "test"),
+            GPUDevice("gpu-b", "NVIDIA", 8_000_000_000, 4_000_000_000, "test"),
+        ),
+    )
+
+    result = SpecialistResourceAdmission().select(
+        (candidate,), hardware=two_gpus, budget=ResourceBudget()
+    )
+
+    assert result.selected_specialist_id is None
+    assert result.candidates[0].status == "incompatible"
+    assert any("single-device VRAM" in reason for reason in result.candidates[0].reasons)
+
+
+def test_capability_arguments_reject_accidental_string_iterables():
+    import pytest
+
+    candidate = specialist()
+    selector = SpecialistResourceAdmission()
+    with pytest.raises(TypeError, match="not a string"):
+        selector.select(
+            (candidate,), hardware=hardware(), budget=ResourceBudget(),
+            required_capabilities="python",
+        )
+    with pytest.raises(TypeError, match="not a string"):
+        selector.select(
+            (candidate,), hardware=hardware(), budget=ResourceBudget(),
+            required_model_capabilities="tools",
+        )
