@@ -1012,7 +1012,7 @@ def test_verified_single_file_append_is_reported_complete_if_followup_model_fail
 
     target = tmp_path / "loucura.py"
     content = '# arquivo de teste\nprinto("kaka")\n'
-    target.write_text(content, encoding="utf-8")
+    target.write_text(content, encoding="utf-8", newline="\n")
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
     plan = ExecutionPlan(
         "Append one literal line",
@@ -1126,7 +1126,7 @@ def test_delivery_reconciliation_supports_legacy_persisted_write_event_with_fres
     import json
 
     content = 'printo("kaka")\n'
-    (tmp_path / "loucura.py").write_text(content, encoding="utf-8")
+    (tmp_path / "loucura.py").write_text(content, encoding="utf-8", newline="\n")
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
     plan = ExecutionPlan(
         "Append one literal line", ["Append", "Read back"], [],

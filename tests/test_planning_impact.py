@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from kardecagent.agent.plan import ExecutionPlan
 from kardecagent.project.planning_impact import analyze_plan_impact
 
@@ -47,7 +49,10 @@ def test_unavailable_analysis_is_explicit_when_plan_has_no_existing_supported_fi
 
 def test_rejects_symlinked_plan_targets(tmp_path):
     _write(tmp_path, "real.py", "VALUE = 1\n")
-    (tmp_path / "linked.py").symlink_to(tmp_path / "real.py")
+    try:
+        (tmp_path / "linked.py").symlink_to(tmp_path / "real.py")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable on this platform")
     plan = ExecutionPlan(
         summary="Update linked.py",
         steps=["Edit linked.py"],
