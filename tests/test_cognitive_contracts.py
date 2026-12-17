@@ -15,6 +15,11 @@ from kardecagent.agent.cognitive import (
     KIPMessageType,
     ResourceBudget,
     TaskAggregate,
+    ModelProfile,
+    ModelRegistrySnapshot,
+    ResourceRequirements,
+    SpecialistProfile,
+    SpecialistRegistrySnapshot,
 )
 
 
@@ -152,3 +157,86 @@ def test_kip_rejects_unsupported_protocol_and_version():
     payload["protocol"] = "KIP-2"
     with pytest.raises(ContractError, match="unsupported KIP protocol"):
         KIPEnvelope.from_dict(payload)
+
+
+def test_model_profile_preserves_unknown_fields_and_round_trips():
+    profile = ModelProfile(
+        profile_id="ollama:qwen3.5:4b",
+        provider="ollama",
+        model_id="qwen3.5:4b",
+        display_name="Qwen 3.5 4B",
+        metadata_source="ollama_api_show",
+        digest="sha256:abc",
+        quantization=None,
+        context_length=None,
+        capabilities=("chat", "tool_calling"),
+        observed_at="2026-12-05T00:00:00+00:00",
+    )
+    assert ModelProfile.from_dict(profile.as_dict()) == profile
+    assert profile.quantization is None
+    assert profile.context_length is None
+
+
+def test_model_registry_rejects_duplicate_profile_ids():
+    profile = ModelProfile(
+        profile_id="model-1", provider="ollama", model_id="tag",
+        display_name="Model", metadata_source="api_show",
+    )
+    with pytest.raises(ContractError, match="must be unique"):
+        ModelRegistrySnapshot(profiles=(profile, profile))
+
+
+def test_model_profile_rejects_unknown_fields():
+    with pytest.raises(ContractError, match="unknown fields"):
+        ModelProfile.from_dict({
+            "profile_id": "m1", "provider": "ollama", "model_id": "tag",
+            "display_name": "Model", "metadata_source": "api_show",
+            "estimated_tokens_per_second": 99,
+        })
+
+
+def test_resource_requirements_keep_unmeasured_resources_unknown():
+    requirements = ResourceRequirements(ram_bytes=4_000_000_000)
+    assert requirements.vram_bytes is None
+    assert requirements.cpu_threads is None
+    assert ResourceRequirements.from_dict(requirements.as_dict()) == requirements
+
+
+def test_specialist_profile_and_registry_round_trip():
+    specialist = SpecialistProfile(
+        specialist_id="python-reviewer",
+        display_name="Python Reviewer",
+        version="1.0.0",
+        role="reviewer",
+        capabilities=("python", "security_review"),
+        input_schema_versions=(1,),
+        output_schema_versions=(1,),
+        resource_requirements=ResourceRequirements(ram_bytes=2_000_000_000),
+        model_profile_id=None,
+        max_concurrency=1,
+        requires_approval=True,
+    )
+    registry = SpecialistRegistrySnapshot(
+        specialists=(specialist,),
+        observed_at="2026-12-05T00:00:00+00:00",
+    )
+    assert SpecialistRegistrySnapshot.from_dict(registry.as_dict()) == registry
+
+
+def test_specialist_registry_rejects_duplicate_ids():
+    specialist = SpecialistProfile(
+        specialist_id="reviewer", display_name="Reviewer", version="1.0.0",
+        role="reviewer", capabilities=("review",),
+        input_schema_versions=(1,), output_schema_versions=(1,),
+    )
+    with pytest.raises(ContractError, match="must be unique"):
+        SpecialistRegistrySnapshot(specialists=(specialist, specialist))
+
+
+def test_specialist_profile_rejects_unsupported_protocol_versions():
+    with pytest.raises(ContractError, match="supported positive schema versions"):
+        SpecialistProfile(
+            specialist_id="reviewer", display_name="Reviewer", version="1.0.0",
+            role="reviewer", capabilities=("review",),
+            input_schema_versions=(2,), output_schema_versions=(1,),
+        )

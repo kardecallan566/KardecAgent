@@ -11,6 +11,11 @@ from .contracts import (
     KIPMessageType,
     ResourceBudget,
     TaskAggregate,
+    ModelProfile,
+    ModelRegistrySnapshot,
+    ResourceRequirements,
+    SpecialistProfile,
+    SpecialistRegistrySnapshot,
 )
 
 __all__ = [
@@ -24,4 +29,9 @@ __all__ = [
     "KIPMessageType",
     "ResourceBudget",
     "TaskAggregate",
+    "ModelProfile",
+    "ModelRegistrySnapshot",
+    "ResourceRequirements",
+    "SpecialistProfile",
+    "SpecialistRegistrySnapshot",
 ]
