@@ -33,12 +33,12 @@ type SkillLearningReport = {
   auto_changes: boolean;
 };
 type StudioSettings = {
-  ollamaUrl: string; model: string; fastModel: string; modelRoutingEnabled: boolean; timeout: number; pythonPath: string; autoStartCore: boolean;
+  ollamaUrl: string; model: string; fastModel: string; modelRoutingEnabled: boolean; cognitiveBrainEnabled: boolean; cognitiveBrainModel: string; timeout: number; pythonPath: string; autoStartCore: boolean;
   editorFontSize: number; editorFontFamily: string; lineHeight: number; tabSize: number; wordWrap: boolean; showLineNumbers: boolean;
   shell: "powershell" | "cmd"; terminalFontSize: number;
   uiTheme: "dark" | "midnight" | "light"; uiFontFamily: string; uiFontSize: number; accentColor: "violet" | "cyan" | "blue" | "green";
 };
-type SettingsSection = "core" | "editor" | "appearance" | "terminal" | "memory" | "diagnostics";
+type SettingsSection = "core" | "intelligence" | "editor" | "appearance" | "terminal" | "memory" | "diagnostics";
 type CoreDiagnostics = { running: boolean; pid: number | null; python_executable: string | null; launch_mode: string | null; project_root: string | null; last_exit_code: number | null };
 type TerminalDiagnostics = { running: boolean; pid: number | null; last_exit_code: number | null };
 type GitFileChange = { path: string; status: string; staged: boolean; unstaged: boolean; untracked: boolean };
@@ -314,7 +314,7 @@ function runtimeEventDetails(data?: Record<string, unknown>): string[] {
   return details.slice(0, 12);
 }
 const DEFAULT_SETTINGS: StudioSettings = {
-  ollamaUrl: "http://127.0.0.1:11434", model: "qwen3.5:4b", fastModel: "", modelRoutingEnabled: false, timeout: 180, pythonPath: "", autoStartCore: true,
+  ollamaUrl: "http://127.0.0.1:11434", model: "qwen3.5:4b", fastModel: "", modelRoutingEnabled: false, cognitiveBrainEnabled: false, cognitiveBrainModel: "", timeout: 180, pythonPath: "", autoStartCore: true,
   editorFontSize: 13, editorFontFamily: "Shantell Sans", lineHeight: 1.6, tabSize: 2, wordWrap: false, showLineNumbers: true,
   shell: "powershell", terminalFontSize: 12,
   uiTheme: "dark", uiFontFamily: "Shantell Sans", uiFontSize: 13, accentColor: "violet"
@@ -1905,6 +1905,7 @@ function App() {
       await invoke("start_runtime", {
         projectPath: projectRoot, ollamaBaseUrl: settings.ollamaUrl, llmModel: settings.model,
         fastModel: settings.fastModel, modelRoutingEnabled: settings.modelRoutingEnabled,
+        cognitiveBrainEnabled: settings.cognitiveBrainEnabled, cognitiveBrainModel: settings.cognitiveBrainModel.trim(),
         llmTimeoutSeconds: settings.timeout, pythonExecutable: settings.pythonPath.trim() || null
       });
       await refreshCoreDiagnostics();
@@ -2957,6 +2958,7 @@ function App() {
           <div className="settings-layout">
             <nav className="settings-nav" aria-label="Categorias de configuração">
               <button className={settingsSection === "core" ? "active" : ""} onClick={() => setSettingsSection("core")}><Bot size={15}/> Core e IA</button>
+              <button className={settingsSection === "intelligence" ? "active" : ""} onClick={() => setSettingsSection("intelligence")}><Workflow size={15}/> Inteligências</button>
               <button className={settingsSection === "editor" ? "active" : ""} onClick={() => setSettingsSection("editor")}><FileCode2 size={15}/> Editor</button>
               <button className={settingsSection === "appearance" ? "active" : ""} onClick={() => setSettingsSection("appearance")}><Activity size={15}/> Aparência</button>
               <button className={settingsSection === "terminal" ? "active" : ""} onClick={() => setSettingsSection("terminal")}><Terminal size={15}/> Terminal</button>
@@ -3007,6 +3009,27 @@ function App() {
                   <label className="settings-checkbox"><input type="checkbox" checked={settings.autoStartCore} onChange={event => setSettings(current => ({ ...current, autoStartCore: event.target.checked }))}/> Iniciar o Core automaticamente ao abrir um projeto</label>
                   <p className="settings-help">O Core roda em um processo Python separado. Você pode consultar o processo ou reiniciá-lo sem fechar a IDE.</p>
                   <div className="settings-actions"><button className="settings-secondary" onClick={() => void refreshCoreDiagnostics()}>Verificar processo</button><button className="settings-primary" disabled={!projectRoot || runtimeBusy} onClick={() => void restartCore()}>Reiniciar Core</button></div>
+                </div>
+              </>}
+              {settingsSection === "intelligence" && <>
+                <div className="settings-page-heading"><strong>Arquitetura de inteligências</strong><p>Configure o cérebro persistente que coordena o agente, separado do modelo conversacional e do executor.</p></div>
+                <div className="settings-section">
+                  <div className="settings-section-title"><Bot size={16}/><strong>Cérebro cognitivo persistente</strong></div>
+                  <label className="settings-toggle"><input type="checkbox" checked={settings.cognitiveBrainEnabled} onChange={event => setSettings(current => ({ ...current, cognitiveBrainEnabled: event.target.checked }))}/> Ativar cérebro cognitivo</label>
+                  <p className="settings-help">O cérebro recebe contexto compacto para selecionar estratégias. Ele não executa ferramentas, não concede permissões e não substitui o executor principal. Requer Ollama e um modelo instalado.</p>
+                  <label>Modelo do cérebro
+                    <select value={settings.cognitiveBrainModel} onChange={event => setSettings(current => ({ ...current, cognitiveBrainModel: event.target.value }))}>
+                      <option value="">Usar modelo principal ({settings.model})</option>
+                      {!ollamaTest?.models?.includes(settings.cognitiveBrainModel) && settings.cognitiveBrainModel && <option value={settings.cognitiveBrainModel}>{settings.cognitiveBrainModel} · configurado</option>}
+                      {(ollamaTest?.models || []).map(model => <option key={model} value={model}>{model}</option>)}
+                    </select>
+                  </label>
+                  <p className="settings-help">O modelo escolhido permanece dedicado ao raciocínio e à coordenação. Deixe em branco para reutilizar o modelo principal. A ativação é opcional e pode ser ligada após confirmar que o modelo está instalado.</p>
+                  {settings.cognitiveBrainEnabled && <div className="ollama-test-result"><CheckCircle2 size={15}/><div><strong>Configuração preparada</strong><p>As opções serão aplicadas ao iniciar novamente o Core. O cérebro não altera o modelo autorizado para executar tarefas.</p></div></div>}
+                </div>
+                <div className="settings-section">
+                  <div className="settings-section-title"><Workflow size={16}/><strong>Próximas inteligências</strong></div>
+                  <p className="settings-help">A próxima expansão desta área conectará os registros de modelos e especialistas, seleção por capacidade e recursos, perfis de agentes e permissões de apps/ferramentas. Cada integração deverá exigir autorização explícita e respeitar o escopo do projeto.</p>
                 </div>
               </>}
               {settingsSection === "editor" && <>
@@ -3082,7 +3105,7 @@ function App() {
               return;
             }
             const previous = { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem("kardecagent.studio.settings") || "{}") };
-            const connectionChanged = previous.ollamaUrl !== settings.ollamaUrl || previous.model !== settings.model || previous.fastModel !== settings.fastModel || previous.modelRoutingEnabled !== settings.modelRoutingEnabled || previous.timeout !== settings.timeout || previous.pythonPath !== settings.pythonPath;
+            const connectionChanged = previous.ollamaUrl !== settings.ollamaUrl || previous.model !== settings.model || previous.fastModel !== settings.fastModel || previous.modelRoutingEnabled !== settings.modelRoutingEnabled || previous.cognitiveBrainEnabled !== settings.cognitiveBrainEnabled || previous.cognitiveBrainModel !== settings.cognitiveBrainModel || previous.timeout !== settings.timeout || previous.pythonPath !== settings.pythonPath;
             const startupChanged = previous.autoStartCore !== settings.autoStartCore;
             localStorage.setItem("kardecagent.studio.settings", JSON.stringify(settings));
             setOllamaTest(null);
