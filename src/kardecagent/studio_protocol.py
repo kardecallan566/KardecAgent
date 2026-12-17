@@ -351,7 +351,7 @@ def _read_message() -> dict:
         raise StudioProtocolError("Command must be a valid JSON object.") from exc
     if not isinstance(message, dict):
         raise StudioProtocolError("Command must be a JSON object.")
-    limit = MAX_SEMANTIC_MESSAGE_BYTES if message.get("type") in {"editor.semantic", "editor.rename.preview", "editor.code_actions", "files.restore.preview"} else (256 * 1024 if message.get("type") == "skills.save" else MAX_MESSAGE_BYTES)
+    limit = MAX_SEMANTIC_MESSAGE_BYTES if message.get("type") in {"editor.semantic", "editor.rename.preview", "editor.code_actions", "files.restore.preview"} else (2 * 1024 * 1024 + 64 * 1024 if message.get("type") == "cognitive.registry.save" else (256 * 1024 if message.get("type") == "skills.save" else MAX_MESSAGE_BYTES))
     if encoded_size > limit:
         raise StudioProtocolError("Command exceeds the 64 KiB protocol limit.")
     return message
@@ -508,6 +508,41 @@ def _skill_approval_valid(root: Path, approvals: dict[str, str], skill_ids: list
         )
     except (OSError, SkillError):
         return False
+
+
+def _cognitive_registry_command(root: Path, message: dict) -> dict:
+    """Read or replace declarative cognitive profiles for the active project only."""
+    from .agent.cognitive.registry_store import (
+        CognitiveRegistrySnapshot,
+        CognitiveRegistryStore,
+    )
+
+    command = message.get("type")
+    payload = message.get("payload")
+    if not isinstance(payload, dict):
+        raise StudioProtocolError("payload must be an object.")
+    requested_root = payload.get("project_root")
+    try:
+        matches = (
+            isinstance(requested_root, str)
+            and os.path.normcase(str(Path(requested_root).expanduser().resolve(strict=True)))
+            == os.path.normcase(str(root.resolve(strict=True)))
+        )
+    except (OSError, RuntimeError):
+        matches = False
+    if not matches:
+        raise StudioProtocolError("project_root does not match the active runtime workspace.")
+
+    store = CognitiveRegistryStore(root)
+    if command == "cognitive.registry.get":
+        snapshot = store.load()
+    elif command == "cognitive.registry.save":
+        snapshot = CognitiveRegistrySnapshot.from_dict(payload.get("snapshot"))
+        store.save(snapshot)
+        snapshot = store.load()
+    else:
+        raise StudioProtocolError("Unknown cognitive registry command.")
+    return {"snapshot": snapshot.as_dict(), "project_path": str(root)}
 
 
 def _skill_command(root: Path, message: dict, approved_skill_fingerprints: dict[str, str]) -> dict:
@@ -825,6 +860,46 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
             return 0
         except StudioProtocolError as exc:
             _write({"type": "runtime.error", "schema_version": 1, "message": str(exc)})
+            continue
+
+        if message.get("schema_version") == 1 and message.get("type") in {"cognitive.registry.get", "cognitive.registry.save"}:
+            command_identifier = message.get("command_id")
+            if (
+                not isinstance(command_identifier, str)
+                or not command_identifier.strip()
+                or command_identifier in seen_command_ids
+            ):
+                _write({
+                    "type": "cognitive.registry.error",
+                    "schema_version": 1,
+                    "command_id": command_identifier,
+                    "payload": {"message": "command_id inválido ou repetido."},
+                })
+                continue
+            seen_command_ids[command_identifier] = None
+            if len(seen_command_ids) > MAX_SEEN_COMMAND_IDS:
+                del seen_command_ids[next(iter(seen_command_ids))]
+            try:
+                result = _cognitive_registry_command(root, message)
+                _write({
+                    "type": "command.accepted",
+                    "schema_version": 1,
+                    "command_id": command_identifier,
+                    "accepted": True,
+                })
+                _write({
+                    "type": "cognitive.registry.snapshot",
+                    "schema_version": 1,
+                    "command_id": command_identifier,
+                    "payload": result,
+                })
+            except Exception as exc:
+                _write({
+                    "type": "cognitive.registry.error",
+                    "schema_version": 1,
+                    "command_id": command_identifier,
+                    "payload": {"message": str(exc)[:1000]},
+                })
             continue
 
         if message.get("schema_version") == 1 and message.get("type") in {"skills.list", "skills.body", "skills.save", "skills.delete", "skills.activation.set", "skills.import.preview", "skills.import.install", "skills.learning.report"}:
