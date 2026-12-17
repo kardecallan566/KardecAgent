@@ -55,3 +55,14 @@ fields that are not required by the candidate do not block selection.
 - A VRAM disponível para um especialista é limitada à maior GPU individual, não à soma das GPUs. A soma pode admitir incorretamente um modelo cujo footprint precisa caber em um único dispositivo. Estratégias de sharding só poderão relaxar esse limite quando forem declaradas e verificadas por contrato explícito.
 - Os parâmetros de capacidades rejeitam strings/bytes diretamente, evitando que um erro de chamada transforme cada caractere em uma capacidade independente.
 - Testes cobrem os dois cenários para manter a admissão conservadora e previsível.
+
+
+## Fresh admission lease — M4 follow-up
+
+A new in-process `SpecialistAdmissionLeaseCoordinator` provides a serialized admission boundary for the future dispatcher:
+
+- Every acquisition calls the hardware provider again and re-runs deterministic admission; an earlier snapshot is never reused.
+- At most one specialist lease can be active in this process, matching the one-executor policy.
+- A specialist marked `requires_approval` cannot receive a lease until the caller supplies an explicit approval result. The coordinator never obtains or fabricates that approval.
+- Only the exact active lease token can release the slot; stale or foreign tokens cannot release another operation.
+- The lease reserves only an in-process dispatch slot. It is not an OS/VRAM reservation and does not load/unload models or execute work. A future loader must still measure provider runtime memory immediately before loading and reconcile it after load/failure.
