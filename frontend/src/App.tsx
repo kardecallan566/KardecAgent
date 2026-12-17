@@ -44,7 +44,7 @@ type TerminalDiagnostics = { running: boolean; pid: number | null; last_exit_cod
 type GitFileChange = { path: string; status: string; staged: boolean; unstaged: boolean; untracked: boolean };
 type GitStatus = { is_repo: boolean; branch: string; ahead: number; behind: number; files: GitFileChange[]; truncated: boolean };
 type GitDiff = { staged: string; working: string };
-type RuntimeEventItem = { id: string; type: string; message: string; timestamp?: string; taskId?: string; data?: Record<string, unknown> };
+type RuntimeEventItem = { id: string; type: string; message: string; timestamp?: string; taskId?: string; executionId?: string; data?: Record<string, unknown> };
 type RuntimeValidationFile = { path: string; language?: string; check?: string; status: string; message?: string };
 type RuntimeValidationCheck = { kind: string; status: string; available?: boolean; passed?: boolean | null; summary?: string; command?: string; duration_seconds?: number; returncode?: number; files: RuntimeValidationFile[] };
 type RuntimeValidationReport = { verified?: boolean; summary?: Record<string, unknown>; checks: RuntimeValidationCheck[] };
@@ -261,6 +261,33 @@ function runtimeSpecialistActivity(events: RuntimeEventItem[]): SpecialistActivi
     items.set(subtaskId, current);
   }
   return [...items.values()].reverse();
+}
+
+type RuntimeActivityGroup = { id: string; taskId?: string; executionId?: string; title: string; status: string; events: RuntimeEventItem[] };
+function runtimeActivityGroups(events: RuntimeEventItem[], tasks: Array<{ id: string; executionId: string; title: string; status: string }>): RuntimeActivityGroup[] {
+  const grouped = new Map<string, RuntimeEventItem[]>();
+  for (const event of events) {
+    const taskId = event.taskId?.trim();
+    const executionId = event.executionId?.trim();
+    const id = taskId ? taskId + "::" + (executionId || "legacy") : "__session__";
+    const current = grouped.get(id) || [];
+    current.push(event);
+    grouped.set(id, current);
+  }
+  return [...grouped.entries()].map(([id, items]) => {
+    const taskId = items.find(item => item.taskId)?.taskId;
+    const executionId = items.find(item => item.executionId)?.executionId;
+    const task = tasks.find(item => item.id === taskId && (!executionId || item.executionId === executionId))
+      || tasks.find(item => item.id === taskId);
+    const latest = items.reduce((value, event) => Math.max(value, Date.parse(event.timestamp || "") || 0), 0);
+    return {
+      id, taskId, executionId,
+      title: task?.title || (taskId ? "Tarefa " + taskId.slice(0, 10) : "Eventos gerais da sessão"),
+      status: task?.status || "Histórico da sessão",
+      events: items.slice().sort((a,b) => (Date.parse(b.timestamp || "") || 0) - (Date.parse(a.timestamp || "") || 0)),
+      latest
+    };
+  }).sort((a,b) => b.latest - a.latest).map(({latest, ...group}) => group);
 }
 
 function runtimeDecisionTrace(event: RuntimeEventItem): { title: string; decision: string; reason: string; model: string; specialist: string; approval: string; evidence: string[] } | null {
@@ -1099,7 +1126,7 @@ function App() {
         const approval = { approvalId: message.payload.approval_id, kind: message.payload.kind, summary: message.payload.summary, risk: message.payload.risk };
         setPendingApproval(approval);
         setApprovalHistory(items => [...items.filter(item => item.approvalId !== approval.approvalId), { ...approval, status: "Pendente" }].slice(-30));
-        setRuntimeEvents(items => [...items, { id: message.event_id, type: message.type, message: approval.kind === "model_switch" ? "Troca de modelo aguardando sua aprovação." : "Plano aguardando sua aprovação." }].slice(-100));
+        setRuntimeEvents(items => [...items, { id: message.event_id, type: message.type, message: approval.kind === "model_switch" ? "Troca de modelo aguardando sua aprovação." : "Plano aguardando sua aprovação.", taskId: message.task_id, executionId: message.execution_id }].slice(-250));
       } else if (message.type === "core.event") {
         const coreType = message.payload?.event_type || "core.event";
         const eventData = message.payload?.data || {};
@@ -1156,7 +1183,7 @@ function App() {
         }
         setRuntimeEvents(items => [...items, {
           id: message.event_id, type: coreType, message: message.payload.message,
-          timestamp: message.timestamp || new Date().toISOString(), taskId: message.task_id, data: eventData
+          timestamp: message.timestamp || new Date().toISOString(), taskId: message.task_id, executionId: message.execution_id, data: eventData
         }].slice(-250));
       } else if (message.type === "task.deleted") {
         pendingTaskDeleteCommands.current.delete(message.task_id);
@@ -1172,7 +1199,7 @@ function App() {
         setActiveRuntimeSubtask(null);
         setActiveRuntimeStep(null);
         setRuntimeTasks(items => [...items, { id: message.task_id, executionId: message.execution_id, title: message.payload.title, status: message.payload?.resumed ? "Retomando" : message.payload?.restored ? "Restaurada" : "Recebida", recoverable: false }].slice(-50));
-        setRuntimeEvents(items => [...items, { id: message.event_id, type: message.type, message: message.payload.title }].slice(-100));
+        setRuntimeEvents(items => [...items, { id: message.event_id, type: message.type, message: message.payload.title, timestamp: message.timestamp, taskId: message.task_id, executionId: message.execution_id }].slice(-250));
       } else if (message.type === "task.completed" || message.type === "task.failed") {
         // Startup history replay is informational; it must not look like a new
         // assistant answer or alter the state of a task currently running.
@@ -1204,7 +1231,7 @@ function App() {
         setActiveRuntimeStep(null);
         const terminalSummary = message.payload?.result_summary || message.payload?.message ||
           (message.type === "task.completed" ? "Tarefa concluída." : "A tarefa falhou.");
-        setRuntimeEvents(items => [...items, { id: message.event_id, type: message.type, message: terminalSummary }].slice(-100));
+        setRuntimeEvents(items => [...items, { id: message.event_id, type: message.type, message: terminalSummary, timestamp: message.timestamp, taskId: message.task_id, executionId: message.execution_id }].slice(-250));
       } else if (message.type === "command.accepted" && message.command_id === pendingInstructionCommandId.current) {
         const acceptedId = pendingInstructionCommandId.current;
         pendingInstructionCommandId.current = null;
@@ -2695,7 +2722,7 @@ function App() {
                     {([{id:"all",label:"Tudo"},{id:"brain",label:"Cérebro"},{id:"model",label:"Modelos"},{id:"tools",label:"Ferramentas"},{id:"files",label:"Arquivos"},{id:"tasks",label:"Tarefas"},{id:"alerts",label:"Alertas"}] as const).map(filter => <button key={filter.id} type="button" className={activityFilter === filter.id ? "activity-filter active" : "activity-filter"} onClick={() => setActivityFilter(filter.id)}>{filter.label}{filter.id === "alerts" && activityFailureCount > 0 ? <i>{activityFailureCount}</i> : null}</button>)}
                   </div>
                 </div>
-                {activityFilteredEvents.length ? activityFilteredEvents.slice().reverse().slice(0, 120).map((item,index) => {
+                {activityFilteredEvents.length ? runtimeActivityGroups(activityFilteredEvents, runtimeTasks).map(group => <details className="activity-task-group" key={group.id} open><summary className="activity-task-group-summary"><span className="activity-task-group-main"><strong>{group.title}</strong><small>{group.status} · {group.events.length} eventos · {!group.taskId ? "sem vínculo a tarefa" : "Tarefa " + group.taskId.slice(0, 10) + (group.executionId ? " · execução " + group.executionId.slice(0, 10) : "")}</small></span><span className="activity-task-group-count">{group.events.length} eventos</span></summary><div className="activity-task-group-toolbar"><span>{!group.taskId ? "Eventos sem vínculo a uma tarefa" : "ID da tarefa: " + group.taskId + (group.executionId ? " · execução: " + group.executionId : "")}</span><button type="button" className="activity-copy-button" onClick={() => void copyActivityText(group.events.slice().reverse().map(item => { const trace = runtimeDecisionTrace(item); return [item.timestamp || "", item.type, item.message, trace ? "Decisão: " + trace.decision : "", trace?.reason ? "Motivo: " + trace.reason : "", trace?.model ? "Modelo: " + trace.model : "", ...(trace?.evidence || []), ...runtimeEventDetails(item.data)].filter(Boolean).join("\n"); }).join("\n\n"))}><Copy size={13}/> Copiar tarefa</button></div><div className="activity-task-group-events">{group.events.slice(0,120).map((item,index) => {
                   const trace = runtimeDecisionTrace(item); const details = runtimeEventDetails(item.data); const copied = copiedActivityId === item.id;
                   return <article className={"activity-timeline-item activity-log-card " + (trace ? "has-decision-trace" : "")} key={item.id}>
                     <span className={"activity-event-marker " + (index === 0 && runtimeBusy ? "pulse" : "")}><i/></span>
@@ -2705,7 +2732,7 @@ function App() {
                       {trace && <div className="activity-decision-trace"><div className="activity-decision-label"><Bot size={13}/> Registro de decisão</div><div className="activity-decision-grid"><div><span>ESTRATÉGIA / AÇÃO</span><strong>{trace.decision.replaceAll("_", " ")}</strong></div>{trace.model && <div><span>MODELO</span><strong>{trace.model}</strong></div>}{trace.specialist && <div><span>ESPECIALISTA</span><strong>{trace.specialist}</strong></div>}{trace.approval && <div><span>AUTORIZAÇÃO</span><strong>{trace.approval}</strong></div>}</div>{trace.reason && <p><b>Justificativa registrada:</b> {trace.reason}</p>}{trace.evidence.length > 0 && <ul>{trace.evidence.map((line,i) => <li key={i}>{line}</li>)}</ul>}</div>}
                       {details.length > 0 && <details className="process-event-details"><summary>Dados do evento ({details.length})</summary><ul>{details.map((detail, detailIndex) => <li key={detailIndex}>{detail}</li>)}</ul><button type="button" className="activity-copy-details" onClick={() => void copyActivityText(details.join("\n"))}><Copy size={12}/> Copiar detalhes</button></details>}
                     </div></article>;
-                }) : <div className="activity-empty"><Activity size={25}/><strong>Nenhuma atividade registrada</strong><p>As etapas e operações aparecerão aqui quando o Core receber uma instrução.</p></div>}
+                })}</div></details>) : <div className="activity-empty"><Activity size={25}/><strong>Nenhuma atividade registrada</strong><p>As etapas e operações aparecerão aqui quando o Core receber uma instrução.</p></div>}
               </section>
             </div>
           ) : activeNav === "tasks" ? (
