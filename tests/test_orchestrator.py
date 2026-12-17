@@ -765,10 +765,10 @@ def test_rejected_model_switch_recursively_splits_failed_subtask_on_primary_mode
         if subtask["depth"] < 2:
             state.record(
                 "model_request_failed",
-                "Insufficient safe output-token headroom for the current context window.",
+                "The current model lacks the capability required for this approved step.",
                 error="Insufficient safe output-token headroom for the current context window.",
             )
-            state.transition(TaskStatus.MAX_ITERATIONS, reason="The small model could not finish this oversized step.")
+            state.transition(TaskStatus.MAX_ITERATIONS, reason="The current model could not complete the step after capability escalation was declined.")
             state.record("max_iterations", "Maximum execution iterations reached.")
             return state
         state.transition(TaskStatus.VERIFYING, reason="Focused child task verification.")

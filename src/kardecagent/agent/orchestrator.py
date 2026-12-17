@@ -1118,8 +1118,19 @@ class Orchestrator:
                     "tool_protocol",
                     "model_empty_response",
                 }
-                if (
+                # A declined capability escalation must not turn into task abandonment.
+                # Non-transient provider/capability failures are also eligible for bounded
+                # decomposition, but transient outages remain on the provider recovery path.
+                decomposable_failure = (
                     final_failure.category.value in splittable_failures
+                    or (
+                        model_switch_declined
+                        and final_failure.category.value == "model_provider"
+                        and not final_failure.retryable
+                    )
+                )
+                if (
+                    decomposable_failure
                     and _decomposition_depth < _max_decomposition_depth
                     and _decomposition_budget[0] >= 2
                 ):
