@@ -2153,7 +2153,8 @@ function App() {
     try {
       const entries = await invoke<ProjectEntry[]>("read_project_entries", { projectRoot: selected, projectPath: selected });
       setProjectRoot(selected); setProjectEntries(entries); setProjectError(null);
-      setProjectCompletionFiles([]);\n      void collectProjectCompletionPaths(selected, entries).then(setProjectCompletionFiles);
+      setProjectCompletionFiles([]);
+      void collectProjectCompletionPaths(selected, entries).then(setProjectCompletionFiles);
       try { localStorage.setItem("kardecagent.studio.lastProject", selected); } catch { /* local preference storage may be unavailable */ }
       rememberProject(selected);
       setOpenedPath(null); setSelectedFile(""); setFileContent(""); setFileDirty(false); setOpenTabs([]); setRunOutput(null);
