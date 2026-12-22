@@ -1,23 +1,31 @@
-# Auditoria da PR #198
+# KardecAgent Improvements Summary
 
-## Resultado da revisão
+## PR #198 — editor project-aware completions
 
-A proposta original desta branch não está pronta para integração.
+Esta branch preserva e corrige a evolução proposta para o autocomplete do Studio. As mudanças são implementadas em `frontend/src/editor/intelligence.ts` e conectadas ao contexto real do workspace em `frontend/src/App.tsx`.
 
-### Editor
+### Melhorias implementadas
 
-A implementação original introduziu uma regressão de sintaxe em `frontend/src/editor/intelligence.ts`: trechos foram inseridos como sequências literais `\\n`, um tipo não foi atualizado para incluir `import`, e o fechamento da função `parseToolDiagnostics` foi removido.
+1. **Gatilho com um caractere:** sugestões locais podem aparecer assim que o usuário começa a digitar; a solicitação sem prefixo continua restrita ao acionamento explícito (`Ctrl+Space`).
+2. **Priorização consistente:** símbolos locais, palavras-chave, diretórios e módulos são ordenados por relevância e alfabeticamente dentro de cada categoria.
+3. **Sugestões de módulos do projeto:** em contextos de importação entre aspas (por exemplo, `from "./...` ou `import ... from "./...`), o editor sugere caminhos relativos reais do workspace.
+4. **Navegação por diretórios:** pastas intermediárias são oferecidas com separadores apropriados, permitindo completar caminhos progressivamente.
+5. **Importações Python:** contextos `from package.` e `import package` convertem caminhos de módulos Python em nomes pontilhados.
+6. **Caminhos do workspace:** caminhos absolutos fornecidos pelo Explorer são relativizados à raiz do projeto antes de serem exibidos, evitando inserir caminhos locais absolutos no código.
+7. **Mais resultados úteis:** o limite de sugestões foi ampliado de 10 para 15 itens.
 
-A revisão funcional também identificou que as sugestões de caminhos de importação e diretórios não funcionavam com o extrator de prefixo existente, que reconhecia apenas identificadores. Assim, essas sugestões não seriam encontradas corretamente durante a digitação. O gatilho automático com um caractere também foi descartado nesta revisão: ele aumenta o ruído do autocomplete sem evidência de ganho suficiente, enquanto `Ctrl+Space` já permite solicitar sugestões explicitamente.
+### Correções de qualidade
 
-Por isso, o provedor de conclusões do editor foi restaurado ao comportamento funcional da `main`, em vez de manter melhorias apenas aparentes.
+- Corrigida a sintaxe e o fechamento das funções TypeScript.
+- O tipo `CompletionKind` agora inclui explicitamente `import`.
+- Sugestões de caminhos usam um extrator de contexto específico; não são filtradas pelo regex de identificadores simples.
+- O caminho da raiz do projeto é passado pelo Studio ao provedor de conclusões.
+- A função de diagnósticos mantém seu retorno ordenado e fechamento correto.
 
 ### Memória
 
-A alteração original em `memory_catalog.py` era somente uma frase de documentação sobre expiração. Não havia metadados de expiração, política de TTL, limpeza ou testes correspondentes. A afirmação foi removida para que a documentação não prometa uma capacidade inexistente.
+Não foi implementado TTL nesta PR. O catálogo de memória existente mantém retenção explícita até o usuário esquecer um registro; a documentação não promete expiração automática.
 
-### Decisão
+### Validação
 
-Esta PR não deve ser integrada como evolução funcional. A correção desta branch tem como objetivo remover regressões e alinhar a documentação com o comportamento real. Qualquer evolução de autocomplete com caminhos/importações deve ser implementada separadamente, com reconhecimento de contexto, integração visual e testes próprios.
-
-Nenhuma funcionalidade de expiração de memória foi implementada nesta PR.
+A compilação frontend já passou no commit de correção anterior. Esta nova evolução ainda precisa passar novamente por TypeScript/Vite, testes Python, verificação Rust e empacotamento Windows antes de qualquer merge.
