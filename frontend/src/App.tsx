@@ -1065,7 +1065,7 @@ function App() {
             }
             return invoke<ProjectEntry[]>("read_project_entries", { projectRoot, projectPath: projectRoot });
           })
-          .then(entries => { setProjectEntries(entries); void collectProjectCompletionPaths(projectRoot, entries).then(setProjectCompletionFiles); })
+          .then(entries => { setProjectEntries(entries); if (projectRoot) void collectProjectCompletionPaths(projectRoot, entries).then(setProjectCompletionFiles); })
           .catch(error => setSemanticNotice("Renomeação aplicada, mas falhou a atualização dos arquivos abertos: " + String(error)));
         setToolEditorDiagnostics([]);
         setSemanticNotice("Símbolo renomeado em " + (result.files || []).length + " arquivo(s).");
