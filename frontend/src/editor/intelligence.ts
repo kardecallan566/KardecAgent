@@ -158,7 +158,7 @@ export function getEditorCompletions(
   const normalized = prefix.toLocaleLowerCase();
   const kindRank: Record<CompletionKind, number> = { symbol: 0, keyword: 1, file: 2, import: 3 };
   const items = [...candidates.values()]
-    .filter(item => item.label.toLocaleLowerCase().startsWith(normalized) && item.label.toLocaleLowerCase() !== normalized)
+    .filter(item => item.label.toLocaleLowerCase().startsWith(normalized) && (item.label.toLocaleLowerCase() !== normalized || item.kind === "import"))
     .sort((a, b) => kindRank[a.kind] - kindRank[b.kind] || a.label.localeCompare(b.label))
     .slice(0, 15);
   return { items, start, end: cursor };
