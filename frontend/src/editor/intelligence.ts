@@ -51,9 +51,12 @@ function pathContext(beforeCursor: string, extension: string): { prefix: string;
     return { prefix, start: beforeCursor.length - prefix.length, pythonDotted: false };
   }
   if (extension === "py" || extension === "pyi") {
-    const python = beforeCursor.match(/\b(?:from|import)\s+([A-Za-z_][\w.]*)$/);
+    const currentLine = beforeCursor.slice(beforeCursor.lastIndexOf("\n") + 1);
+    const fromModule = currentLine.match(/^\s*from\s+([A-Za-z_][\w.]*)$/);
+    const importedModule = currentLine.match(/^\s*import\s+([A-Za-z_][\w.]*)$/);
+    const python = fromModule || importedModule;
     if (python && python[1]) {
-      return { prefix: python[1].replace(/\./g, "/"), start: beforeCursor.length - python[1].length, pythonDotted: true };
+      return { prefix: python[1], start: beforeCursor.length - python[1].length, pythonDotted: true };
     }
   }
   const path = beforeCursor.match(/[A-Za-z0-9_.$@-]*(?:[\\/][A-Za-z0-9_.$@-]*)+$/);
@@ -97,39 +100,51 @@ export function getEditorCompletions(
       if (name) add({ label: name, insertText: name, detail: "Símbolo declarado neste arquivo", kind: "symbol" });
     }
     for (const file of projectFiles) {
+      if (/[\\/]$/.test(file)) continue;
       const relative = normalizeProjectPath(file, projectRoot);
       const name = relative.split("/").pop() || relative;
       const stem = name.replace(/\.[^.]+$/, "");
       if (stem) add({ label: stem, insertText: stem, detail: "Arquivo do projeto · " + relative, kind: "file" });
     }
   } else {
-    for (const file of projectFiles) {
-      const relative = normalizeProjectPath(file, projectRoot);
-      if (!relative) continue;
+    const currentRelative = currentFilePath ? normalizeProjectPath(currentFilePath, projectRoot) : "";
+    const currentDirectory = currentRelative.includes("/") ? currentRelative.slice(0, currentRelative.lastIndexOf("/")) : "";
+    const relativeToCurrentFile = (target: string) => {
+      if (!currentDirectory) return "./" + target;
+      const from = currentDirectory.split("/").filter(Boolean);
+      const to = target.split("/").filter(Boolean);
+      let common = 0;
+      while (common < from.length && common < to.length && from[common] === to[common]) common += 1;
+      const parts = [...Array(from.length - common).fill(".."), ...to.slice(common)];
+      return (parts.length && parts[0] === ".." ? "" : "./") + parts.join("/");
+    };
+
+    for (const entry of projectFiles) {
+      const isDirectory = /[\\/]$/.test(entry);
+      const relative = normalizeProjectPath(entry, projectRoot).replace(/\/$/, "");
+      if (!relative || relative === currentRelative) continue;
+      if (isDirectory) {
+        const target = context.pythonDotted ? relative.replace(/\//g, ".") + "." : relativeToCurrentFile(relative) + "/";
+        add({ label: target, insertText: target, detail: "Pasta do projeto · " + relative, kind: "file" });
+        continue;
+      }
+      const basename = relative.split("/").pop() || relative;
+      if (context.pythonDotted && basename.toLowerCase() === "__init__.py") continue;
       const modulePath = context.pythonDotted
         ? relative.replace(/\.(?:pyi?|py)$/i, "").replace(/\//g, ".")
-        : relative;
-      const candidate = modulePath.startsWith("./") ? modulePath.slice(2) : modulePath;
-      add({
-        label: candidate,
-        insertText: candidate,
-        detail: "Módulo do projeto · " + relative,
-        kind: "import",
-      });
+        : relativeToCurrentFile(relative);
+      add({ label: modulePath, insertText: modulePath, detail: "Módulo do projeto · " + relative, kind: "import" });
       const parts = relative.split("/");
       for (let index = 1; index < parts.length; index += 1) {
         const directory = parts.slice(0, index).join("/");
-        const label = context.pythonDotted ? directory.replace(/\//g, ".") + "." : directory + "/";
-        const insertText = label;
-        add({ label, insertText, detail: "Pasta do projeto · " + directory, kind: "file" });
+        const target = context.pythonDotted ? directory.replace(/\//g, ".") + "." : relativeToCurrentFile(directory) + "/";
+        add({ label: target, insertText: target, detail: "Pasta do projeto · " + directory, kind: "file" });
       }
     }
   }
 
   const normalized = prefix.toLocaleLowerCase();
-  const kindRank: Record<CompletionKind, number> = {
-    symbol: 0, keyword: 1, file: 2, import: 3,
-  };
+  const kindRank: Record<CompletionKind, number> = { symbol: 0, keyword: 1, file: 2, import: 3 };
   const items = [...candidates.values()]
     .filter(item => item.label.toLocaleLowerCase().startsWith(normalized) && item.label.toLocaleLowerCase() !== normalized)
     .sort((a, b) => kindRank[a.kind] - kindRank[b.kind] || a.label.localeCompare(b.label))
