@@ -129,7 +129,6 @@ export function getEditorCompletions(
         continue;
       }
       const basename = relative.split("/").pop() || relative;
-      const lowerPath = relative.toLowerCase();
       if (context.pythonDotted) {
         if (!/\.(?:py|pyi)$/i.test(basename) || basename.toLowerCase() === "__init__.py") continue;
       } else if (!/\.(?:[cm]?[jt]sx?|json)$/i.test(basename)) {
