@@ -648,7 +648,8 @@ function App() {
       return Array.isArray(saved) ? saved.filter((item): item is RecentProject => item && typeof item.path === "string" && typeof item.name === "string" && typeof item.lastOpenedAt === "string").slice(0, 10) : [];
     } catch { return []; }
   });
-  const [projectEntries, setProjectEntries] = useState<ProjectEntry[]>([]);\n  const [projectCompletionFiles, setProjectCompletionFiles] = useState<string[]>([]);
+  const [projectEntries, setProjectEntries] = useState<ProjectEntry[]>([]);
+  const [projectCompletionFiles, setProjectCompletionFiles] = useState<string[]>([]);
   const [projectTreeRevision, setProjectTreeRevision] = useState(0);
   const [projectError, setProjectError] = useState<string | null>(null);
   const [fileSearchOpen, setFileSearchOpen] = useState(false);
@@ -2151,7 +2152,8 @@ function App() {
     }
     try {
       const entries = await invoke<ProjectEntry[]>("read_project_entries", { projectRoot: selected, projectPath: selected });
-      setProjectRoot(selected); setProjectEntries(entries); setProjectError(null);\n      setProjectCompletionFiles([]);\n      void collectProjectCompletionPaths(selected, entries).then(setProjectCompletionFiles);
+      setProjectRoot(selected); setProjectEntries(entries); setProjectError(null);
+      setProjectCompletionFiles([]);\n      void collectProjectCompletionPaths(selected, entries).then(setProjectCompletionFiles);
       try { localStorage.setItem("kardecagent.studio.lastProject", selected); } catch { /* local preference storage may be unavailable */ }
       rememberProject(selected);
       setOpenedPath(null); setSelectedFile(""); setFileContent(""); setFileDirty(false); setOpenTabs([]); setRunOutput(null);
