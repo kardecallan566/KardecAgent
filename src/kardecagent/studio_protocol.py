@@ -14,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from .agent.loop import AgentLoop
-from .agent.cognitive.intent_router import conversational_reply
+from .agent.cognitive.intent_router import classify_intent, conversational_reply
 from .agent.diagnostics import diagnose_failure
 from .agent.memory_catalog import AgentMemoryCatalog
 from .agent.plan import ExecutionPlan
@@ -1935,16 +1935,56 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
             "payload": {"title": instruction, "status": "running"},
         })
 
-        # Clear conversational turns never enter project indexing, planning,
-        # model routing, or tool execution. Ambiguous/action requests continue
-        # through the existing AgentLoop unchanged.
-        reply = conversational_reply(instruction)
+        # Classify before project indexing. Only general informational questions
+        # use the no-tools chat route; all workspace and action requests retain
+        # the existing AgentLoop, plan approval, and single AgentExecutor.
+        intent = classify_intent(instruction)
+        _write({
+            "type": "core.event",
+            "schema_version": 1,
+            "event_id": f"{identifier}:{execution_id}:intent",
+            "execution_id": execution_id,
+            "task_id": identifier,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "payload": {
+                "event_type": "intent_classified",
+                "message": "Cognitive router classified the incoming request.",
+                "data": {
+                    "category": intent.category,
+                    "confidence": intent.confidence,
+                    "reason": intent.reason,
+                    "requires_workspace": intent.requires_workspace,
+                    "requires_approval": intent.requires_approval,
+                },
+            },
+        })
+        reply = conversational_reply(instruction) if intent.category == "conversation" else None
+        if intent.category == "informational":
+            try:
+                reply = agent.answer_informational_question(
+                    instruction, conversation_history=conversation_history
+                )
+            except Exception as exc:
+                _write({
+                    "type": "task.failed",
+                    "schema_version": 1,
+                    "event_id": f"{identifier}:{execution_id}:terminal-error",
+                    "execution_id": execution_id,
+                    "task_id": identifier,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "payload": {
+                        "message": f"Não foi possível responder pela rota informacional: {type(exc).__name__}: {exc}",
+                        "recoverable": True,
+                        "intent": intent.category,
+                    },
+                })
+                continue
         if reply is not None:
             recent_task_outcomes.append({
                 "task": instruction,
                 "status": "completed",
                 "summary": reply,
-                "kind": "conversation",
+                "kind": intent.category,
             })
             del recent_task_outcomes[:-20]
             _write({
@@ -1957,7 +1997,9 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 "payload": {
                     "result_summary": reply,
                     "message": reply,
-                    "conversation_only": True,
+                    "conversation_only": intent.category == "conversation",
+                    "informational_only": intent.category == "informational",
+                    "intent": intent.category,
                     "planning_skipped": True,
                 },
             })
