@@ -929,7 +929,11 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 from .tools.web import search_web
                 from .tools.web_search import obscura_available, search_github_repositories
                 if provider == "web":
-                    results = search_web(query, limit=8)
+                    results = search_web(
+                        query, max_results=8,
+                        allow_domains=agent.settings.web_allow_domains,
+                        deny_domains=agent.settings.web_deny_domains,
+                    )
                 elif provider == "github":
                     results = search_github_repositories(
                         query, limit=8,
