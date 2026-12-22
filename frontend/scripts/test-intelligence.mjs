@@ -33,6 +33,12 @@ test("offers extensionless JavaScript/TypeScript imports relative to the open fi
   assert.ok(result.items.some(item => item.label === "./config.json"));
 });
 
+test("resolves a workspace-root index from a nested file", () => {
+  const sourceText = 'import "../';
+  const result = getEditorCompletions(sourceText, "ts", sourceText.length, ["C:/workspace/index.ts"], false, "C:/workspace", "C:/workspace/src/app.ts");
+  assert.ok(result.items.some(item => item.label === "../" && item.kind === "import"));
+});
+
 test("offers Python modules in dotted notation and hides __init__.py", () => {
   const files = [
     "/workspace/pkg/__init__.py",
