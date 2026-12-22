@@ -30,18 +30,11 @@ A milestone is complete only when its exit gate is satisfied, not when its first
 
 ### Wave 0 — Stabilize the current implementation stack
 
-**Scope:** finish reviewing the current stacked work before building further layers.
+**Scope:** historical consolidation of the L0/L1 project inventory, Studio reliability and initial L2 Python symbol-index work.
 
-- PR #78: hierarchical project inventory (L0/L1).
-- PR #79: Studio reliability, local model identity, task deletion, memory list/forget and Activity Center.
-- PR #80: incremental Python symbol index (initial L2).
+**Implementation status:** PRs #78, #79 and #80 were closed individually after their changes were incorporated through the consolidated PR #107. They are historical references, not open work awaiting review or merge. The current checklist records the delivered inventory, symbol-index and Studio capabilities separately from their remaining benchmark and runtime-validation gates.
 
-**Exit gate:**
-- Review stacked base/head relationships and conflicts.
-- Confirm each PR's current CI and test evidence.
-- Confirm cache paths, invalidation, corruption recovery and project-root boundaries.
-- Keep all PRs unmerged until the user explicitly authorizes merge.
-- Reconcile checklist claims with the actual current code and user-visible Studio behavior.
+**Exit gate status:** the integration/consolidation work is complete. Remaining L0/L1/L2 scale benchmarks, semantic dependency resolution and cross-language retrieval remain tracked under M7; they must not be treated as completed by the historical PR consolidation.
 
 ### Wave 1 — M2: Reliable planning, review and final verification (highest priority)
 
@@ -238,14 +231,15 @@ be overwritten by workspace packages.
 
 ## Current priority queue
 
-1. Review/validate the open stacked PRs #78, #79 and #80; no merge without authorization.
-2. Complete M2 reviewer → coder feedback → final verification/report lifecycle; strict report reconciliation is implemented incrementally, while workspace snapshot reconciliation and real runtime validation remain.
-3. Complete M3 local shared context and typed handoffs.
-4. Continue M4 controlled project memory.
-5. Advance M5 Activity Center and task observability.
-6. Continue M6 adaptive local execution under approval gates.
-7. Resume M7 symbol search and multi-language indexing, with benchmarks.
-8. Evolve M8 IDE integration and M9 security in dependency order.
+1. **M2 runtime closure:** validate report restoration and the full plan → execution → review → reconciliation lifecycle after Core/Studio restart and with real local Ollama models.
+2. **M3 specialist completion:** finish role-specific prompts, shared context rollout, handoff identity/depth/cancellation guarantees and complete per-role trace correlation; retain explicit approval for reassignment.
+3. **M4 controlled memory:** implement scoped project/task/agent memory with provenance, user approval, freshness and cross-project isolation.
+4. **M5 Studio observability:** complete nested-task/delegation visualization, approval details, cancellation and durable UI/Core reconciliation.
+5. **M6 small-model execution:** calibrate context budgets and task-aware routing using repeatable local-model benchmarks; keep model switching approval-gated.
+6. **M7 project intelligence:** add resolved semantic dependencies/cross-language retrieval and 1k/10k/50k synthetic scale benchmarks.
+7. **M8 IDE intelligence and M9 security:** advance shared-index editor features, unified permission checks, process lifecycle/resource ceilings and adversarial validation in dependency order.
+
+The former Wave 0 PR stack (#78–#80) is historical and was consolidated through PR #107; it is no longer an open priority. No item above is considered complete without its checklist evidence and exit gate.
 
 The priority queue is reviewed after each milestone based on test evidence, user feedback and architectural dependencies. It is not permission to skip approval gates or silently change the roadmap.
 
