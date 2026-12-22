@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from .agent.loop import AgentLoop
+from .agent.cognitive.intent_router import conversational_reply
 from .agent.diagnostics import diagnose_failure
 from .agent.memory_catalog import AgentMemoryCatalog
 from .agent.plan import ExecutionPlan
@@ -1933,6 +1934,34 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "payload": {"title": instruction, "status": "running"},
         })
+
+        # Clear conversational turns never enter project indexing, planning,
+        # model routing, or tool execution. Ambiguous/action requests continue
+        # through the existing AgentLoop unchanged.
+        reply = conversational_reply(instruction)
+        if reply is not None:
+            recent_task_outcomes.append({
+                "task": instruction,
+                "status": "completed",
+                "summary": reply,
+                "kind": "conversation",
+            })
+            del recent_task_outcomes[:-20]
+            _write({
+                "type": "task.completed",
+                "schema_version": 1,
+                "event_id": f"{identifier}:{execution_id}:terminal",
+                "execution_id": execution_id,
+                "task_id": identifier,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "payload": {
+                    "result_summary": reply,
+                    "message": reply,
+                    "conversation_only": True,
+                    "planning_skipped": True,
+                },
+            })
+            continue
 
         def forward_event(event: AgentEvent) -> None:
             _write({
