@@ -2258,8 +2258,10 @@ function App() {
 
   async function refreshProjectEntries() {
     if (!projectRoot) return;
-    const entries = await invoke<ProjectEntry[]>("read_project_entries", { projectRoot, projectPath: projectRoot });
+    const root = projectRoot;
+    const entries = await invoke<ProjectEntry[]>("read_project_entries", { projectRoot: root, projectPath: root });
     setProjectEntries(entries);
+    setProjectCompletionFiles(await collectProjectCompletionPaths(root, entries));
     setProjectTreeRevision(revision => revision + 1);
   }
 
