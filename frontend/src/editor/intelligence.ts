@@ -71,6 +71,7 @@ export function getEditorCompletions(
   projectFiles: string[] = [],
   force = false,
   projectRoot?: string,
+  currentFilePath?: string,
 ): { items: EditorCompletion[]; start: number; end: number } {
   const beforeCursor = source.slice(0, cursor);
   const ext = extension.toLowerCase();
