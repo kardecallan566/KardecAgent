@@ -1848,9 +1848,10 @@ function App() {
       source,
       openedPath.split(".").pop() || "",
       cursor,
-      projectEntries.filter(entry => !entry.is_dir).map(entry => entry.path),
+      projectEntries.map(entry => entry.path + (entry.is_dir ? "/" : "")),
       force,
       projectRoot || undefined,
+      openedPath,
     );
     completionRange.current = { start: result.start, end: result.end };
     setEditorCompletions(result.items);
