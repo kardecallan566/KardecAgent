@@ -20,6 +20,7 @@ class AgentMemoryCatalog:
     Project knowledge is stored in the workspace's .kardecagent/memory.json.
     Global preferences use the same filename under the user's profile folder.
     This catalog does not infer or create memories from arbitrary model output.
+    Memories are categorized and can have expiry for temporary data.
     """
 
     VERSION = 1

@@ -43,7 +43,7 @@ export function getEditorCompletions(
   const prefixMatch = source.slice(0, cursor).match(/[A-Za-z_$][\w$]*$/);
   const prefix = prefixMatch?.[0] ?? "";
   const start = cursor - prefix.length;
-  if (!force && prefix.length < 2) return { items: [], start, end: cursor };
+  if (!force && prefix.length < 1) return { items: [], start, end: cursor };
 
   const ext = extension.toLowerCase();
   const language = LANGUAGE_LABEL[ext] || "Linguagem";
@@ -74,15 +74,18 @@ export function getEditorCompletions(
         label: stem, insertText: stem, detail: "Arquivo do projeto · " + file,
         kind: "file",
       });
-    }
+    // Add import-style completion (e.g., "project/path/to/file")\n    const importPath = file.replace(/[\\\\]/g, "/");\n    if (!candidates.has(importPath)) {\n      candidates.set(importPath, {\n        label: importPath,\n        insertText: importPath,\n        detail: "Módulo do projeto · " + file,\n        kind: "import",\n      });\n    }\n    // Add directory stem for folder navigation\n    const dir = importPath.split("/").slice(0, -1).join("/");\n    if (dir && !candidates.has(dir)) {\n      candidates.set(dir, {\n        label: dir + "/",\n        insertText: dir + "/",\n        detail: "Pasta do projeto · " + file,\n        kind: "file",\n      });\n    }\n    }
   }
 
   const normalized = prefix.toLocaleLowerCase();
   const items = [...candidates.values()]
     .filter(item => item.label.toLocaleLowerCase().startsWith(normalized) && item.label !== prefix)
     .sort((a, b) => {
-      const rank = (item: EditorCompletion) => item.kind === "symbol" ? 0 : item.kind === "keyword" ? 1 : 2;
-      return rank(a) - rank(b) || a.label.localeCompare(b.label);
+      const kindRank: Record<string, number> = { keyword: 0, symbol: 1, file: 2 };
+      const aRank = kindRank[a.kind] ?? 3;
+      const bRank = kindRank[b.kind] ?? 3;
+      if (aRank !== bRank) return aRank - bRank;
+      return a.label.localeCompare(b.label);
     })
     .slice(0, 10);
   return { items, start, end: cursor };
@@ -141,4 +144,3 @@ export function parseToolDiagnostics(output: string, file: string): EditorDiagno
     });
   }
   return diagnostics.sort((a, b) => a.line - b.line || a.column - b.column);
-}
