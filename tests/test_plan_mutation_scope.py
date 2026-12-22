@@ -1,6 +1,8 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from kardecagent.agent.executor import AgentExecutor
 from kardecagent.agent.plan import ExecutionPlan
 from kardecagent.project.planning_impact import analyze_plan_impact
@@ -86,7 +88,10 @@ def test_missing_or_empty_approved_scope_fails_closed(tmp_path):
 
 def test_symlink_mutation_target_is_rejected(tmp_path):
     _write(tmp_path, "src/real.py")
-    (tmp_path / "src/alias.py").symlink_to(tmp_path / "src/real.py")
+    try:
+        (tmp_path / "src/alias.py").symlink_to(tmp_path / "src/real.py")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable on this platform")
     plan = _plan("src/real.py", "src/alias.py")
     report = analyze_plan_impact(tmp_path, plan)
     plan = ExecutionPlan(

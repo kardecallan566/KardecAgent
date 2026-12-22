@@ -63,7 +63,10 @@ def test_rejects_paths_outside_workspace_and_symlinks(tmp_path):
     _write(tmp_path, "inside.py")
     outside = tmp_path.parent / "outside.py"
     outside.write_text("", encoding="utf-8")
-    (tmp_path / "linked.py").symlink_to(outside)
+    try:
+        (tmp_path / "linked.py").symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable on this platform")
 
     with pytest.raises(ValueError, match="outside"):
         analyze_python_impact(tmp_path, ["../outside.py"])
@@ -80,7 +83,10 @@ def test_rejects_non_python_changed_files(tmp_path):
 
 def test_does_not_follow_symlink_directories(tmp_path):
     _write(tmp_path, "real/hidden.py", "VALUE = 1\n")
-    (tmp_path / "linked").symlink_to(tmp_path / "real", target_is_directory=True)
+    try:
+        (tmp_path / "linked").symlink_to(tmp_path / "real", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable on this platform")
     _write(tmp_path, "consumer.py", "import hidden\n")
 
     result = analyze_python_impact(tmp_path, ["real/hidden.py"])
@@ -135,7 +141,10 @@ def test_javascript_analyzer_rejects_symlinks_and_outside_paths(tmp_path):
     _write(tmp_path, "inside.ts")
     outside = tmp_path.parent / "outside.ts"
     outside.write_text("", encoding="utf-8")
-    (tmp_path / "linked.ts").symlink_to(outside)
+    try:
+        (tmp_path / "linked.ts").symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable on this platform")
 
     with pytest.raises(ValueError, match="outside"):
         analyze_javascript_impact(tmp_path, ["../outside.ts"])
@@ -196,7 +205,10 @@ def test_project_dispatcher_rejects_symlink_and_outside_paths(tmp_path):
 
     outside = tmp_path.parent / "outside.py"
     outside.write_text("VALUE = 1\n", encoding="utf-8")
-    (tmp_path / "linked.py").symlink_to(outside)
+    try:
+        (tmp_path / "linked.py").symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable on this platform")
 
     with pytest.raises(ValueError, match="outside"):
         analyze_project_impact(tmp_path, ["../outside.py"])

@@ -31,4 +31,6 @@ The active Studio Core process exposes two versioned JSONL commands:
 
 Both commands require `project_root` to resolve to the runtime's existing workspace. A mismatched root, invalid schema, malformed registry or unsafe path is rejected. Responses use `cognitive.registry.snapshot`; failures use `cognitive.registry.error`.
 
-This is the backend protocol slice. It does not yet add the profile editor UI or connect the registry to automatic specialist selection. The registry remains declarative; the dispatcher still requires admission, fresh resource data and explicit user approval.
+## AgentLoop dispatch integration
+
+`AgentLoop` now reads `.kardecagent/cognitive-registry.json` through `CognitiveRegistryStore` during cognitive strategy preparation (failing closed on malformed files without fabricating profiles). When the persistent cognitive brain selects `DELEGATE`, `AgentLoop` routes the handoff through `SpecialistDispatcher` using M4 hardware admission, exclusive lease acquisition, explicit `specialist_dispatch` user approval when required, Ollama lifecycle load/unload, and `AgentLoop.execute_specialist_handoff`. Any rejection, missing profile, or insufficient resource headroom records `cognitive_specialist_fallback` and falls back to decomposition on the authorized model.

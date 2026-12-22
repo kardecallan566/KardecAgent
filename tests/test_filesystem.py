@@ -99,7 +99,10 @@ def test_safe_path_rejects_symlinks_even_when_target_is_inside_workspace(tmp_pat
     fs = ProjectFilesystem(tmp_path)
     (tmp_path / "real").mkdir()
     (tmp_path / "real" / "file.txt").write_text("safe", encoding="utf-8")
-    (tmp_path / "alias").symlink_to(tmp_path / "real", target_is_directory=True)
+    try:
+        (tmp_path / "alias").symlink_to(tmp_path / "real", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable on this platform")
     with pytest.raises(ValueError, match="Symbolic links"):
         fs.read_file("alias/file.txt")
 
@@ -140,7 +143,7 @@ def test_replace_rejects_stale_read_without_losing_external_edit(tmp_path: Path)
     fs = ProjectFilesystem(tmp_path)
     fs.write_file("shared.txt", "value = 1\n")
     expected = hashlib.sha256(b"value = 1\n").hexdigest()
-    (tmp_path / "shared.txt").write_text("value = 1\n# user note\n", encoding="utf-8")
+    (tmp_path / "shared.txt").write_text("value = 1\n# user note\n", encoding="utf-8", newline="\n")
     with pytest.raises(RuntimeError, match="changed concurrently"):
         fs.replace_in_file(
             "shared.txt", "value = 1", "value = 2",
@@ -179,7 +182,7 @@ def test_write_files_transaction_validates_every_fingerprint_before_writing(tmp_
     fs = ProjectFilesystem(tmp_path)
     fs.write_file("one.py", "value = 1\n")
     fs.write_file("two.py", "value = 2\n")
-    (tmp_path / "two.py").write_text("user edit\n", encoding="utf-8")
+    (tmp_path / "two.py").write_text("user edit\n", encoding="utf-8", newline="\n")
 
     with pytest.raises(RuntimeError, match="changed concurrently"):
         fs.write_files_transaction([
