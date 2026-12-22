@@ -5,13 +5,13 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type { RuntimeLimits, RuntimePlanStep, RuntimeSubtask } from "./types/runtime";
 import { getEditorCompletions, getLiveEditorDiagnostics, parseToolDiagnostics, type EditorCompletion, type EditorDiagnostic } from "./editor/intelligence";
 import {
-  Activity, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDot, WandSparkles, Copy,
+  Activity, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDot, WandSparkles, Copy, Github, Plug,
   Clock3, FileCode2, Files, Folder, FolderOpen, GitBranch,
   ListTodo, Plus, Search, ShieldCheck, Workflow, Save,
   Zap, GitFork, Circle, AlertCircle, Settings, Wifi, RefreshCw, X, CheckCircle, Play, FilePlus2, FolderPlus, Terminal, Send, Square, IndentIncrease
 } from "lucide-react";
 
-type NavItem = "explorer" | "projects" | "agent" | "tasks" | "approvals" | "activity" | "skills";
+type NavItem = "explorer" | "projects" | "agent" | "tasks" | "approvals" | "activity" | "skills" | "github" | "apps";
 type SkillLearningProposal = {
   proposal_id: string;
   kind: "improve_skill" | "create_skill";
@@ -37,8 +37,9 @@ type StudioSettings = {
   editorFontSize: number; editorFontFamily: string; lineHeight: number; tabSize: number; wordWrap: boolean; showLineNumbers: boolean;
   shell: "powershell" | "cmd"; terminalFontSize: number;
   uiTheme: "dark" | "midnight" | "light"; uiFontFamily: string; uiFontSize: number; accentColor: "violet" | "cyan" | "blue" | "green";
+  confirmBeforeTaskRemoval: boolean; showWorkspaceOverview: boolean;
 };
-type SettingsSection = "core" | "intelligence" | "apps" | "editor" | "appearance" | "terminal" | "memory" | "diagnostics";
+type SettingsSection = "core" | "intelligence" | "apps" | "editor" | "appearance" | "terminal" | "memory" | "diagnostics" | "workspace";
 type AppSearchResult = { title: string; url: string; snippet: string };
 type CoreDiagnostics = { running: boolean; pid: number | null; python_executable: string | null; launch_mode: string | null; project_root: string | null; last_exit_code: number | null };
 type TerminalDiagnostics = { running: boolean; pid: number | null; last_exit_code: number | null };
@@ -364,7 +365,7 @@ const DEFAULT_SETTINGS: StudioSettings = {
   ollamaUrl: "http://127.0.0.1:11434", model: "qwen3.5:4b", fastModel: "", modelRoutingEnabled: false, cognitiveBrainEnabled: false, cognitiveBrainModel: "", timeout: 180, pythonPath: "", autoStartCore: true,
   editorFontSize: 13, editorFontFamily: "Shantell Sans", lineHeight: 1.6, tabSize: 2, wordWrap: false, showLineNumbers: true,
   shell: "powershell", terminalFontSize: 12,
-  uiTheme: "dark", uiFontFamily: "Shantell Sans", uiFontSize: 13, accentColor: "violet"
+  uiTheme: "dark", uiFontFamily: "Shantell Sans", uiFontSize: 13, accentColor: "violet", confirmBeforeTaskRemoval: true, showWorkspaceOverview: true
 };
 type ProjectEntry = { name: string; path: string; is_dir: boolean };
 type RecentProject = { path: string; name: string; lastOpenedAt: string };
@@ -518,6 +519,57 @@ function App() {
       };
     } catch { return DEFAULT_SETTINGS; }
   });
+  const settingsImportInput = useRef<HTMLInputElement | null>(null);
+  const [settingsTransferNotice, setSettingsTransferNotice] = useState<string | null>(null);
+  function exportStudioSettings() {
+    const payload = { schemaVersion: 1, exportedAt: new Date().toISOString(), settings };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "kardecagent-settings.json";
+    link.click();
+    URL.revokeObjectURL(url);
+    setSettingsTransferNotice("Configurações exportadas. Guarde o arquivo em um local seguro.");
+  }
+
+  async function importStudioSettings(file: File) {
+    try {
+      if (file.size > 1024 * 1024) throw new Error("O arquivo excede o limite de 1 MB.");
+      const parsed: unknown = JSON.parse(await file.text());
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Estrutura JSON inválida.");
+      const payload = parsed as Record<string, unknown>;
+      if (payload.schemaVersion !== 1 || !payload.settings || typeof payload.settings !== "object" || Array.isArray(payload.settings)) {
+        throw new Error("Arquivo incompatível. Selecione uma exportação de configurações do KardecAgent (versão 1).");
+      }
+      const source = payload.settings as Record<string, unknown>;
+      const next = { ...DEFAULT_SETTINGS };
+      const booleanKeys: Array<keyof StudioSettings> = ["modelRoutingEnabled", "cognitiveBrainEnabled", "autoStartCore", "wordWrap", "showLineNumbers", "confirmBeforeTaskRemoval", "showWorkspaceOverview"];
+      const numberKeys: Array<keyof StudioSettings> = ["timeout", "editorFontSize", "lineHeight", "tabSize", "terminalFontSize", "uiFontSize"];
+      const enumValues: Partial<Record<keyof StudioSettings, string[]>> = {
+        shell: ["powershell", "cmd"], uiTheme: ["dark", "midnight", "light"], accentColor: ["violet", "cyan", "blue", "green"]
+      };
+      for (const key of Object.keys(DEFAULT_SETTINGS) as Array<keyof StudioSettings>) {
+        if (!(key in source)) continue;
+        const value = source[key];
+        if (booleanKeys.includes(key)) {
+          if (typeof value !== "boolean") throw new Error("Valor inválido para " + key + ".");
+        } else if (numberKeys.includes(key)) {
+          if (typeof value !== "number" || !Number.isFinite(value)) throw new Error("Valor inválido para " + key + ".");
+        } else {
+          if (typeof value !== "string" || value.length > 2048) throw new Error("Valor inválido para " + key + ".");
+          const allowed = enumValues[key];
+          if (allowed && !allowed.includes(value)) throw new Error("Opção inválida para " + key + ".");
+        }
+        (next as Record<string, unknown>)[key] = value;
+      }
+      setSettings(next);
+      setSettingsTransferNotice("Configurações importadas para revisão. Clique em “Salvar preferências” para aplicá-las.");
+    } catch (error) {
+      setSettingsTransferNotice("Não foi possível importar: " + (error instanceof Error ? error.message : String(error)));
+    }
+  }
+
   const [coreDiagnostics, setCoreDiagnostics] = useState<CoreDiagnostics | null>(null);
   const startupTimer = useRef<ReturnType<typeof window.setTimeout> | null>(null);
   const lastRuntimeHeartbeatAt = useRef<number | null>(null);
@@ -752,9 +804,9 @@ function App() {
   const [activeRuntimeSubtask, setActiveRuntimeSubtask] = useState<string | null>(null);
   const [activeRuntimeStep, setActiveRuntimeStep] = useState<number | null>(null);
   const [runtimeLimits, setRuntimeLimits] = useState<RuntimeLimits | null>(null);
-  const [pendingApproval, setPendingApproval] = useState<{ approvalId: string; kind: "plan" | "high_risk" | "model_switch"; summary: string; risk: string } | null>(null);
+  const [pendingApproval, setPendingApproval] = useState<{ approvalId: string; kind: "plan" | "high_risk" | "model_switch" | "specialist_dispatch"; summary: string; risk: string } | null>(null);
   const [approvalSubmitting, setApprovalSubmitting] = useState(false);
-  const [approvalHistory, setApprovalHistory] = useState<Array<{ approvalId: string; kind: "plan" | "high_risk" | "model_switch"; summary: string; risk: string; status: string }>>([]);
+  const [approvalHistory, setApprovalHistory] = useState<Array<{ approvalId: string; kind: "plan" | "high_risk" | "model_switch" | "specialist_dispatch"; summary: string; risk: string; status: string }>>([]);
   const seenEventIds = useRef(new Set<string>());
   const approvalCommandId = useRef<string | null>(null);
   const runtimeListenersReady = useRef<Promise<void>>(Promise.resolve());
@@ -1117,6 +1169,8 @@ function App() {
         return;
       }
       if (message.type === "runtime.ready") {
+        setAppsSearchEnabled(false);
+        setObscuraEnabled(false);
         setModelAvailability("checking");
         if (typeof message.project_root === "string" && message.project_root.trim()) {
           // Use the canonical workspace path reported by the Core for memory and file commands.
@@ -1139,7 +1193,7 @@ function App() {
         const approval = { approvalId: message.payload.approval_id, kind: message.payload.kind, summary: message.payload.summary, risk: message.payload.risk };
         setPendingApproval(approval);
         setApprovalHistory(items => [...items.filter(item => item.approvalId !== approval.approvalId), { ...approval, status: "Pendente" }].slice(-30));
-        setRuntimeEvents(items => [...items, { id: message.event_id, type: message.type, message: approval.kind === "model_switch" ? "Troca de modelo aguardando sua aprovação." : "Plano aguardando sua aprovação.", taskId: message.task_id, executionId: message.execution_id }].slice(-250));
+        setRuntimeEvents(items => [...items, { id: message.event_id, type: message.type, message: approval.kind === "model_switch" ? "Troca de modelo aguardando sua aprovação." : approval.kind === "specialist_dispatch" ? "Despacho de especialista aguardando sua aprovação." : "Plano aguardando sua aprovação.", taskId: message.task_id, executionId: message.execution_id }].slice(-250));
       } else if (message.type === "core.event") {
         const coreType = message.payload?.event_type || "core.event";
         const eventData = message.payload?.data || {};
@@ -1269,6 +1323,8 @@ function App() {
         setCognitiveRegistrySaving(false);
         setCognitiveRegistryError(message.payload?.message || "Não foi possível acessar os registros cognitivos.");
         setCognitiveRegistryNotice(null);
+      } else if (message.type === "apps.permission.response") {
+        if (message.payload?.available !== true) setAppsSearchError(message.payload?.message || "Não foi possível atualizar a autorização do aplicativo.");
       } else if (message.type === "apps.search.response") {
         if (message.command_id !== appsSearchCommandId.current) return;
         appsSearchCommandId.current = null;
@@ -2445,6 +2501,38 @@ function App() {
     }
   }
 
+  async function updateAppPermission(provider: "web" | "github" | "obscura", capability: "search" | "read_page", enabled: boolean) {
+    if (!projectRoot || runtimeStatus !== "online") {
+      setAppsSearchError("Conecte o Core antes de alterar permissões de aplicativos.");
+      if (provider === "obscura") setObscuraEnabled(false);
+      else setAppsSearchEnabled(false);
+      return;
+    }
+    if (provider === "obscura") setObscuraEnabled(enabled);
+    else setAppsSearchEnabled(enabled);
+    try {
+      await invoke("send_runtime_command", { message: {
+        type: "apps.permission.set", schema_version: 1, command_id: "apps-permission-" + crypto.randomUUID(),
+        payload: { project_root: projectRoot, provider, capability, enabled }
+      }});
+      setAppsSearchError(null);
+    } catch (error) {
+      if (provider === "obscura") setObscuraEnabled(!enabled);
+      else setAppsSearchEnabled(!enabled);
+      setAppsSearchError("Não foi possível atualizar a autorização: " + String(error));
+    }
+  }
+
+  function selectAppsProvider(provider: "web" | "github") {
+    if (appsProvider === provider) return;
+    if (appsSearchEnabled) void updateAppPermission(appsProvider, "search", false);
+    setAppsProvider(provider);
+    setAppsSearchEnabled(false);
+    setAppsSearchResults([]);
+    setAppsSearchError(null);
+    setAppsPageMarkdown(null);
+  }
+
   async function searchApps() {
     if (!projectRoot || runtimeStatus !== "online" || runtimeBusy) {
       setAppsSearchError("Abra um projeto e aguarde o Core ficar ocioso para pesquisar.");
@@ -2464,7 +2552,7 @@ function App() {
     try {
       await invoke("send_runtime_command", { message: {
         type: "apps.search", schema_version: 1, command_id: commandId,
-        payload: { project_root: projectRoot, provider: appsProvider, query: appsSearchQuery.trim(), enabled: true }
+        payload: { project_root: projectRoot, provider: appsProvider, query: appsSearchQuery.trim() }
       }});
     } catch (error) {
       appsSearchCommandId.current = null;
@@ -2482,7 +2570,7 @@ function App() {
     try {
       await invoke("send_runtime_command", { message: {
         type: "apps.page.read", schema_version: 1, command_id: commandId,
-        payload: { project_root: projectRoot, url, enabled: true }
+        payload: { project_root: projectRoot, url }
       }});
     } catch (error) {
       appsPageCommandId.current = null;
@@ -2528,6 +2616,7 @@ function App() {
     if (!projectRoot || runtimeStatus !== "online" || pendingTaskDeleteCommands.current.has(task.id) || ["Em execução", "Validando", "Retomando", "Recebida", "Aguardando aprovação", "Decisão enviada"].includes(
       runtimeTasks.find(item => item.executionId === task.executionId)?.status || ""
     )) return;
+    if (settings.confirmBeforeTaskRemoval && !window.confirm("Remover esta tarefa do histórico do KardecAgent? Os arquivos do projeto não serão apagados.")) return;
     const commandId = crypto.randomUUID();
     pendingTaskDeleteCommands.current.set(task.id, commandId);
     setDeletingTaskIds(items => items.includes(task.id) ? items : [...items, task.id]);
@@ -2592,13 +2681,16 @@ function App() {
           <button className={activeNav === "tasks" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("tasks")} title="Tarefas"><Workflow /></button>
           <button className={activeNav === "approvals" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("approvals")} title="Aprovações"><ShieldCheck /></button>
           <button className={activeNav === "skills" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("skills")} title="Skills"><WandSparkles /></button>
+          <div className="rail-section-divider" />
+          <button className={activeNav === "github" ? "rail-button selected" : "rail-button"} onClick={() => { setActiveNav("github"); selectAppsProvider("github"); }} title="GitHub"><Github /></button>
+          <button className={activeNav === "apps" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("apps")} title="Aplicativos"><Plug /></button>
           <div className="rail-spacer" />
           <button className={activeNav === "activity" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("activity")} title="Atividade"><Activity /></button>
           <button className="rail-button" title="Configurações" onClick={() => setSettingsOpen(true)}><Settings /></button>
         </nav>
 
         {!leftPaneCollapsed && <aside className="sidebar">
-          <div className="sidebar-heading"><span>{activeNav === "explorer" ? "EXPLORER" : activeNav.toUpperCase()}</span>{activeNav === "explorer" && projectRoot ? <div className="sidebar-actions"><button className="icon-button" title="Novo arquivo" onClick={() => void createProjectItem("file")}><FilePlus2 size={14}/></button><button className="icon-button" title="Nova pasta" onClick={() => void createProjectItem("directory")}><FolderPlus size={14}/></button></div> : <button className="icon-button" title="Nova ação"><Plus size={15}/></button>}</div>
+          <div className="sidebar-heading"><span>{activeNav === "explorer" ? "EXPLORER" : activeNav === "github" ? "GITHUB" : activeNav === "apps" ? "APLICATIVOS" : activeNav.toUpperCase()}</span>{activeNav === "explorer" && projectRoot ? <div className="sidebar-actions"><button className="icon-button" title="Novo arquivo" onClick={() => void createProjectItem("file")}><FilePlus2 size={14}/></button><button className="icon-button" title="Nova pasta" onClick={() => void createProjectItem("directory")}><FolderPlus size={14}/></button></div> : (activeNav === "github" || activeNav === "apps") ? <button className="icon-button" title="Configurar aplicativos" onClick={() => { setSettingsSection("apps"); setSettingsOpen(true); }}><Settings size={14}/></button> : <button className="icon-button" title="Nova ação"><Plus size={15}/></button>}</div>
           {activeNav === "explorer" ? (
             <>
               <div className="project-heading"><ChevronDown size={14}/><Folder size={15} className="folder-icon"/> {projectRoot ? projectRoot.replaceAll("\\\\", "/").split("/").filter(Boolean).pop() : "KARDECAGENT"}</div>
@@ -2611,7 +2703,7 @@ function App() {
                   <button className={selectedFile === "styles.css" ? "tree-row file selected-file indent2" : "tree-row file indent2"} onClick={() => setSelectedFile("styles.css")}><FileCode2/><span>styles.css</span></button>
                 </>}
                 {projectEntries.map(entry => <ExplorerEntry key={entry.path} entry={entry} projectRoot={projectRoot!} onOpenFile={openEntry} refreshKey={projectTreeRevision}/>) }
-                {projectError && <div className="tree-row" role="alert">{projectError}</div>}
+                {projectError && <div className="sidebar-error" role="alert"><AlertCircle size={13}/><span>{projectError}</span><button type="button" onClick={() => setProjectError(null)} aria-label="Dispensar erro" title="Dispensar erro"><X size={12}/></button></div>}
               </div>
               <button className="sidebar-bottom workspace-search-trigger" onClick={() => { setFileSearchOpen(true); setFileSearchError(null); }} disabled={!projectRoot}><Search size={14}/> Buscar nos arquivos <span className="shortcut">Ctrl+P</span></button>
             </>
@@ -2621,6 +2713,29 @@ function App() {
               <button className="project-sidebar-action" onClick={() => void createNewProject()}><FolderPlus size={14}/> Criar projeto</button>
               <div className="project-sidebar-heading">Recentes · {recentProjects.length}/10</div>
               {recentProjects.length ? recentProjects.map(project => <button key={project.path} className={projectRoot === project.path ? "project-recent-item selected" : "project-recent-item"} onClick={() => void activateProject(project.path)}><Folder size={14}/><span><strong>{project.name}</strong><small>{project.path}</small></span></button>) : <div className="empty-state"><FolderOpen/><strong>Nenhum projeto recente</strong><small>Abra ou crie um projeto para começar.</small></div>}
+            </div>
+          ) : activeNav === "github" ? (
+            <div className="integration-sidebar">
+              <div className="integration-intro"><Github size={24}/><strong>GitHub</strong><p>Pesquise repositórios e projetos públicos sem sair do Studio.</p></div>
+              <div className="integration-status-row"><span>Pesquisa pública</span><strong className="integration-status-ready">Disponível</strong></div>
+              <label className="integration-search-label">Pesquisar no GitHub
+                <input value={appsSearchQuery} maxLength={500} onChange={event => setAppsSearchQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") void searchApps(); }} placeholder="Repositórios, bibliotecas, issues..."/>
+              </label>
+              <label className="settings-toggle integration-permission"><input type="checkbox" checked={appsProvider === "github" && appsSearchEnabled} onChange={event => { setAppsProvider("github"); void updateAppPermission("github", "search", event.target.checked); }}/> Autorizar pesquisa nesta sessão</label>
+              <button className="integration-primary" disabled={!appsSearchEnabled || !appsSearchQuery.trim() || appsSearchLoading || runtimeStatus !== "online" || runtimeBusy} onClick={() => void searchApps()}>{appsSearchLoading ? "Pesquisando..." : "Pesquisar no GitHub"}</button>
+              {appsSearchError && <div className="integration-error" role="alert">{appsSearchError}</div>}
+              {appsSearchResults.map((result,index) => <article className="integration-result" key={result.url+index}><strong>{result.title}</strong><p>{result.snippet || result.url}</p><a href={result.url} target="_blank" rel="noreferrer">Abrir resultado ↗</a></article>)}
+              <div className="integration-note">Acesso autenticado, repositórios privados, Issues e Pull Requests ainda não estão habilitados. Nenhuma credencial é solicitada nesta integração.</div>
+              <button className="project-sidebar-action" onClick={() => { setSettingsSection("apps"); setSettingsOpen(true); }}>Gerenciar permissões e conectores</button>
+            </div>
+          ) : activeNav === "apps" ? (
+            <div className="integration-sidebar">
+              <div className="integration-intro"><Plug size={24}/><strong>Central de aplicativos</strong><p>Serviços que o KardecAgent pode utilizar, com permissões explícitas e estado de disponibilidade.</p></div>
+              <div className="integration-card"><div><strong>Internet</strong><span className="integration-status-ready">Pesquisa disponível</span></div><p>Busca pública e leitura de páginas com autorização por capacidade.</p><button onClick={() => { selectAppsProvider("web"); setSettingsSection("apps"); setSettingsOpen(true); }}>Configurar Internet</button></div>
+              <div className="integration-card"><div><strong>GitHub</strong><span className="integration-status-ready">Pesquisa pública</span></div><p>Consulta de repositórios públicos. Operações autenticadas ainda em desenvolvimento.</p><button onClick={() => { selectAppsProvider("github"); setSettingsSection("apps"); setSettingsOpen(true); }}>Configurar GitHub</button></div>
+              <div className="integration-card"><div><strong>Obscura</strong><span className={obscuraAvailable ? "integration-status-ready" : "integration-status-pending"}>{obscuraAvailable ? "Instalado" : "Não detectado"}</span></div><p>Leitura de páginas em navegador headless, quando instalado e autorizado.</p><button onClick={() => { setSettingsSection("apps"); setSettingsOpen(true); }}>Configurar Obscura</button></div>
+              <div className="integration-card integration-planned"><div><strong>Google Drive · Slack · Discord · Notion · Jira</strong><span>Roadmap</span></div><p>Conectores futuros permanecem indisponíveis até implementação e validação.</p></div>
+              <button className="project-sidebar-action" onClick={() => { setSettingsSection("apps"); setSettingsOpen(true); }}>Abrir central de permissões</button>
             </div>
           ) : activeNav === "tasks" ? (
             <div className="task-sidebar">{runtimeTasks.length ? runtimeTasks.slice().reverse().map(task => { const removable = !["Em execução", "Validando", "Retomando", "Recebida", "Aguardando aprovação", "Decisão enviada"].includes(task.status); return <div className="task-mini" key={task.executionId}><CircleDot className={task.status === "Em execução" || task.status === "Validando" || task.status === "Retomando" ? "active" : task.status === "Concluída" || task.status === "Verificada" ? "done" : task.status === "Falhou" || task.status === "Recuperável" ? "failed" : "queued"}/><div className="task-mini-content"><strong>{task.title}</strong><small>{task.id.slice(0, 8)} · {task.status}</small>{task.recoverable && <button className="task-resume-button" disabled={runtimeBusy || runtimeStatus !== "online"} onClick={() => resumeTask(task)}><GitBranch size={12}/> Retomar tarefa</button>}</div>{removable && <button className="task-remove-button" disabled={deletingTaskIds.includes(task.id)} title={deletingTaskIds.includes(task.id) ? "Aguardando confirmação do Core" : "Remover do histórico (não apaga arquivos)"} aria-label={"Remover tarefa " + task.title + " do histórico"} onClick={() => void removeTask(task)}>{deletingTaskIds.includes(task.id) ? <RefreshCw size={13} className="spin"/> : <X size={13}/>}</button>}</div>; }) : <div className="empty-state"><ListTodo/><strong>Nenhuma tarefa recebida</strong><small>Envie uma instrução ao gestor na área Agent.</small></div>}</div>
@@ -2643,7 +2758,7 @@ function App() {
                       </>
                     : <p>Nenhuma transação interrompida ou conflito de recuperação foi encontrado neste workspace.</p>}
             </section>
-            {pendingApproval ? <div className="approval-sidebar-card"><ShieldCheck/><strong>Aprovação pendente</strong><small>{pendingApproval.kind === "high_risk" ? "Confirmação adicional de alto risco" : pendingApproval.kind === "model_switch" ? "Troca de modelo aguardando sua decisão" : "Plano aguardando sua decisão"}</small><span>Risco: {pendingApproval.risk}</span></div> : null}{approvalHistory.length ? <div className="approval-history"><strong>Histórico de aprovações</strong>{approvalHistory.slice().reverse().map(item => <article key={item.approvalId}><span>{item.kind === "high_risk" ? "Alto risco" : item.kind === "model_switch" ? "Troca de modelo" : "Plano"}</span><small>{item.status} · risco {item.risk}</small><p>{item.summary}</p></article>)}</div> : !pendingApproval ? <div className="empty-state"><ShieldCheck/><strong>Nenhuma aprovação registrada</strong><small>Solicitações do gestor aparecerão aqui.</small></div> : null}</>) :
+            {pendingApproval ? <div className="approval-sidebar-card"><ShieldCheck/><strong>Aprovação pendente</strong><small>{pendingApproval.kind === "high_risk" ? "Confirmação adicional de alto risco" : pendingApproval.kind === "model_switch" ? "Troca de modelo aguardando sua decisão" : pendingApproval.kind === "specialist_dispatch" ? "Especialista aguardando sua decisão" : "Plano aguardando sua decisão"}</small><span>Risco: {pendingApproval.risk}</span></div> : null}{approvalHistory.length ? <div className="approval-history"><strong>Histórico de aprovações</strong>{approvalHistory.slice().reverse().map(item => <article key={item.approvalId}><span>{item.kind === "high_risk" ? "Alto risco" : item.kind === "model_switch" ? "Troca de modelo" : item.kind === "specialist_dispatch" ? "Especialista" : "Plano"}</span><small>{item.status} · risco {item.risk}</small><p>{item.summary}</p></article>)}</div> : !pendingApproval ? <div className="empty-state"><ShieldCheck/><strong>Nenhuma aprovação registrada</strong><small>Solicitações do gestor aparecerão aqui.</small></div> : null}</>) :
           <div className="empty-state"><Bot/><strong>Agent Workspace</strong><small>Conecte o core para iniciar tarefas.</small></div>}
         </aside>}
 
@@ -3076,7 +3191,20 @@ function App() {
                   if (editorCompletions.length && (event.key === "Enter" || event.key === "Tab")) { event.preventDefault(); applyEditorCompletion(editorCompletions[activeCompletionIndex]); return; }
                   if (event.key === "Escape") { setEditorCompletions([]); setCodeActions([]); setCodeActionsBusy(false); codeActionSource.current = null; codeActionRequest.current = null; return; }
                   if (event.key === "Tab") { event.preventDefault(); const target = event.currentTarget; const start = target.selectionStart; const end = target.selectionEnd; const value = target.value.slice(0, start) + "  " + target.value.slice(end); setFileContent(value); setFileDirty(true); setOpenTabs(tabs => tabs.map(tab => tab.path === openedPath ? { ...tab, content: value, dirty: true } : tab)); requestAnimationFrame(() => { target.selectionStart = target.selectionEnd = start + 2; }); }
-                }} aria-label="Editor de código" /></div>{codeActions.length > 0 && <div className="editor-completions code-actions-menu" role="listbox" aria-label="Ações rápidas de Python">{codeActions.map(action => <button key={action.id} onMouseDown={event => { event.preventDefault(); applyPythonCodeAction(action); }}><span className="completion-kind symbol">⚡</span><strong>{action.title}</strong><small>{action.code} · correção segura</small></button>)}</div>}{editorCompletions.length > 0 && <div className="editor-completions" role="listbox" aria-label="Sugestões de código">{editorCompletions.map((item, index) => <button key={item.kind + ":" + item.label} className={index === activeCompletionIndex ? "selected" : ""} role="option" aria-selected={index === activeCompletionIndex} onMouseDown={event => { event.preventDefault(); applyEditorCompletion(item); }}><span className={"completion-kind " + item.kind}>{item.kind === "keyword" ? "K" : item.kind === "symbol" ? "ƒ" : "F"}</span><strong>{item.label}</strong><small>{item.detail}</small></button>)}</div>}</div></div> : <div className="welcome"><div className="welcome-icon"><Zap size={24}/></div><h1>KardecAgent <span>Studio</span></h1><p>Seu ambiente de desenvolvimento orientado por agentes.</p><div className="welcome-actions"><button onClick={openProject}><Folder size={15}/> Abrir projeto</button><button className="secondary" onClick={() => setActiveNav("tasks")}><Plus size={15}/> Ver processos</button></div><div className="quick-grid"><div><span className="quick-label">WORKSPACE</span><strong>{projectRoot ? projectRoot.replaceAll("\\\\", "/").split("/").filter(Boolean).pop() : "Projeto local"}</strong><small>{projectRoot || "Selecione uma pasta para começar"}</small></div><div><span className="quick-label">RUNTIME</span><strong className="status-muted">{runtimeStatus === "online" ? "Conectado" : runtimeStatus === "connecting" ? "Conectando" : "Desconectado"}</strong><small>{runtimeError || (runtimeStatus === "online" ? (modelAvailability === "checking" ? "Core ativo; verificando Ollama e modelo configurado" : modelAvailability === "available" ? "Ollama acessível e modelo instalado (inferência ainda não testada)" : modelAvailability === "unavailable" ? "Core ativo, mas Ollama ou modelo configurado indisponível" : "Core ativo; estado do modelo ainda não verificado") : "Abra um projeto para iniciar o core Python")}</small></div></div></div>}
+                }} aria-label="Editor de código" /></div>{codeActions.length > 0 && <div className="editor-completions code-actions-menu" role="listbox" aria-label="Ações rápidas de Python">{codeActions.map(action => <button key={action.id} onMouseDown={event => { event.preventDefault(); applyPythonCodeAction(action); }}><span className="completion-kind symbol">⚡</span><strong>{action.title}</strong><small>{action.code} · correção segura</small></button>)}</div>}{editorCompletions.length > 0 && <div className="editor-completions" role="listbox" aria-label="Sugestões de código">{editorCompletions.map((item, index) => <button key={item.kind + ":" + item.label} className={index === activeCompletionIndex ? "selected" : ""} role="option" aria-selected={index === activeCompletionIndex} onMouseDown={event => { event.preventDefault(); applyEditorCompletion(item); }}><span className={"completion-kind " + item.kind}>{item.kind === "keyword" ? "K" : item.kind === "symbol" ? "ƒ" : "F"}</span><strong>{item.label}</strong><small>{item.detail}</small></button>)}</div>}</div></div> : projectRoot && settings.showWorkspaceOverview ? <div className="workspace-home">
+                <div className="workspace-home-heading"><div><span className="eyebrow">WORKSPACE ATIVO</span><h1>{projectRoot.replaceAll("\\\\", "/").split("/").filter(Boolean).pop() || "Projeto"}</h1><p>{projectRoot}</p></div><span className={`workspace-runtime-pill ${runtimeStatus}`}><i/>{runtimeStatus === "online" ? "Core conectado" : runtimeStatus === "connecting" ? "Conectando ao Core" : "Core desconectado"}</span></div>
+                <div className="workspace-home-actions"><button onClick={() => setActiveNav("explorer")}><Files size={15}/> Explorar arquivos</button><button className="secondary" onClick={() => setActiveNav("tasks")}><Workflow size={15}/> Processos e tarefas</button><button className="secondary" onClick={() => setActiveNav("activity")}><Activity size={15}/> Atividade</button></div>
+                <div className="workspace-overview-grid">
+                  <article><span>ARQUIVOS NO EXPLORER</span><strong>{projectEntries.length}</strong><small>Itens encontrados na raiz e pastas carregadas</small></article>
+                  <article><span>TAREFAS RECENTES</span><strong>{runtimeTasks.length}</strong><small>{runtimeTasks.filter(task => ["Em execução", "Validando", "Retomando"].includes(task.status)).length} em andamento</small></article>
+                  <article><span>MODELO PRINCIPAL</span><strong>{settings.model || "Não configurado"}</strong><small>{modelAvailability === "available" ? "Modelo instalado · inferência não testada" : modelAvailability === "checking" ? "Verificando disponibilidade" : modelAvailability === "unavailable" ? "Modelo indisponível" : "Estado ainda não verificado"}</small></article>
+                </div>
+                <section className="workspace-recent-files"><div className="workspace-section-heading"><strong>Arquivos abertos</strong><span>{openTabs.length} aba(s)</span></div>
+                  {openTabs.length ? openTabs.slice(-6).reverse().map(tab => <button key={tab.path} onClick={() => { setOpenedPath(tab.path); setSelectedFile(tab.name); setFileContent(tab.content); setFileDirty(tab.dirty); }}><FileCode2 size={15}/><span><strong>{tab.name}{tab.dirty ? " · não salvo" : ""}</strong><small>{tab.path}</small></span><ChevronRight size={14}/></button>) : <p>Abra um arquivo pelo Explorer para começar a trabalhar. O painel do Agent permanece disponível ao lado.</p>}
+                </section>
+                <div className="workspace-home-hint"><Zap size={15}/><span>Peça ao Agent para investigar uma dúvida, planejar uma alteração ou executar uma tarefa. Mudanças continuam sujeitas à aprovação.</span></div>
+                {runtimeError && <div className="workspace-runtime-error" role="alert"><AlertCircle size={14}/><span>{runtimeError}</span><button onClick={() => setRuntimeError(null)} aria-label="Dispensar erro"><X size={13}/></button></div>}
+              </div> : <div className="welcome"><div className="welcome-icon"><Zap size={24}/></div><h1>KardecAgent <span>Studio</span></h1><p>Seu ambiente de desenvolvimento orientado por agentes.</p><div className="welcome-actions"><button onClick={openProject}><Folder size={15}/> Abrir projeto</button><button className="secondary" onClick={() => setActiveNav("tasks")}><Plus size={15}/> Ver processos</button></div><div className="quick-grid"><div><span className="quick-label">WORKSPACE</span><strong>Projeto local</strong><small>Selecione uma pasta para começar</small></div><div><span className="quick-label">RUNTIME</span><strong className="status-muted">{runtimeStatus === "online" ? "Conectado" : runtimeStatus === "connecting" ? "Conectando" : "Desconectado"}</strong><small>{runtimeError || (runtimeStatus === "online" ? (modelAvailability === "checking" ? "Core ativo; verificando Ollama e modelo configurado" : modelAvailability === "available" ? "Ollama acessível e modelo instalado (inferência ainda não testada)" : modelAvailability === "unavailable" ? "Core ativo, mas Ollama ou modelo configurado indisponível" : "Core ativo; estado do modelo ainda não verificado") : "Abra um projeto para iniciar o core Python")}</small></div></div></div>}
               </div>
               <div className="bottom-panel"><div className="panel-tabs">{["Atividades","Output","Problemas","Terminal","Alterações"].map(tab => <button key={tab} className={bottomPanel === tab ? "panel-tab active" : "panel-tab"} onClick={() => setBottomPanel(tab)}>{tab}</button>)}<button className="panel-collapse"><ChevronDown size={14}/></button></div><div className="panel-content">{bottomPanel === "Alterações" ? <div className="git-panel">
                 <div className="git-toolbar"><div><strong>{gitStatus?.branch || "Git"}</strong><small>{gitStatus ? gitStatus.ahead + " à frente · " + gitStatus.behind + " atrás" + (gitStatus.truncated ? " · primeiros 5.000 arquivos" : "") : "Estado do repositório"}</small></div><button onClick={() => void refreshGitStatus()} disabled={gitLoading}><RefreshCw size={13}/>{gitLoading ? "Atualizando..." : "Atualizar"}</button></div>
@@ -3154,10 +3282,10 @@ function App() {
               })()}
             </div>}
             {pendingApproval ? <div className="approval-prompt">
-              <div className="approval-prompt-head"><ShieldCheck size={18}/><strong>{pendingApproval.kind === "high_risk" ? "Aprovação adicional de alto risco" : pendingApproval.kind === "model_switch" ? "Autorizar troca de modelo" : "Aprovar plano de execução"}</strong></div>
+              <div className="approval-prompt-head"><ShieldCheck size={18}/><strong>{pendingApproval.kind === "high_risk" ? "Aprovação adicional de alto risco" : pendingApproval.kind === "model_switch" ? "Autorizar troca de modelo" : pendingApproval.kind === "specialist_dispatch" ? "Autorizar despacho de especialista" : "Aprovar plano de execução"}</strong></div>
               <span className="approval-risk">RISCO: {pendingApproval.risk.toUpperCase()}</span>
               <pre>{pendingApproval.summary}</pre>
-              <div className="approval-actions"><button onClick={() => respondToApproval("reject")} className="approval-reject" disabled={approvalSubmitting}>Rejeitar</button><button onClick={() => respondToApproval("approve")} className="approval-accept" disabled={approvalSubmitting}>{approvalSubmitting ? "Enviando..." : pendingApproval.kind === "model_switch" ? "Aprovar troca" : "Aprovar execução"}</button></div>
+              <div className="approval-actions"><button onClick={() => respondToApproval("reject")} className="approval-reject" disabled={approvalSubmitting}>Rejeitar</button><button onClick={() => respondToApproval("approve")} className="approval-accept" disabled={approvalSubmitting}>{approvalSubmitting ? "Enviando..." : pendingApproval.kind === "model_switch" ? "Aprovar troca" : pendingApproval.kind === "specialist_dispatch" ? "Aprovar especialista" : "Aprovar execução"}</button></div>
             </div> : chatMessages.length === 0 ? <div className="agent-empty"><div className="agent-orb"><Bot size={24}/></div><strong>Pronto para trabalhar</strong><p>Abra um projeto e descreva o que deseja construir. O KardecAgent planeja, executa e valida com você no controle.</p></div> : null}
             <div className="agent-composer">
               <label htmlFor="manager-instruction">Instrução para o gestor</label>
@@ -3184,6 +3312,7 @@ function App() {
               <button className={settingsSection === "terminal" ? "active" : ""} onClick={() => setSettingsSection("terminal")}><Terminal size={15}/> Terminal</button>
               <button className={settingsSection === "memory" ? "active" : ""} onClick={() => { setSettingsSection("memory"); void loadMemory(); }}><Bot size={15}/> Memória do agente</button>
               <button className={settingsSection === "diagnostics" ? "active" : ""} onClick={() => { setSettingsSection("diagnostics"); void refreshCoreDiagnostics(); }}><Activity size={15}/> Diagnóstico</button>
+              <button className={settingsSection === "workspace" ? "active" : ""} onClick={() => setSettingsSection("workspace")}><Folder size={15}/> Workspace e segurança</button>
             </nav>
             <div className="settings-page">
               {settingsSection === "core" && <>
@@ -3282,7 +3411,7 @@ function App() {
                       {icon:"💬",name:"Texto e conversação",group:"Linguagem",description:"Chat, explicações, síntese e interação com o usuário.",live:true},
                       {icon:"💻",name:"Código e engenharia",group:"Desenvolvimento",description:"Leitura e alteração de arquivos, planejamento, ferramentas e verificação pelo AgentLoop.",live:true},
                       {icon:"🧠",name:"Raciocínio e planejamento",group:"Cognitivo",description:"Cérebro persistente, decomposição de tarefas e coordenação de especialistas.",live:true},
-                      {icon:"🧩",name:"Agentes especialistas",group:"Agentes",description:"Base KIP, perfis, admissão e execução autorizada; integração automática ao fluxo principal ainda pendente.",live:false},
+                      {icon:"🧩",name:"Agentes especialistas",group:"Agentes",description:"Registro do projeto, admissão M4, protocolo KIP e delegação com aprovação explícita integrados ao AgentLoop (opt-in via cérebro cognitivo).",live:true},
                       {icon:"🎨",name:"Geração de imagens",group:"Imagem",description:"Criação e edição de imagens por provedores especializados.",live:false},
                       {icon:"👁️",name:"Visão computacional",group:"Imagem",description:"Análise visual, leitura de imagens e compreensão multimodal.",live:false},
                       {icon:"🎙️",name:"Geração de áudio e voz",group:"Áudio",description:"Síntese de fala, vozes e geração de áudio.",live:false},
@@ -3313,11 +3442,11 @@ function App() {
                 <div className="settings-page-heading"><strong>Aplicativos e conectores</strong><p>Gerencie quais serviços o agente pode consultar. As pesquisas desta primeira etapa são somente leitura e exigem ativação explícita.</p></div>
                 <div className="settings-section">
                   <div className="settings-section-title"><Search size={16}/><strong>Pesquisa na internet</strong></div>
-                  <label className="settings-toggle"><input type="checkbox" checked={appsSearchEnabled} onChange={event => setAppsSearchEnabled(event.target.checked)}/> Permitir pesquisas públicas nos provedores selecionados</label>
+                  <label className="settings-toggle"><input type="checkbox" checked={appsSearchEnabled} onChange={event => void updateAppPermission(appsProvider, "search", event.target.checked)}/> Permitir pesquisas públicas nos provedores selecionados</label>
                   <p className="settings-help">A pesquisa na internet reutiliza o serviço web existente; a opção GitHub consulta a API pública oficial. O KardecAgent recebe título, URL e resumo; nenhum login ou credencial é enviado.</p>
                   <div className="settings-actions">
-                    <button className={appsProvider === "web" ? "settings-primary" : "settings-secondary"} onClick={() => { setAppsProvider("web"); setAppsSearchResults([]); setAppsPageMarkdown(null); }}>Internet</button>
-                    <button className={appsProvider === "github" ? "settings-primary" : "settings-secondary"} onClick={() => { setAppsProvider("github"); setAppsSearchResults([]); setAppsPageMarkdown(null); }}>GitHub</button>
+                    <button className={appsProvider === "web" ? "settings-primary" : "settings-secondary"} onClick={() => { if (appsSearchEnabled) void updateAppPermission(appsProvider, "search", false); setAppsProvider("web"); setAppsSearchEnabled(false); setAppsSearchResults([]); setAppsPageMarkdown(null); }}>Internet</button>
+                    <button className={appsProvider === "github" ? "settings-primary" : "settings-secondary"} onClick={() => { if (appsSearchEnabled) void updateAppPermission(appsProvider, "search", false); setAppsProvider("github"); setAppsSearchEnabled(false); setAppsSearchResults([]); setAppsPageMarkdown(null); }}>GitHub</button>
                   </div>
                   <label>O que deseja pesquisar?
                     <input value={appsSearchQuery} maxLength={500} onChange={event => setAppsSearchQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") void searchApps(); }} placeholder={appsProvider === "github" ? "Ex.: headless browser Rust automation" : "Ex.: documentação de Python asyncio"}/>
@@ -3334,7 +3463,7 @@ function App() {
                 </div>
                 <div className="settings-section">
                   <div className="settings-section-title"><Workflow size={16}/><strong>Navegador Obscura</strong></div>
-                  <label className="settings-toggle"><input type="checkbox" checked={obscuraEnabled} disabled={!obscuraAvailable} onChange={event => setObscuraEnabled(event.target.checked)}/> Permitir leitura de páginas com Obscura</label>
+                  <label className="settings-toggle"><input type="checkbox" checked={obscuraEnabled} disabled={!obscuraAvailable} onChange={event => void updateAppPermission("obscura", "read_page", event.target.checked)}/> Permitir leitura de páginas com Obscura</label>
                   <p className="settings-help">{obscuraAvailable ? "Obscura foi encontrado no PATH. A leitura de páginas usa o modo normal, sem stealth e sem acesso à rede privada." : "Obscura não foi detectado no PATH nesta sessão. Instale o binário oficial para habilitar a leitura de páginas completas."}</p>
                   {appsPageMarkdown && <pre className="diagnostic-logs" style={{maxHeight:420,overflow:"auto",whiteSpace:"pre-wrap"}}>{appsPageMarkdown}</pre>}
                   <small>Projeto de referência: h4ckf0r0day/obscura · navegador headless em Rust, compatibilidade CDP e servidor MCP.</small>
@@ -3410,6 +3539,33 @@ function App() {
                     <div className="diagnostic-row"><span>{item.scope === "project" ? "Este projeto" : "Preferência geral"} · {item.category}</span><button className="settings-secondary" disabled={memoryLoading || runtimeBusy} onClick={() => void forgetMemory(item.id)}>Esquecer</button></div>
                     <p>{item.content}</p>
                   </article>)}
+                </div>
+              </>}
+              {settingsSection === "workspace" && <>
+                <div className="settings-page-heading"><strong>Workspace e segurança</strong><p>Defina como o Studio confirma ações que alteram o histórico e organiza seu ambiente.</p></div>
+                <div className="settings-section">
+                  <div className="settings-section-title"><Save size={16}/><strong>Backup das configurações</strong></div>
+                  <p className="settings-help">Exporte suas preferências para transferi-las entre instalações ou recuperar sua configuração. O arquivo inclui endereço e nomes de modelos, mas não contém tokens ou credenciais de conectores.</p>
+                  <div className="settings-transfer-actions">
+                    <button onClick={exportStudioSettings}><Save size={14}/> Exportar configurações</button>
+                    <button onClick={() => settingsImportInput.current?.click()}><FolderOpen size={14}/> Importar arquivo</button>
+                    <input ref={settingsImportInput} type="file" accept="application/json,.json" hidden onChange={event => { const file = event.currentTarget.files?.[0]; if (file) void importStudioSettings(file); event.currentTarget.value = ""; }}/>
+                  </div>
+                  {settingsTransferNotice && <div className="settings-transfer-notice" role="status">{settingsTransferNotice}</div>}
+                </div>
+                <div className="settings-section">
+                  <div className="settings-section-title"><ShieldCheck size={16}/><strong>Confirmações</strong></div>
+                  <label className="settings-toggle"><input type="checkbox" checked={settings.confirmBeforeTaskRemoval} onChange={event => setSettings(current => ({...current, confirmBeforeTaskRemoval: event.target.checked}))}/> Confirmar antes de remover tarefas do histórico</label>
+                  <p className="settings-help">Quando ativada, o Studio pede confirmação antes de remover uma tarefa concluída ou falha do histórico. Isso não apaga arquivos do projeto.</p>
+                  <label className="settings-toggle"><input type="checkbox" checked={settings.showWorkspaceOverview} onChange={event => setSettings(current => ({...current, showWorkspaceOverview: event.target.checked}))}/> Mostrar painel de visão geral ao abrir um workspace</label>
+                  <p className="settings-help">Desative para abrir diretamente a área de trabalho sem o dashboard contextual da página inicial.</p>
+                </div>
+                <div className="settings-section">
+                  <div className="settings-section-title"><Folder size={16}/><strong>Workspace atual</strong></div>
+                  <div className="diagnostic-row"><span>Projeto ativo</span><strong>{projectRoot || "Nenhum projeto aberto"}</strong></div>
+                  <div className="diagnostic-row"><span>Arquivos listados</span><strong>{projectEntries.length}</strong></div>
+                  <div className="diagnostic-row"><span>Abas abertas</span><strong>{openTabs.length}</strong></div>
+                  <p className="settings-help">As permissões dos conectores são temporárias por sessão e precisam ser concedidas explicitamente. Ações externas continuam sujeitas às aprovações do Core.</p>
                 </div>
               </>}
               {settingsSection === "diagnostics" && <>

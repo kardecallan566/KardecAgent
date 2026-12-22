@@ -30,7 +30,7 @@ Esta entrega acrescenta a ponte de dispatch: KIP, admissão M4, lease, lifecycle
 - [x] Registrar apenas ação, reason code, modelo e identidade do executor; não persistir chain-of-thought nem histórico conversacional no contexto cerebral.
 - [x] Manter o cérebro residente com `keep_alive=-1` antes da decisão e preservar o executor único do AgentLoop.
 - [x] Falha de residência/inferência/schema do cérebro retorna ao fluxo adaptativo determinístico sem abandonar a tarefa.
-- [ ] Ligar o registry persistente de especialistas/modelos ao Studio e habilitar delegação real KIP no ciclo automático.
+- [x] Ligar o registry persistente de especialistas/modelos ao Studio e habilitar delegação real KIP no ciclo automático.
 - [ ] Validar integração end-to-end e CI antes de habilitar por padrão.
 
 ## Política de fallback
@@ -65,6 +65,12 @@ O runtime do AgentLoop agora pode ativar a decisão cognitiva automaticamente ap
 - `decompose` e `investigate` solicitam decomposição pelo Orchestrator existente; `execute` mantém a execução direta. Outras ações não autorizam ações adicionais e deixam o fluxo adaptativo existente decidir.
 - A recusa de troca de modelo continua prevalecendo sobre qualquer decisão do cérebro e sempre força decomposição com o modelo autorizado.
 - Residência indisponível, timeout, resposta inválida ou erro de inferência gera evento observável e fallback para o comportamento determinístico existente.
-- A delegação automática ainda aguarda a integração do registry persistente de especialistas/modelos ao runtime do Studio; nenhum especialista é inventado ou autorizado implicitamente nesta fatia.
+- A ativação permanece opt-in até que a validação end-to-end em Ollama local real e o CI estejam concluídos.
 
-A ativação permanece opt-in até que a integração do registry e os testes end-to-end de delegação estejam concluídos. Isso evita transformar a indisponibilidade de um modelo auxiliar em indisponibilidade do agente.
+## M6.4 — Integração do registry persistente e delegação real KIP no AgentLoop
+
+- `AgentLoop._decide_cognitive_strategy` carrega `.kardecagent/cognitive-registry.json` via `CognitiveRegistryStore` em modo fail-closed (`cognitive_registry_unavailable` em caso de snapshot malformado) e fornece os IDs registrados em `BrainContext.available_specialists`.
+- Quando o cérebro retorna `BrainAction.DELEGATE`, `AgentLoop` aciona `SpecialistDispatcher` com snapshot fresco de hardware, admissão M4, lease exclusivo, pedido explícito de aprovação (`specialist_dispatch` no protocolo do Studio) quando exigido pelo perfil ou pela decisão, e carregamento/descarregamento explícito via `OllamaModelLifecycleManager`.
+- A execução do especialista reutiliza exclusivamente `AgentLoop.execute_specialist_handoff` sobre o escopo de arquivos explicitamente extraído do plano aprovado.
+- Recusa de aprovação, recusa prévia de troca de modelo (`model_switch_declined`), escopo não explícito no plano, perfil ausente ou recursos insuficientes registram `cognitive_specialist_fallback` e retornam ao fluxo determinístico de decomposição com o modelo autorizado.
+- Após conclusão do especialista, o loop pai executa verificação (`executor.verify`), revisão independente (`_review_scoped_integration`) e reconciliação completa de `execution_report`.
