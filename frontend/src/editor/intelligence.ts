@@ -141,9 +141,12 @@ export function getEditorCompletions(
       const moduleTarget = moduleFile.toLowerCase() === "index"
         ? withoutExtension.slice(0, Math.max(0, withoutExtension.lastIndexOf("/")))
         : withoutExtension;
+      const resolvedModulePath = context.pythonDotted ? "" : relativeToCurrentFile(moduleTarget);
       const modulePath = context.pythonDotted
         ? moduleTarget.replace(/\//g, ".")
-        : relativeToCurrentFile(moduleTarget);
+        : !moduleTarget && !resolvedModulePath.endsWith("/")
+          ? resolvedModulePath + "/"
+          : resolvedModulePath;
       if (!modulePath || modulePath === "./.") continue;
       add({ label: modulePath, insertText: modulePath, detail: "Módulo do projeto · " + relative, kind: "import" });
       const parts = relative.split("/");
