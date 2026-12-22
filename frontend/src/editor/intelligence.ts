@@ -1,4 +1,4 @@
-export type CompletionKind = "keyword" | "symbol" | "file";
+export type CompletionKind = "keyword" | "symbol" | "file" | "import";
 
 export interface EditorCompletion {
   label: string;
@@ -33,58 +33,106 @@ const LANGUAGE_LABEL: Record<string, string> = {
   ts: "TypeScript", tsx: "TypeScript/React", rs: "Rust", go: "Go",
 };
 
+function normalizeProjectPath(file: string, projectRoot?: string): string {
+  let normalized = file.replace(/\\/g, "/");
+  if (projectRoot) {
+    const root = projectRoot.replace(/\\/g, "/").replace(/\/$/, "");
+    if (normalized.toLowerCase().startsWith((root + "/").toLowerCase())) {
+      normalized = normalized.slice(root.length + 1);
+    }
+  }
+  return normalized.replace(/^\.\//, "").replace(/^\/+/, "");
+}
+
+function pathContext(beforeCursor: string, extension: string): { prefix: string; start: number; pythonDotted: boolean } | null {
+  const quoted = beforeCursor.match(/(?:\bfrom\s*|\bimport\s*|\brequire\s*\(\s*|\bimport\s*\(\s*)["']([^"']*)$/);
+  if (quoted) {
+    const prefix = quoted[1] || "";
+    return { prefix, start: beforeCursor.length - prefix.length, pythonDotted: false };
+  }
+  if (extension === "py" || extension === "pyi") {
+    const python = beforeCursor.match(/\b(?:from|import)\s+([A-Za-z_][\w.]*)$/);
+    if (python && python[1]) {
+      return { prefix: python[1].replace(/\./g, "/"), start: beforeCursor.length - python[1].length, pythonDotted: true };
+    }
+  }
+  const path = beforeCursor.match(/[A-Za-z0-9_.$@-]*(?:[\\/][A-Za-z0-9_.$@-]*)+$/);
+  if (path) {
+    const prefix = path[0].replace(/\\/g, "/");
+    return { prefix, start: beforeCursor.length - path[0].length, pythonDotted: false };
+  }
+  return null;
+}
+
 export function getEditorCompletions(
   source: string,
   extension: string,
   cursor: number,
   projectFiles: string[] = [],
   force = false,
+  projectRoot?: string,
 ): { items: EditorCompletion[]; start: number; end: number } {
-  const prefixMatch = source.slice(0, cursor).match(/[A-Za-z_$][\w$]*$/);
-  const prefix = prefixMatch?.[0] ?? "";
-  const start = cursor - prefix.length;
-  if (!force && prefix.length < 2) return { items: [], start, end: cursor };
-
+  const beforeCursor = source.slice(0, cursor);
   const ext = extension.toLowerCase();
+  const context = pathContext(beforeCursor, ext);
+  const identifierMatch = beforeCursor.match(/[A-Za-z_$][\w$]*$/);
+  const prefix = context?.prefix ?? identifierMatch?.[0] ?? "";
+  const start = context?.start ?? cursor - prefix.length;
+  if (!force && prefix.length < 1) return { items: [], start, end: cursor };
+
   const language = LANGUAGE_LABEL[ext] || "Linguagem";
   const candidates = new Map<string, EditorCompletion>();
-  for (const keyword of KEYWORDS[ext] || []) {
-    candidates.set(keyword, {
-      label: keyword, insertText: keyword, detail: language + " · palavra-chave",
-      kind: "keyword",
-    });
-  }
+  const add = (item: EditorCompletion) => {
+    if (!candidates.has(item.label)) candidates.set(item.label, item);
+  };
 
-  const declarations = /\b(?:def|class|function|const|let|var|type|interface|enum|struct|fn|func)\s+([A-Za-z_$][\w$]*)/g;
-  for (const match of source.matchAll(declarations)) {
-    const name = match[1];
-    if (name && !candidates.has(name)) {
-      candidates.set(name, {
-        label: name, insertText: name, detail: "Símbolo declarado neste arquivo",
-        kind: "symbol",
-      });
+  if (!context) {
+    for (const keyword of KEYWORDS[ext] || []) {
+      add({ label: keyword, insertText: keyword, detail: language + " · palavra-chave", kind: "keyword" });
     }
-  }
-
-  for (const file of projectFiles) {
-    const name = file.split(/[\\/]/).pop() || file;
-    const stem = name.replace(/\.[^.]+$/, "");
-    if (stem && !candidates.has(stem)) {
-      candidates.set(stem, {
-        label: stem, insertText: stem, detail: "Arquivo do projeto · " + file,
-        kind: "file",
+    const declarations = /\b(?:def|class|function|const|let|var|type|interface|enum|struct|fn|func)\s+([A-Za-z_$][\w$]*)/g;
+    for (const match of source.matchAll(declarations)) {
+      const name = match[1];
+      if (name) add({ label: name, insertText: name, detail: "Símbolo declarado neste arquivo", kind: "symbol" });
+    }
+    for (const file of projectFiles) {
+      const relative = normalizeProjectPath(file, projectRoot);
+      const name = relative.split("/").pop() || relative;
+      const stem = name.replace(/\.[^.]+$/, "");
+      if (stem) add({ label: stem, insertText: stem, detail: "Arquivo do projeto · " + relative, kind: "file" });
+    }
+  } else {
+    for (const file of projectFiles) {
+      const relative = normalizeProjectPath(file, projectRoot);
+      if (!relative) continue;
+      const modulePath = context.pythonDotted
+        ? relative.replace(/\.(?:pyi?|py)$/i, "").replace(/\//g, ".")
+        : relative;
+      const candidate = modulePath.startsWith("./") ? modulePath.slice(2) : modulePath;
+      add({
+        label: candidate,
+        insertText: candidate,
+        detail: "Módulo do projeto · " + relative,
+        kind: "import",
       });
+      const parts = relative.split("/");
+      for (let index = 1; index < parts.length; index += 1) {
+        const directory = parts.slice(0, index).join("/");
+        const label = context.pythonDotted ? directory.replace(/\//g, ".") + "." : directory + "/";
+        const insertText = label;
+        add({ label, insertText, detail: "Pasta do projeto · " + directory, kind: "file" });
+      }
     }
   }
 
   const normalized = prefix.toLocaleLowerCase();
+  const kindRank: Record<CompletionKind, number> = {
+    symbol: 0, keyword: 1, file: 2, import: 3,
+  };
   const items = [...candidates.values()]
-    .filter(item => item.label.toLocaleLowerCase().startsWith(normalized) && item.label !== prefix)
-    .sort((a, b) => {
-      const rank = (item: EditorCompletion) => item.kind === "symbol" ? 0 : item.kind === "keyword" ? 1 : 2;
-      return rank(a) - rank(b) || a.label.localeCompare(b.label);
-    })
-    .slice(0, 10);
+    .filter(item => item.label.toLocaleLowerCase().startsWith(normalized) && item.label.toLocaleLowerCase() !== normalized)
+    .sort((a, b) => kindRank[a.kind] - kindRank[b.kind] || a.label.localeCompare(b.label))
+    .slice(0, 15);
   return { items, start, end: cursor };
 }
 
