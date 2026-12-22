@@ -650,6 +650,12 @@ function App() {
   });
   const [projectEntries, setProjectEntries] = useState<ProjectEntry[]>([]);
   const [projectCompletionFiles, setProjectCompletionFiles] = useState<string[]>([]);
+  const projectCompletionRequest = useRef(0);
+  async function refreshProjectCompletionIndex(root: string, entries: ProjectEntry[]) {
+    const request = ++projectCompletionRequest.current;
+    const paths = await collectProjectCompletionPaths(root, entries);
+    if (request === projectCompletionRequest.current) setProjectCompletionFiles(paths);
+  }
   const [projectTreeRevision, setProjectTreeRevision] = useState(0);
   const [projectError, setProjectError] = useState<string | null>(null);
   const [fileSearchOpen, setFileSearchOpen] = useState(false);
@@ -1065,7 +1071,7 @@ function App() {
             }
             return invoke<ProjectEntry[]>("read_project_entries", { projectRoot, projectPath: projectRoot });
           })
-          .then(entries => { setProjectEntries(entries); if (projectRoot) void collectProjectCompletionPaths(projectRoot, entries).then(setProjectCompletionFiles); })
+          .then(entries => { setProjectEntries(entries); if (projectRoot) void refreshProjectCompletionIndex(projectRoot, entries); })
           .catch(error => setSemanticNotice("Renomeação aplicada, mas falhou a atualização dos arquivos abertos: " + String(error)));
         setToolEditorDiagnostics([]);
         setSemanticNotice("Símbolo renomeado em " + (result.files || []).length + " arquivo(s).");
@@ -2154,7 +2160,7 @@ function App() {
       const entries = await invoke<ProjectEntry[]>("read_project_entries", { projectRoot: selected, projectPath: selected });
       setProjectRoot(selected); setProjectEntries(entries); setProjectError(null);
       setProjectCompletionFiles([]);
-      void collectProjectCompletionPaths(selected, entries).then(setProjectCompletionFiles);
+      void refreshProjectCompletionIndex(selected, entries);
       try { localStorage.setItem("kardecagent.studio.lastProject", selected); } catch { /* local preference storage may be unavailable */ }
       rememberProject(selected);
       setOpenedPath(null); setSelectedFile(""); setFileContent(""); setFileDirty(false); setOpenTabs([]); setRunOutput(null);
@@ -2261,7 +2267,7 @@ function App() {
     const root = projectRoot;
     const entries = await invoke<ProjectEntry[]>("read_project_entries", { projectRoot: root, projectPath: root });
     setProjectEntries(entries);
-    setProjectCompletionFiles(await collectProjectCompletionPaths(root, entries));
+    await refreshProjectCompletionIndex(root, entries);
     setProjectTreeRevision(revision => revision + 1);
   }
 
