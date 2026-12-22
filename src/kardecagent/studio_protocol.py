@@ -902,6 +902,88 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                 })
             continue
 
+        if message.get("schema_version") == 1 and message.get("type") == "apps.search":
+            command_identifier = message.get("command_id")
+            payload = message.get("payload")
+            payload = payload if isinstance(payload, dict) else {}
+            if not isinstance(command_identifier, str) or not command_identifier.strip() or command_identifier in seen_command_ids:
+                _write({"type": "apps.search.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": False, "results": [], "message": "command_id inválido ou repetido."}})
+                continue
+            seen_command_ids[command_identifier] = None
+            if len(seen_command_ids) > MAX_SEEN_COMMAND_IDS:
+                del seen_command_ids[next(iter(seen_command_ids))]
+            try:
+                requested_root = payload.get("project_root")
+                try:
+                    workspace_matches = isinstance(requested_root, str) and Path(requested_root).resolve() == root
+                except (OSError, RuntimeError):
+                    workspace_matches = False
+                if not workspace_matches:
+                    raise ValueError("project_root does not match the active runtime workspace.")
+                provider = payload.get("provider")
+                query = payload.get("query")
+                if payload.get("enabled") is not True:
+                    raise PermissionError("Ative explicitamente este aplicativo antes de pesquisar.")
+                if not isinstance(query, str) or not query.strip() or len(query) > 500:
+                    raise ValueError("A pesquisa deve conter entre 1 e 500 caracteres.")
+                from .tools.web import search_web
+                from .tools.web_search import obscura_available, search_github_repositories
+                if provider == "web":
+                    results = search_web(query, limit=8)
+                elif provider == "github":
+                    results = search_github_repositories(
+                        query, limit=8,
+                        allow_domains=agent.settings.web_allow_domains,
+                        deny_domains=agent.settings.web_deny_domains,
+                    )
+                else:
+                    raise ValueError("Provedor de pesquisa desconhecido.")
+                bounded_results = [
+                    {
+                        "title": str(item.get("title", ""))[:300],
+                        "url": str(item.get("url", ""))[:2048],
+                        "snippet": str(item.get("snippet", ""))[:1000],
+                    }
+                    for item in results[:8] if isinstance(item, dict)
+                ]
+                _write({"type": "apps.search.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": True, "provider": provider, "query": query, "results": bounded_results, "obscura_available": obscura_available()}})
+            except Exception as exc:
+                _write({"type": "apps.search.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": False, "results": [], "message": str(exc)[:1000]}})
+            continue
+
+        if message.get("schema_version") == 1 and message.get("type") == "apps.page.read":
+            command_identifier = message.get("command_id")
+            payload = message.get("payload")
+            payload = payload if isinstance(payload, dict) else {}
+            if not isinstance(command_identifier, str) or not command_identifier.strip() or command_identifier in seen_command_ids:
+                _write({"type": "apps.page.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": False, "message": "command_id inválido ou repetido."}})
+                continue
+            seen_command_ids[command_identifier] = None
+            if len(seen_command_ids) > MAX_SEEN_COMMAND_IDS:
+                del seen_command_ids[next(iter(seen_command_ids))]
+            try:
+                requested_root = payload.get("project_root")
+                try:
+                    workspace_matches = isinstance(requested_root, str) and Path(requested_root).resolve() == root
+                except (OSError, RuntimeError):
+                    workspace_matches = False
+                if not workspace_matches:
+                    raise ValueError("project_root does not match the active runtime workspace.")
+                if payload.get("enabled") is not True:
+                    raise PermissionError("Ative explicitamente o navegador Obscura antes de ler uma página.")
+                url = payload.get("url")
+                if not isinstance(url, str):
+                    raise ValueError("url é obrigatória.")
+                from .tools.web_search import fetch_page_with_obscura
+                result = fetch_page_with_obscura(
+                    url, allow_domains=agent.settings.web_allow_domains,
+                    deny_domains=agent.settings.web_deny_domains,
+                )
+                _write({"type": "apps.page.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": True, **result}})
+            except Exception as exc:
+                _write({"type": "apps.page.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": False, "message": str(exc)[:1000]}})
+            continue
+
         if message.get("schema_version") == 1 and message.get("type") in {"skills.list", "skills.body", "skills.save", "skills.delete", "skills.activation.set", "skills.import.preview", "skills.import.install", "skills.learning.report"}:
             command_identifier = message.get("command_id")
             if not isinstance(command_identifier, str) or not command_identifier.strip() or command_identifier in seen_command_ids:
