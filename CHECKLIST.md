@@ -301,7 +301,8 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Return actionable findings to the implementer without changing the approved plan or scope.
 - [x] Bound correction/re-review to one correction cycle; unresolved findings or invalid review output block completion.
 - [ ] Independent reviewer identity/model separation; current phase is role-separated but uses the same configured local model to preserve local-only inference and avoid unapproved model switching.
-- [x] Final report contract.\n- [~] Final independent reconciliation (journal and workspace reconciliation are implemented; packaged-runtime and real local-model validation remain).
+- [x] Final report contract.
+- [~] Final independent reconciliation (journal and workspace reconciliation are implemented; packaged-runtime and real local-model validation remain).
 
 - [x] M6 incremental: classify model context exhaustion, empty responses, truncated output and malformed tool protocols with explicit recovery strategies; persist the diagnostic and avoid blind retries.
 - [x] M3/M6 incremental: bundle seven native, read-only skills with dependency-aware selection and explicit session approval.
