@@ -116,7 +116,7 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [~] Reviewer → coder feedback (one bounded correction/re-review cycle; unresolved findings block completion)
 - [~] Final verification (existing deterministic checks plus review gate; independent scope/evidence reconciliation remains)
 - [x] Final report contract: versioned report generated from the task journal with plan, completed steps, criteria evidence, changed files, checks, review, model/context/resource events.
-- [~] Final independent reconciliation: completed tasks are blocked as inconsistent when approved steps, criteria evidence, verification, review or required subtask completion are missing; workspace-state reconciliation and full runtime validation remain.
+- [~] Final independent reconciliation: approved steps, criterion evidence, verification, review, subtask completion and journaled file changes are reconciled against workspace fingerprints; packaged-runtime and real local-model validation remain.
 
 ## M3 — Multi-Agent
 - [x] Planner role
@@ -124,10 +124,10 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Tester role
 - [x] Reviewer role
 - [~] Shared task context (immutable reviewer context snapshot with approved plan, scope and journal provenance; rollout to all roles remains)
-- [ ] Role prompts
+- [ ] Role prompts (role records and typed handoffs exist; dedicated, complete prompts for every specialist remain)
 - [~] Agent handoffs (typed reviewer handoff with context identity and output digest; other specialist roles remain)
-- [ ] Failure routing
-- [ ] Context/execution tracking
+- [~] Failure routing (deterministic specialist recommendations and approval-gated reassignment exist; real-model validation remains)
+- [~] Context/execution tracking (task journal, subtask hierarchy, handoff events and model/context telemetry exist; complete per-role tracing remains)
 
 ## M4 — Persistent Memory
 - [ ] Project profile
@@ -301,7 +301,7 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Return actionable findings to the implementer without changing the approved plan or scope.
 - [x] Bound correction/re-review to one correction cycle; unresolved findings or invalid review output block completion.
 - [ ] Independent reviewer identity/model separation; current phase is role-separated but uses the same configured local model to preserve local-only inference and avoid unapproved model switching.
-- [ ] Final report contract and final independent reconciliation.
+- [x] Final report contract.\n- [~] Final independent reconciliation (journal and workspace reconciliation are implemented; packaged-runtime and real local-model validation remain).
 
 - [x] M6 incremental: classify model context exhaustion, empty responses, truncated output and malformed tool protocols with explicit recovery strategies; persist the diagnostic and avoid blind retries.
 - [x] M3/M6 incremental: bundle seven native, read-only skills with dependency-aware selection and explicit session approval.
@@ -334,7 +334,7 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Definir contrato tipado de retorno vinculado ao mesmo handoff e à mesma subtarefa; conclusão exige evidência.
 - [x] Registrar criação e retorno dos handoffs no journal da tarefa pai.
 - [x] Expandir papéis para revisão de segurança, documentação e planejamento, sem conceder permissões adicionais.
-- [ ] Integrar visualização de handoffs e resultados no Activity Center/Studio.
+- [x] Integrar visualização de handoffs e resultados no Activity Center/Studio.
 - [ ] Validar handoffs e roteamento de falhas em execução local real com Ollama.
 
 
@@ -342,7 +342,7 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Mapear categorias de falha para recomendações determinísticas de especialista.
 - [x] Registrar recomendação no journal da tarefa pai sem reatribuir subtarefa automaticamente.
 - [x] Exigir aprovação explícita para qualquer reatribuição futura; manter troca de modelo e ativação de Skills em gates separados.
-- [ ] Implementar fluxo de aprovação/retomada de handoff no Studio.
+- [x] Implementar fluxo de aprovação/retomada de handoff no Studio.
 - [ ] Validar roteamento com falhas reais de modelos locais e ferramentas.
 
 
@@ -511,20 +511,20 @@ Reference analysis: `docs/TUCANO_ARCHITECTURE_RESEARCH.md`.
 This section records future work only. It does not mark unimplemented capabilities as complete and does not authorize implementation by itself.
 
 ### M2 — finish reliable single-task lifecycle first
-- [ ] Independent reviewer phase with structured findings.
-- [ ] Reviewer-to-executor feedback and bounded repair within approved scope.
-- [ ] Final verification of every acceptance criterion.
-- [ ] Evidence-backed final report.
+- [x] Independent reviewer phase with structured findings (role-separated call using the configured local model).
+- [x] Reviewer-to-executor feedback and bounded repair within approved scope (one correction/re-review cycle).
+- [x] Final verification of every acceptance criterion (each criterion requires recorded evidence and reconciliation gates completion).
+- [x] Evidence-backed final report (versioned report assembled from the durable task journal).
 - [ ] Regression suite for repeated inspection/tool calls, failed validation, replanning and model-switch loops.
 
 ### M3 — coordinated specialist agents
-- [ ] Define one canonical shared task-context contract derived from existing task, plan, event and subtask records.
-- [ ] Define typed delegation records linked to parent task and approved plan steps.
-- [ ] Add explicit role responsibilities, deliverable schemas and workflow permissions.
-- [ ] Implement bounded handoff/return lifecycle with requester identity, depth limits, cycle prevention and cancellation propagation.
-- [ ] Route failures to eligible specialists without expanding approved scope.
-- [ ] Share evidence and context by stable references; avoid duplicated mutable task state.
-- [ ] Add unified parent/child/agent trace correlation.
+- [~] Define one canonical shared task-context contract derived from existing task, plan, event and subtask records (immutable reviewer snapshot exists; adoption by every specialist remains).
+- [x] Define typed delegation records linked to parent task and approved plan steps.
+- [~] Add explicit role responsibilities, deliverable schemas and workflow permissions (typed reviewer/security/documentation/planning roles exist; complete role prompts and coverage remain).
+- [~] Implement bounded handoff/return lifecycle with typed, evidence-linked returns and durable parent-journal events; requester identity, depth/cycle controls and cancellation propagation remain.
+- [x] Route failures to eligible specialists without expanding approved scope (recommendation is deterministic; reassignment requires explicit approval).
+- [x] Share evidence and context by stable references; avoid duplicated mutable task state.
+- [~] Add unified parent/child/agent trace correlation (parent journal and subtask/handoff provenance exist; full per-role correlation remains).
 - [ ] Enable parallelism only after dependency, disjoint-scope and measured local-resource checks.
 
 ### M4 — scoped persistent memory
@@ -546,9 +546,9 @@ This section records future work only. It does not mark unimplemented capabiliti
 - [ ] Security tests for tool-description/output injection, stale approvals, schema changes, path escapes and cross-scope access.
 
 ### M5/M6 — coordinated-agent Studio and resource awareness
-- [ ] Agent roster, roles, delegation tree and handoff visualization.
+- [~] Agent roster, roles, delegation tree and handoff visualization (handoffs and specialist outcomes are visible; full roster/delegation tree remains).
 - [ ] Approval queue with exact operation, arguments and impact.
-- [ ] Unified timeline for agent/model/tool/approval/review events.
+- [~] Unified timeline for agent/model/tool/approval/review events (Activity Center has event categories, counters, handoffs and review-related visibility; full per-role timeline remains).
 - [ ] Per-agent measured token, duration, RAM/VRAM/CPU and tool metrics; mark unavailable metrics honestly.
 - [ ] Global pause and per-task/per-agent cancellation.
 - [ ] Resource-aware concurrency based on actual local hardware headroom.
