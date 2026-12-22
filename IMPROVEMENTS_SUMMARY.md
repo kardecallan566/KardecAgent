@@ -1,31 +1,40 @@
 # KardecAgent Improvements Summary
 
-## PR #198 — editor project-aware completions
+## PR #198 — autocomplete contextual e integrado ao workspace
 
-Esta branch preserva e corrige a evolução proposta para o autocomplete do Studio. As mudanças são implementadas em `frontend/src/editor/intelligence.ts` e conectadas ao contexto real do workspace em `frontend/src/App.tsx`.
+Esta branch preserva e implementa a evolução do autocomplete do Studio em `frontend/src/editor/intelligence.ts`, com integração ao Explorer em `frontend/src/App.tsx` e identidade visual própria em `frontend/src/styles.css`.
 
 ### Melhorias implementadas
 
-1. **Gatilho com um caractere:** sugestões locais podem aparecer assim que o usuário começa a digitar; a solicitação sem prefixo continua restrita ao acionamento explícito (`Ctrl+Space`).
-2. **Priorização consistente:** símbolos locais, palavras-chave, diretórios e módulos são ordenados por relevância e alfabeticamente dentro de cada categoria.
-3. **Sugestões de módulos do projeto:** em contextos de importação entre aspas (por exemplo, `from "./...` ou `import ... from "./...`), o editor sugere caminhos relativos reais do workspace.
-4. **Navegação por diretórios:** pastas intermediárias são oferecidas com separadores apropriados, permitindo completar caminhos progressivamente.
-5. **Importações Python:** contextos `from package.` e `import package` convertem caminhos de módulos Python em nomes pontilhados.
-6. **Caminhos do workspace:** caminhos absolutos fornecidos pelo Explorer são relativizados à raiz do projeto antes de serem exibidos, evitando inserir caminhos locais absolutos no código.
-7. **Mais resultados úteis:** o limite de sugestões foi ampliado de 10 para 15 itens.
+1. **Gatilho com um caractere:** sugestões locais aparecem a partir do primeiro caractere digitado; a lista sem prefixo continua disponível somente pelo atalho explícito `Ctrl+Space`.
+2. **Priorização:** símbolos locais, palavras-chave, diretórios e módulos são ordenados por relevância e alfabeticamente dentro de cada categoria.
+3. **Importações JavaScript/TypeScript:** em strings de `from`, `import` e `require`, o editor oferece módulos reais do projeto com caminhos relativos à pasta do arquivo atual.
+4. **Importações Python:** em `from package.` e `import package`, caminhos de módulos Python são convertidos para notação pontilhada; `__init__.py` não aparece como módulo separado.
+5. **Diretórios:** pastas são indexadas e oferecidas com separadores apropriados para continuar a navegação por níveis.
+6. **Índice recursivo do workspace:** ao abrir/atualizar um projeto, o Studio percorre diretórios usando o comando existente de leitura, com limite de 300 pastas/2.000 entradas e exclusão de diretórios de dependências, builds e metadados.
+7. **Caminhos seguros e limpos:** caminhos absolutos do Explorer são relativizados à raiz do workspace e os imports JS/TS são calculados em relação ao arquivo aberto.
+8. **Mais resultados:** limite de 15 sugestões por lista.
+9. **Distinção visual:** módulos importáveis recebem indicador visual próprio no menu de conclusões.
 
 ### Correções de qualidade
 
-- Corrigida a sintaxe e o fechamento das funções TypeScript.
-- O tipo `CompletionKind` agora inclui explicitamente `import`.
-- Sugestões de caminhos usam um extrator de contexto específico; não são filtradas pelo regex de identificadores simples.
-- O caminho da raiz do projeto é passado pelo Studio ao provedor de conclusões.
-- A função de diagnósticos mantém seu retorno ordenado e fechamento correto.
+- Corrigidos os erros de sintaxe e fechamento que impediam o TypeScript de compilar.
+- `CompletionKind` inclui explicitamente `import`.
+- O extrator identifica contexto de importação antes de aplicar filtro de identificadores, evitando que caminhos sejam tratados como nomes simples.
+- O índice de arquivos é carregado fora do ciclo de digitação e atualizado após mudanças no workspace.
+- A análise de diagnósticos mantém o retorno ordenado e a função corretamente fechada.
 
 ### Memória
 
-Não foi implementado TTL nesta PR. O catálogo de memória existente mantém retenção explícita até o usuário esquecer um registro; a documentação não promete expiração automática.
+Esta PR não implementa TTL. O catálogo mantém retenção explícita até o usuário esquecer um registro; a documentação não promete expiração automática.
 
-### Validação
+### Critérios para integração
 
-A compilação frontend já passou no commit de correção anterior. Esta nova evolução ainda precisa passar novamente por TypeScript/Vite, testes Python, verificação Rust e empacotamento Windows antes de qualquer merge.
+A integração depende de:
+- compilação TypeScript/Vite aprovada no commit final;
+- testes Python aprovados;
+- verificação Rust/Tauri aprovada;
+- empacotamento Windows aprovado;
+- revisão funcional confirmando sugestões para arquivos, diretórios e imports, sem regressões no autocomplete comum.
+
+Nenhuma integração à `main` deve ocorrer enquanto qualquer critério estiver pendente.
