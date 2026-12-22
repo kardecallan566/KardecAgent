@@ -21,13 +21,14 @@ test("offers extensionless JavaScript/TypeScript imports relative to the open fi
   const files = [
     "C:/workspace/src/utils.ts",
     "C:/workspace/src/index.ts",
+    "C:/workspace/src/nested/index.ts",
     "C:/workspace/src/config.json",
     "C:/workspace/src/README.md",
   ];
   const sourceText = 'import "./';
   const result = getEditorCompletions(sourceText, "ts", sourceText.length, files, false, "C:/workspace", "C:/workspace/src/app.ts");
   assert.ok(result.items.some(item => item.label === "./utils" && item.kind === "import"));
-  assert.ok(result.items.some(item => item.label === "./" && item.kind === "import"));
+  assert.ok(result.items.some(item => item.label === "./nested" && item.kind === "import"));
   assert.ok(!result.items.some(item => item.label.toLowerCase().includes("readme")));
   assert.ok(result.items.some(item => item.label === "./config.json"));
 });
