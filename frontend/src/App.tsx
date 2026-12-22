@@ -368,6 +368,35 @@ const DEFAULT_SETTINGS: StudioSettings = {
   uiTheme: "dark", uiFontFamily: "Shantell Sans", uiFontSize: 13, accentColor: "violet", confirmBeforeTaskRemoval: true, showWorkspaceOverview: true
 };
 type ProjectEntry = { name: string; path: string; is_dir: boolean };
+async function collectProjectCompletionPaths(projectRoot: string, initialEntries?: ProjectEntry[]): Promise<string[]> {
+  const ignored = new Set([".git", ".hg", ".svn", ".venv", "venv", "node_modules", "dist", "build", ".next", "__pycache__", ".pytest_cache", ".mypy_cache", ".kardecagent", "target"]);
+  const pending: Array<{ path: string; entries?: ProjectEntry[] }> = [{ path: projectRoot, entries: initialEntries }];
+  const paths: string[] = [];
+  let visitedDirectories = 0;
+  while (pending.length && visitedDirectories < 300 && paths.length < 2000) {
+    const current = pending.shift()!;
+    let entries: ProjectEntry[];
+    try {
+      entries = current.entries ?? await invoke<ProjectEntry[]>("read_project_entries", { projectRoot, projectPath: current.path });
+    } catch {
+      continue;
+    }
+    visitedDirectories += 1;
+    for (const entry of entries) {
+      if (entry.is_dir) {
+        if (!ignored.has(entry.name.toLowerCase())) {
+          paths.push(entry.path + "/");
+          pending.push({ path: entry.path });
+        }
+      } else {
+        paths.push(entry.path);
+      }
+      if (paths.length >= 2000) break;
+    }
+  }
+  return paths;
+}
+
 type RecentProject = { path: string; name: string; lastOpenedAt: string };
 type SemanticAction = "complete" | "definition" | "references" | "diagnostics" | "signature";
 type SemanticItem = { name?: string; insert_text?: string; kind?: string; detail?: string; doc?: string; path?: string | null; line?: number | null; column?: number | null; description?: string; parameters?: string[]; active_parameter?: number | null };
@@ -619,7 +648,7 @@ function App() {
       return Array.isArray(saved) ? saved.filter((item): item is RecentProject => item && typeof item.path === "string" && typeof item.name === "string" && typeof item.lastOpenedAt === "string").slice(0, 10) : [];
     } catch { return []; }
   });
-  const [projectEntries, setProjectEntries] = useState<ProjectEntry[]>([]);
+  const [projectEntries, setProjectEntries] = useState<ProjectEntry[]>([]);\n  const [projectCompletionFiles, setProjectCompletionFiles] = useState<string[]>([]);
   const [projectTreeRevision, setProjectTreeRevision] = useState(0);
   const [projectError, setProjectError] = useState<string | null>(null);
   const [fileSearchOpen, setFileSearchOpen] = useState(false);
@@ -1035,7 +1064,7 @@ function App() {
             }
             return invoke<ProjectEntry[]>("read_project_entries", { projectRoot, projectPath: projectRoot });
           })
-          .then(entries => setProjectEntries(entries))
+          .then(entries => { setProjectEntries(entries); void collectProjectCompletionPaths(projectRoot, entries).then(setProjectCompletionFiles); })
           .catch(error => setSemanticNotice("Renomeação aplicada, mas falhou a atualização dos arquivos abertos: " + String(error)));
         setToolEditorDiagnostics([]);
         setSemanticNotice("Símbolo renomeado em " + (result.files || []).length + " arquivo(s).");
@@ -1848,7 +1877,7 @@ function App() {
       source,
       openedPath.split(".").pop() || "",
       cursor,
-      projectEntries.map(entry => entry.path + (entry.is_dir ? "/" : "")),
+      projectCompletionFiles.length ? projectCompletionFiles : projectEntries.map(entry => entry.path + (entry.is_dir ? "/" : "")),
       force,
       projectRoot || undefined,
       openedPath,
@@ -2122,7 +2151,7 @@ function App() {
     }
     try {
       const entries = await invoke<ProjectEntry[]>("read_project_entries", { projectRoot: selected, projectPath: selected });
-      setProjectRoot(selected); setProjectEntries(entries); setProjectError(null);
+      setProjectRoot(selected); setProjectEntries(entries); setProjectError(null);\n      setProjectCompletionFiles([]);\n      void collectProjectCompletionPaths(selected, entries).then(setProjectCompletionFiles);
       try { localStorage.setItem("kardecagent.studio.lastProject", selected); } catch { /* local preference storage may be unavailable */ }
       rememberProject(selected);
       setOpenedPath(null); setSelectedFile(""); setFileContent(""); setFileDirty(false); setOpenTabs([]); setRunOutput(null);
