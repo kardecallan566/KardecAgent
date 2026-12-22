@@ -129,10 +129,23 @@ export function getEditorCompletions(
         continue;
       }
       const basename = relative.split("/").pop() || relative;
-      if (context.pythonDotted && basename.toLowerCase() === "__init__.py") continue;
+      const lowerPath = relative.toLowerCase();
+      if (context.pythonDotted) {
+        if (!/\.(?:py|pyi)$/i.test(basename) || basename.toLowerCase() === "__init__.py") continue;
+      } else if (!/\.(?:[cm]?[jt]sx?|json)$/i.test(basename)) {
+        continue;
+      }
+      const withoutExtension = context.pythonDotted
+        ? relative.replace(/\.(?:py|pyi)$/i, "")
+        : relative.replace(/\.(?:[cm]?[jt]sx?)$/i, "");
+      const moduleFile = withoutExtension.split("/").pop() || withoutExtension;
+      const moduleTarget = moduleFile.toLowerCase() === "index"
+        ? withoutExtension.slice(0, Math.max(0, withoutExtension.lastIndexOf("/")))
+        : withoutExtension;
       const modulePath = context.pythonDotted
-        ? relative.replace(/\.(?:pyi?|py)$/i, "").replace(/\//g, ".")
-        : relativeToCurrentFile(relative);
+        ? moduleTarget.replace(/\//g, ".")
+        : relativeToCurrentFile(moduleTarget || ".");
+      if (!modulePath || modulePath === "./.") continue;
       add({ label: modulePath, insertText: modulePath, detail: "Módulo do projeto · " + relative, kind: "import" });
       const parts = relative.split("/");
       for (let index = 1; index < parts.length; index += 1) {
