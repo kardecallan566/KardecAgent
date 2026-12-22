@@ -15,6 +15,7 @@ Esta branch preserva e implementa a evolução do autocomplete do Studio em `fro
 7. **Caminhos seguros e limpos:** caminhos absolutos do Explorer são relativizados à raiz do workspace e os imports JS/TS são calculados em relação ao arquivo aberto.
 8. **Mais resultados:** limite de 15 sugestões por lista.
 9. **Distinção visual:** módulos importáveis recebem indicador visual próprio no menu de conclusões.
+10. **Resolução de módulos:** imports JS/TS removem extensões de código quando apropriado, reconhecem arquivos `index` em diretórios e na raiz e excluem arquivos que não são módulos; imports Python oferecem apenas `.py`/`.pyi` e ocultam `__init__.py`.
 10. **Imports válidos:** sugestões JS/TS removem extensões de código quando apropriado, resolvem arquivos `index` e excluem arquivos não importáveis; sugestões Python aceitam somente `.py`/`.pyi` e ocultam `__init__.py`.
 
 ### Correções de qualidade
@@ -23,6 +24,8 @@ Esta branch preserva e implementa a evolução do autocomplete do Studio em `fro
 - `CompletionKind` inclui explicitamente `import`.
 - O extrator identifica contexto de importação antes de aplicar filtro de identificadores, evitando que caminhos sejam tratados como nomes simples.
 - O índice de arquivos é carregado fora do ciclo de digitação e atualizado após mudanças no workspace.
+- Atualizações concorrentes do índice usam identidade de requisição para impedir que a varredura de um projeto anterior substitua o índice do workspace atual.
+- Testes de regressão do editor são executados por `npm run test:intelligence` no Studio CI.
 - A análise de diagnósticos mantém o retorno ordenado e a função corretamente fechada.
 - Testes de regressão do editor são executados por `npm run test:intelligence` no Studio CI.
 
