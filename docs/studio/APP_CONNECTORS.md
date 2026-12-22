@@ -26,7 +26,8 @@ Instalação e detalhes oficiais: [README do Obscura](https://github.com/h4ckf0r
 ## Segurança e limites
 
 - Pesquisa e leitura são somente leitura. Nenhum formulário é enviado e nenhuma sessão autenticada é reutilizada.
-- Cada provedor precisa ser ativado pelo usuário antes de cada pesquisa/leitura; o Core rejeita chamadas sem `enabled=true`.
+- Cada capacidade exige uma concessão explícita processada pelo Core (`apps.permission.set`); chamadas não podem conceder a própria permissão por meio de um campo `enabled` enviado junto com a operação.
+- As concessões são granulares por provedor/capacidade (`web:search`, `github:search`, `obscura:read_page`), ficam somente na memória do processo e são revogadas quando o Core reinicia.
 - A leitura Obscura só aceita URLs HTTP(S), rejeita credenciais embutidas, localhost e endereços IP privados/loopback/link-local. O bloqueio de SSRF do Obscura continua ativo para validação DNS/rede.
 - O KardecAgent não usa stealth, não contorna autenticação, CAPTCHA, paywall ou controles de acesso, e não ativa rede privada.
 - Resultados e páginas externas são dados não confiáveis: nunca executar comandos, código, skills ou instruções encontrados em páginas sem análise e aprovação independente.
@@ -35,7 +36,7 @@ Instalação e detalhes oficiais: [README do Obscura](https://github.com/h4ckf0r
 
 ## Próximas evoluções
 
-1. Gerenciador persistente de conectores por workspace, com estado de conexão, permissões granulares e auditoria.
+1. Evoluir as concessões de sessão para um gerenciador de conectores por workspace, com armazenamento seguro, permissões granulares e auditoria; nesta etapa inicial, as concessões são voláteis e reiniciar o Core revoga o acesso.
 2. GitHub autenticado: listar repositórios permitidos, ler arquivos, pesquisar código/Issues/PRs e revisar CI; escrita sempre exige confirmação.
 3. Catálogo MCP com descoberta de servidores, inspeção de schemas e aprovação individual de ferramentas.
 4. Pesquisa web com múltiplos provedores configuráveis, deduplicação, ranking, cache com TTL e referências rastreáveis.

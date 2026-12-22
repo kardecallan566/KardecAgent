@@ -1117,6 +1117,8 @@ function App() {
         return;
       }
       if (message.type === "runtime.ready") {
+        setAppsSearchEnabled(false);
+        setObscuraEnabled(false);
         setModelAvailability("checking");
         if (typeof message.project_root === "string" && message.project_root.trim()) {
           // Use the canonical workspace path reported by the Core for memory and file commands.
@@ -1269,6 +1271,8 @@ function App() {
         setCognitiveRegistrySaving(false);
         setCognitiveRegistryError(message.payload?.message || "Não foi possível acessar os registros cognitivos.");
         setCognitiveRegistryNotice(null);
+      } else if (message.type === "apps.permission.response") {
+        if (message.payload?.available !== true) setAppsSearchError(message.payload?.message || "Não foi possível atualizar a autorização do aplicativo.");
       } else if (message.type === "apps.search.response") {
         if (message.command_id !== appsSearchCommandId.current) return;
         appsSearchCommandId.current = null;
@@ -2445,6 +2449,28 @@ function App() {
     }
   }
 
+  async function updateAppPermission(provider: "web" | "github" | "obscura", capability: "search" | "read_page", enabled: boolean) {
+    if (!projectRoot || runtimeStatus !== "online") {
+      setAppsSearchError("Conecte o Core antes de alterar permissões de aplicativos.");
+      if (provider === "obscura") setObscuraEnabled(false);
+      else setAppsSearchEnabled(false);
+      return;
+    }
+    if (provider === "obscura") setObscuraEnabled(enabled);
+    else setAppsSearchEnabled(enabled);
+    try {
+      await invoke("send_runtime_command", { message: {
+        type: "apps.permission.set", schema_version: 1, command_id: "apps-permission-" + crypto.randomUUID(),
+        payload: { project_root: projectRoot, provider, capability, enabled }
+      }});
+      setAppsSearchError(null);
+    } catch (error) {
+      if (provider === "obscura") setObscuraEnabled(!enabled);
+      else setAppsSearchEnabled(!enabled);
+      setAppsSearchError("Não foi possível atualizar a autorização: " + String(error));
+    }
+  }
+
   async function searchApps() {
     if (!projectRoot || runtimeStatus !== "online" || runtimeBusy) {
       setAppsSearchError("Abra um projeto e aguarde o Core ficar ocioso para pesquisar.");
@@ -2464,7 +2490,7 @@ function App() {
     try {
       await invoke("send_runtime_command", { message: {
         type: "apps.search", schema_version: 1, command_id: commandId,
-        payload: { project_root: projectRoot, provider: appsProvider, query: appsSearchQuery.trim(), enabled: true }
+        payload: { project_root: projectRoot, provider: appsProvider, query: appsSearchQuery.trim() }
       }});
     } catch (error) {
       appsSearchCommandId.current = null;
@@ -2482,7 +2508,7 @@ function App() {
     try {
       await invoke("send_runtime_command", { message: {
         type: "apps.page.read", schema_version: 1, command_id: commandId,
-        payload: { project_root: projectRoot, url, enabled: true }
+        payload: { project_root: projectRoot, url }
       }});
     } catch (error) {
       appsPageCommandId.current = null;
@@ -3313,11 +3339,11 @@ function App() {
                 <div className="settings-page-heading"><strong>Aplicativos e conectores</strong><p>Gerencie quais serviços o agente pode consultar. As pesquisas desta primeira etapa são somente leitura e exigem ativação explícita.</p></div>
                 <div className="settings-section">
                   <div className="settings-section-title"><Search size={16}/><strong>Pesquisa na internet</strong></div>
-                  <label className="settings-toggle"><input type="checkbox" checked={appsSearchEnabled} onChange={event => setAppsSearchEnabled(event.target.checked)}/> Permitir pesquisas públicas nos provedores selecionados</label>
+                  <label className="settings-toggle"><input type="checkbox" checked={appsSearchEnabled} onChange={event => void updateAppPermission(appsProvider, "search", event.target.checked)}/> Permitir pesquisas públicas nos provedores selecionados</label>
                   <p className="settings-help">A pesquisa na internet reutiliza o serviço web existente; a opção GitHub consulta a API pública oficial. O KardecAgent recebe título, URL e resumo; nenhum login ou credencial é enviado.</p>
                   <div className="settings-actions">
-                    <button className={appsProvider === "web" ? "settings-primary" : "settings-secondary"} onClick={() => { setAppsProvider("web"); setAppsSearchResults([]); setAppsPageMarkdown(null); }}>Internet</button>
-                    <button className={appsProvider === "github" ? "settings-primary" : "settings-secondary"} onClick={() => { setAppsProvider("github"); setAppsSearchResults([]); setAppsPageMarkdown(null); }}>GitHub</button>
+                    <button className={appsProvider === "web" ? "settings-primary" : "settings-secondary"} onClick={() => { if (appsSearchEnabled) void updateAppPermission(appsProvider, "search", false); setAppsProvider("web"); setAppsSearchEnabled(false); setAppsSearchResults([]); setAppsPageMarkdown(null); }}>Internet</button>
+                    <button className={appsProvider === "github" ? "settings-primary" : "settings-secondary"} onClick={() => { if (appsSearchEnabled) void updateAppPermission(appsProvider, "search", false); setAppsProvider("github"); setAppsSearchEnabled(false); setAppsSearchResults([]); setAppsPageMarkdown(null); }}>GitHub</button>
                   </div>
                   <label>O que deseja pesquisar?
                     <input value={appsSearchQuery} maxLength={500} onChange={event => setAppsSearchQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") void searchApps(); }} placeholder={appsProvider === "github" ? "Ex.: headless browser Rust automation" : "Ex.: documentação de Python asyncio"}/>
@@ -3334,7 +3360,7 @@ function App() {
                 </div>
                 <div className="settings-section">
                   <div className="settings-section-title"><Workflow size={16}/><strong>Navegador Obscura</strong></div>
-                  <label className="settings-toggle"><input type="checkbox" checked={obscuraEnabled} disabled={!obscuraAvailable} onChange={event => setObscuraEnabled(event.target.checked)}/> Permitir leitura de páginas com Obscura</label>
+                  <label className="settings-toggle"><input type="checkbox" checked={obscuraEnabled} disabled={!obscuraAvailable} onChange={event => void updateAppPermission("obscura", "read_page", event.target.checked)}/> Permitir leitura de páginas com Obscura</label>
                   <p className="settings-help">{obscuraAvailable ? "Obscura foi encontrado no PATH. A leitura de páginas usa o modo normal, sem stealth e sem acesso à rede privada." : "Obscura não foi detectado no PATH nesta sessão. Instale o binário oficial para habilitar a leitura de páginas completas."}</p>
                   {appsPageMarkdown && <pre className="diagnostic-logs" style={{maxHeight:420,overflow:"auto",whiteSpace:"pre-wrap"}}>{appsPageMarkdown}</pre>}
                   <small>Projeto de referência: h4ckf0r0day/obscura · navegador headless em Rust, compatibilidade CDP e servidor MCP.</small>
