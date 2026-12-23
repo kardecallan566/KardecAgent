@@ -1464,6 +1464,8 @@ fn start_integrated_terminal(
         command
     };
     configure_hidden_process(&mut command);
+    // The terminal panel decodes UTF-8; without this Python on Windows prints garbled accents.
+    command.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
     let mut child = command
         .current_dir(&root)
         .stdin(Stdio::piped())

@@ -10,6 +10,8 @@ import {
   ListTodo, Plus, Search, ShieldCheck, Workflow, Save,
   Zap, GitFork, Circle, AlertCircle, Settings, Wifi, RefreshCw, X, CheckCircle, Play, FilePlus2, FolderPlus, Terminal, Send, Square, IndentIncrease
 } from "lucide-react";
+import { Mentions, Suggestions, toRelative } from "./studio/mentions";
+import { LiveChangeBar, firstChangedLine, type LiveChange } from "./studio/live";
 import { buildErrorReport, isErrorEvent, redact } from "./studio/report";
 import { FileFilter, GitHubConnect, McpEditor, SearchBox, matches } from "./studio/ui";
 
@@ -762,6 +764,8 @@ function App() {
 
   const [eventSearch, setEventSearch] = useState("");
   const [projectQuery, setProjectQuery] = useState("");
+  const [liveChange, setLiveChange] = useState<LiveChange | null>(null);
+  const seenChanges = useRef(new Set<string>());
   const [skillQuery, setSkillQuery] = useState("");
   const [taskQuery, setTaskQuery] = useState("");
   const [copiedActivityId, setCopiedActivityId] = useState<string | null>(null);
@@ -2134,10 +2138,40 @@ function App() {
   }
 
   useEffect(() => {
-    if (!settings.autoSave || !openTabs.some(tab => tab.dirty)) return;
+    if (!settings.autoSave || liveChange?.conflict || !openTabs.some(tab => tab.dirty)) return;
     const timer = window.setTimeout(() => void saveAllFiles(), 1000);
     return () => window.clearTimeout(timer);
-  }, [settings.autoSave, openTabs, fileContent]);
+  }, [settings.autoSave, openTabs, fileContent, liveChange]);
+
+  useEffect(() => {
+    if (!projectRoot) return;
+    for (const event of runtimeEvents) {
+      if (seenChanges.current.has(event.id)) continue;
+      seenChanges.current.add(event.id);
+      // Eventos antigos restaurados do histórico não mexem no editor.
+      if (event.id.includes(":history:")) continue;
+      for (const change of runtimeFileChanges(event)) {
+        const tab = openTabs.find(item => toRelative(projectRoot, item.path) === change.path.replace(/\\/g, "/"));
+        if (tab) void showAgentChange(tab.path, { path: change.path, added: change.added_lines, removed: change.removed_lines, diff: change.diff || "", conflict: tab.dirty });
+      }
+    }
+  }, [runtimeEvents]);
+
+  async function showAgentChange(path: string, change: LiveChange) {
+    setLiveChange(change);
+    if (change.conflict) return;
+    try {
+      const content = await invoke<string>("read_project_file", { projectRoot: projectRoot!, filePath: path });
+      setOpenTabs(tabs => tabs.map(tab => tab.path === path && !tab.dirty ? { ...tab, content } : tab));
+      if (path === openedPath && !fileDirty) {
+        setFileContent(content);
+        requestAnimationFrame(() => {
+          const editor = document.querySelector<HTMLTextAreaElement>("textarea.code-editor");
+          if (editor) editor.scrollTop = Math.max(0, firstChangedLine(change.diff) - 4) * (parseFloat(getComputedStyle(editor).lineHeight) || 18);
+        });
+      }
+    } catch (error) { setProjectError(String(error)); }
+  }
 
   async function saveAllFiles() {
     if (!projectRoot) return;
@@ -3295,7 +3329,7 @@ function App() {
             <>
               <div className="tabs">{openTabs.map(tab => <button key={tab.path} className={openedPath === tab.path ? "tab active" : "tab"} onClick={() => { setOpenedPath(tab.path); setSelectedFile(tab.name); setFileContent(tab.content); setFileDirty(tab.dirty); }}><FileCode2 size={14}/>{tab.name}{tab.dirty && <span className="dirty-dot"/>}<span className="tab-close" onClick={event => { event.stopPropagation(); const remaining = openTabs.filter(item => item.path !== tab.path); setOpenTabs(remaining); if (openedPath === tab.path) { const next = remaining[remaining.length - 1]; setOpenedPath(next?.path || null); setSelectedFile(next?.name || "App.tsx"); setFileContent(next?.content || ""); setFileDirty(next?.dirty || false); } }}>×</span></button>)}<div className="tab-placeholder">{openedPath || "KardecAgent Studio"}</div>{openedPath && <><button className="save-file-button icon-only" onClick={() => void runQuality(false)} disabled={qualityBusy} title="Analisar lint" aria-label="Analisar lint"><Activity size={15}/></button><button className="save-file-button icon-only" onClick={() => requestPythonCodeActions(fileContent, editorRef.current?.selectionStart ?? 0)} disabled={codeActionsBusy || runtimeStatus !== "online" || !["py", "pyi"].includes((openedPath.split(".").pop() || "").toLowerCase())} title="Ações rápidas · Ctrl+." aria-label="Ações rápidas"><Zap size={15}/></button><button className="save-file-button icon-only" onClick={() => void runQuality(true)} disabled={qualityBusy} title="Corrigir problemas de lint" aria-label="Corrigir problemas de lint"><Zap size={15}/></button><button className="save-file-button icon-only" onClick={() => void formatCurrentFile()} disabled={qualityBusy} title="Corrigir indentação e formatar" aria-label="Corrigir indentação e formatar"><IndentIncrease size={15}/></button><button className="save-file-button icon-only" onClick={runCurrentFile} disabled={runningFile} title="Executar arquivo" aria-label="Executar arquivo"><Play size={15}/></button><button className="save-file-button icon-only" onClick={saveCurrentFile} disabled={!fileDirty || fileSaving} title="Salvar arquivo" aria-label="Salvar arquivo"><Save size={15}/></button></>}</div>
               <div className="editor">
-                {openedPath ? <div className="file-view"><div className="file-path"><span>{openedPath}</span><span>{openedPath.split(".").pop()?.toUpperCase()} · UTF-8 · Ctrl+Space completar · Ctrl+L perguntar ao agente · Ctrl+/ comentar · Ctrl+. ações rápidas · F2 renomear · F12 definição · Shift+F12 referências</span><span>{semanticNotice || (editorDiagnostics.length ? editorDiagnostics.length + " problema(s)" : "Sem problemas detectados")}</span></div>{signatureHelp && <div className="editor-signature-help"><strong>{signatureHelp.detail || signatureHelp.name}</strong>{signatureHelp.parameters?.length ? <span>{signatureHelp.parameters.map((parameter, index) => <em className={index === signatureHelp.active_parameter ? "active" : ""} key={parameter + index}>{parameter}{index < (signatureHelp.parameters?.length || 0) - 1 ? ", " : ""}</em>)}</span> : null}{signatureHelp.doc && <small>{signatureHelp.doc}</small>}</div>}<div className="code-editor-wrap">{settings.showLineNumbers && <div className="line-numbers">{fileContent.split("\n").map((_, index) => <span key={index}>{index + 1}</span>)}</div>}<div className="code-surface"><pre className="syntax-highlight" aria-hidden="true" style={{ fontFamily: settings.editorFontFamily, fontSize: `${settings.editorFontSize}px`, lineHeight: settings.lineHeight, tabSize: settings.tabSize, whiteSpace: settings.wordWrap ? "pre-wrap" : "pre" }}>{highlightSource(fileContent, openedPath.split(".").pop() || "")}{"\n"}</pre><textarea ref={editorRef} className="code-editor" spellCheck={false} value={fileContent} style={{ fontFamily: settings.editorFontFamily, fontSize: `${settings.editorFontSize}px`, lineHeight: settings.lineHeight, tabSize: settings.tabSize, whiteSpace: settings.wordWrap ? "pre-wrap" : "pre" }} onChange={event => { setFileContent(event.target.value); setFileDirty(true); setToolEditorDiagnostics([]); setCodeActions([]); setCodeActionsBusy(false); codeActionSource.current = null; codeActionRequest.current = null; setOpenTabs(tabs => tabs.map(tab => tab.path === openedPath ? { ...tab, content: event.target.value, dirty: true } : tab)); refreshEditorCompletions(event.target.value, event.target.selectionStart); const beforeCursor = event.target.value.slice(0, event.target.selectionStart); if (signatureTimer.current !== null) window.clearTimeout(signatureTimer.current); if (/[A-Za-z_]\w*\([^()\n]*$/.test(beforeCursor)) { const value = event.target.value; const cursor = event.target.selectionStart; signatureTimer.current = window.setTimeout(() => requestPythonSemantic("signature", value, cursor), 180); } else setSignatureHelp(null); }} onClick={event => refreshEditorCompletions(event.currentTarget.value, event.currentTarget.selectionStart)} onScroll={event => { const overlay = event.currentTarget.previousElementSibling as HTMLElement | null; if (overlay) { overlay.scrollTop = event.currentTarget.scrollTop; overlay.scrollLeft = event.currentTarget.scrollLeft; } }} onKeyDown={event => {
+                {openedPath ? <div className="file-view">{liveChange && toRelative(projectRoot, openedPath) === liveChange.path.replace(/\\/g, "/") && <LiveChangeBar change={liveChange} onClose={() => setLiveChange(null)}/>}<div className="file-path"><span>{openedPath}</span><span>{openedPath.split(".").pop()?.toUpperCase()} · UTF-8 · Ctrl+Space completar · Ctrl+L perguntar ao agente · Ctrl+/ comentar · Ctrl+. ações rápidas · F2 renomear · F12 definição · Shift+F12 referências</span><span>{semanticNotice || (editorDiagnostics.length ? editorDiagnostics.length + " problema(s)" : "Sem problemas detectados")}</span></div>{signatureHelp && <div className="editor-signature-help"><strong>{signatureHelp.detail || signatureHelp.name}</strong>{signatureHelp.parameters?.length ? <span>{signatureHelp.parameters.map((parameter, index) => <em className={index === signatureHelp.active_parameter ? "active" : ""} key={parameter + index}>{parameter}{index < (signatureHelp.parameters?.length || 0) - 1 ? ", " : ""}</em>)}</span> : null}{signatureHelp.doc && <small>{signatureHelp.doc}</small>}</div>}<div className="code-editor-wrap">{settings.showLineNumbers && <div className="line-numbers">{fileContent.split("\n").map((_, index) => <span key={index}>{index + 1}</span>)}</div>}<div className="code-surface"><pre className="syntax-highlight" aria-hidden="true" style={{ fontFamily: settings.editorFontFamily, fontSize: `${settings.editorFontSize}px`, lineHeight: settings.lineHeight, tabSize: settings.tabSize, whiteSpace: settings.wordWrap ? "pre-wrap" : "pre" }}>{highlightSource(fileContent, openedPath.split(".").pop() || "")}{"\n"}</pre><textarea ref={editorRef} className="code-editor" spellCheck={false} value={fileContent} style={{ fontFamily: settings.editorFontFamily, fontSize: `${settings.editorFontSize}px`, lineHeight: settings.lineHeight, tabSize: settings.tabSize, whiteSpace: settings.wordWrap ? "pre-wrap" : "pre" }} onChange={event => { setFileContent(event.target.value); setFileDirty(true); setToolEditorDiagnostics([]); setCodeActions([]); setCodeActionsBusy(false); codeActionSource.current = null; codeActionRequest.current = null; setOpenTabs(tabs => tabs.map(tab => tab.path === openedPath ? { ...tab, content: event.target.value, dirty: true } : tab)); refreshEditorCompletions(event.target.value, event.target.selectionStart); const beforeCursor = event.target.value.slice(0, event.target.selectionStart); if (signatureTimer.current !== null) window.clearTimeout(signatureTimer.current); if (/[A-Za-z_]\w*\([^()\n]*$/.test(beforeCursor)) { const value = event.target.value; const cursor = event.target.selectionStart; signatureTimer.current = window.setTimeout(() => requestPythonSemantic("signature", value, cursor), 180); } else setSignatureHelp(null); }} onClick={event => refreshEditorCompletions(event.currentTarget.value, event.currentTarget.selectionStart)} onScroll={event => { const overlay = event.currentTarget.previousElementSibling as HTMLElement | null; if (overlay) { overlay.scrollTop = event.currentTarget.scrollTop; overlay.scrollLeft = event.currentTarget.scrollLeft; } }} onKeyDown={event => {
                   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); void saveCurrentFile(); return; }
                   if ((event.ctrlKey || event.metaKey) && event.code === "Space") { event.preventDefault(); refreshEditorCompletions(event.currentTarget.value, event.currentTarget.selectionStart, true); return; }
                   if ((event.ctrlKey || event.metaKey) && event.key === ".") { event.preventDefault(); requestPythonCodeActions(event.currentTarget.value, event.currentTarget.selectionStart); return; }
@@ -3405,11 +3439,11 @@ function App() {
               <pre>{pendingApproval.summary}</pre>
               <div className="approval-actions"><button onClick={() => respondToApproval("reject")} className="approval-reject" disabled={approvalSubmitting}>Rejeitar</button><button onClick={() => respondToApproval("approve")} className="approval-accept" disabled={approvalSubmitting}>{approvalSubmitting ? "Enviando..." : pendingApproval.kind === "model_switch" ? "Aprovar troca" : pendingApproval.kind === "specialist_dispatch" ? "Aprovar especialista" : "Aprovar execução"}</button></div>
             </div> : chatMessages.length === 0 ? <div className="agent-empty"><div className="agent-orb"><Bot size={24}/></div><strong>Pronto para trabalhar</strong><p>Abra um projeto e descreva o que deseja construir. O KardecAgent planeja, executa e valida com você no controle.</p></div> : null}
-            {!instructionDraft && <div className="studio-chips">{["Explique a estrutura deste projeto", "Rode os testes e corrija o que falhar", "Revise o arquivo aberto e aponte bugs", "Faça o commit das alterações"].map(text => <button type="button" className="studio-chip" key={text} onClick={() => setInstructionDraft(text)}>{text}</button>)}</div>}
             <div className="agent-composer">
               <label htmlFor="manager-instruction">Instrução para o gestor</label>
-              <textarea id="manager-instruction" value={instructionDraft} onChange={event => setInstructionDraft(event.target.value.slice(0, 8000))} placeholder="Ex.: Analise o projeto, proponha um plano e implemente a autenticação..." rows={4} maxLength={8000}/>
-              <div className="composer-footer"><span>{instructionDraft.length}/8000 · {runtimeStatus !== "online" ? "Aguardando conexão" : runtimeBusy ? "Gestor ocupado" : "Pronto para enviar"}</span><button onClick={submitInstruction} disabled={!projectRoot || !instructionDraft.trim() || runtimeStatus !== "online" || runtimeBusy} title={runtimeStatus === "online" ? "Enviar instrução ao gestor" : "Runtime Python ainda não conectado"}><Plus size={15}/></button></div>
+              <Mentions draft={instructionDraft} root={projectRoot} paths={projectCompletionFiles} tabs={openTabs} onPick={setInstructionDraft}/>
+              <textarea id="manager-instruction" value={instructionDraft} onChange={event => setInstructionDraft(event.target.value.slice(0, 8000))} placeholder="Use @ para marcar arquivos, pastas e funções. Ex.: Analise o projeto, proponha um plano e implemente a autenticação..." rows={4} maxLength={8000}/>
+              <div className="composer-footer"><Suggestions onPick={setInstructionDraft}/><span>{instructionDraft.length}/8000 · {runtimeStatus !== "online" ? "Aguardando conexão" : runtimeBusy ? "Gestor ocupado" : "Pronto para enviar"}</span><button onClick={submitInstruction} disabled={!projectRoot || !instructionDraft.trim() || runtimeStatus !== "online" || runtimeBusy} title={runtimeStatus === "online" ? "Enviar instrução ao gestor" : "Runtime Python ainda não conectado"}><Plus size={15}/></button></div>
               <small className="composer-hint">O agente considera os arquivos, o histórico e as memórias salvas. Perguntas recebem explicações; somente pedidos claros de alteração geram plano e aprovação.</small>
             </div>
             <div className="agent-foot"><ShieldCheck size={13}/> Aprovações e ações sensíveis sob seu controle</div>

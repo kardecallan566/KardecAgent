@@ -7,6 +7,7 @@ import json
 import re
 from pathlib import Path
 
+from .task_context import mentioned_context, relevant_history
 from .micro_agents import micro_board, plan_files, should_use_micro_agents
 from .exploration import MAX_ROUNDS, explore, parse_request, relevant_files
 from ..config import Settings
@@ -1244,6 +1245,7 @@ class AgentLoop:
             return []
 
     def _create_plan(self, root: Path, task: str, state: TaskState, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None, project_inventory_data: dict | None = None, project_symbol_data: dict | None = None) -> ExecutionPlan | None:
+        conversation_history = relevant_history(task, conversation_history)
         deterministic_plan = _deterministic_simple_file_plan(
             task, conversation_history, active_editor_context
         )
@@ -1451,6 +1453,9 @@ class AgentLoop:
             project_inventory_data=project_inventory_data,
             project_symbol_data=project_symbol_data,
         )
+        marked = mentioned_context(root, task)
+        if marked:
+            context["marked_by_user"] = marked
         file_contents = relevant_files(root, task)
         if file_contents:
             context["file_contents"] = file_contents
