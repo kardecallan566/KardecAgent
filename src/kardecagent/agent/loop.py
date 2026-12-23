@@ -48,6 +48,10 @@ _SIMPLE_FILE_EDIT = re.compile(
     r"\x60?((?:[\w.-]+[\\/])*[\w.-]+\.[A-Za-z0-9]{1,10})",
     re.IGNORECASE | re.DOTALL,
 )
+_NEEDS_PLANNING = re.compile(
+    r"\b(implement\w*|adicion\w*|feature|funcionalidade|testes?|tests?|corri[gj]\w*|consert\w*|bug|fix|refator\w*|integr\w*)\b",
+    re.IGNORECASE,
+)
 _FILE_REFERENCE = re.compile(
     r"(?<![\w./\\])((?:[\w.-]+[\\/])*[\w.-]+\.[A-Za-z0-9_-]{1,10})(?![\w])",
     re.IGNORECASE,
@@ -1272,137 +1276,140 @@ class AgentLoop:
                     model_inference_used=False,
                 )
                 return None
-            if operation is not None:
-                kind = operation["kind"]
-                if kind == "batch_write_files":
-                    item = operation["files"][0]
-                    summary = f"Substituir todo o conteúdo de {item['path']} pelo código Python apresentado anteriormente."
-                    description = (
-                        f"Substituir integralmente o conteúdo de {item['path']} pelo código exibido na prévia, "
-                        "preservando a alteração somente após aprovação e confirmação do fingerprint original."
-                    )
-                    completion = (
-                        f"O arquivo {item['path']} contém integralmente o código aprovado e foi relido sem diferenças."
-                    )
+            # Without an exact operation, new behavior and bug fixes need a real plan
+            # from the model: a fixed one-file plan leaves no room for tests or other files.
+            if operation is not None or not _NEEDS_PLANNING.search(task):
+                if operation is not None:
+                    kind = operation["kind"]
+                    if kind == "batch_write_files":
+                        item = operation["files"][0]
+                        summary = f"Substituir todo o conteúdo de {item['path']} pelo código Python apresentado anteriormente."
+                        description = (
+                            f"Substituir integralmente o conteúdo de {item['path']} pelo código exibido na prévia, "
+                            "preservando a alteração somente após aprovação e confirmação do fingerprint original."
+                        )
+                        completion = (
+                            f"O arquivo {item['path']} contém integralmente o código aprovado e foi relido sem diferenças."
+                        )
+                        deterministic_plan = ExecutionPlan(
+                            summary=summary,
+                            steps=[
+                                f"Inspecionar {item['path']} e confirmar o fingerprint SHA-256 do conteúdo original.",
+                                description,
+                            ],
+                            validation=[
+                                f"Executar a validação sintática de Python em {item['path']}.",
+                                f"Reler {item['path']} e comparar byte a byte com o conteúdo aprovado.",
+                            ],
+                            risks=[
+                                "Todo o conteúdo anterior do arquivo será substituído; a prévia mostra o conteúdo integral novo.",
+                                "A gravação só ocorre após aprovação explícita e se o fingerprint original continuar idêntico.",
+                            ],
+                            completion_criteria=[
+                                completion,
+                                f"O código de {item['path']} compila sem erros de sintaxe.",
+                            ],
+                            deterministic_operation=operation,
+                        )
+                    elif kind in {"remove_python_symbol", "replace_python_symbol", "insert_python_symbol"}:
+                        symbol_name = operation["symbol_name"]
+                        symbol_kind = operation["symbol_kind"]
+                        replacing = kind == "replace_python_symbol"
+                        inserting = kind == "insert_python_symbol"
+                        verb = "Inserir" if inserting else "Substituir" if replacing else "Remover"
+                        summary = f"{verb} a {symbol_kind} Python '{symbol_name}' em {target_path}."
+                        if inserting:
+                            description = (
+                                f"Inserir a {symbol_kind} '{symbol_name}' {operation['position']} "
+                                f"da definição '{operation['anchor_name']}'. Prévia: "
+                                + operation["inserted_block"][:1200]
+                            )
+                            completion = f"A {symbol_kind} '{symbol_name}' foi inserida e o arquivo continua sintaticamente válido."
+                        else:
+                            description = (
+                                f"{verb} o bloco AST da {symbol_kind} '{symbol_name}' "
+                                f"(linhas {operation['start_line']}-{operation['end_line']}) em {target_path}."
+                            )
+                            if replacing:
+                                description += " Prévia da nova implementação: " + operation["replacement_span"][:1200]
+                                completion = f"A {symbol_kind} '{symbol_name}' foi substituída e o arquivo continua sintaticamente válido."
+                            else:
+                                completion = f"A {symbol_kind} '{symbol_name}' foi removida e o arquivo continua sintaticamente válido."
+                    elif kind == "remove_lines":
+                        start_line, end_line = operation["start_line"], operation["end_line"]
+                        summary = f"Remover as linhas {start_line}-{end_line} do arquivo {target_path}."
+                        description = (
+                            f"Remover as linhas {start_line}-{end_line} de {target_path}. "
+                            f"Conteúdo observado: {operation['expected_lines']!r}"
+                        )
+                        completion = f"As linhas {start_line}-{end_line} foram removidas de {target_path}."
+                    else:
+                        line = operation["line"]
+                        removing = kind == "remove_line"
+                        verb = "Remover" if removing else "Adicionar"
+                        summary = (
+                            f"{verb} exatamente a linha '{line}' do arquivo {target_path}."
+                            if removing else f"{verb} exatamente a linha '{line}' ao arquivo {target_path}."
+                        )
+                        description = f"{verb} a linha literal '{line}' em {target_path} e reler o arquivo."
+                        completion = (
+                            f"A linha literal '{line}' foi {'removida de' if removing else 'adicionada a'} {target_path}."
+                        )
                     deterministic_plan = ExecutionPlan(
                         summary=summary,
                         steps=[
-                            f"Inspecionar {item['path']} e confirmar o fingerprint SHA-256 do conteúdo original.",
+                            f"Inspecionar {target_path} e confirmar que o conteúdo não mudou desde a preparação.",
                             description,
                         ],
                         validation=[
-                            f"Executar a validação sintática de Python em {item['path']}.",
-                            f"Reler {item['path']} e comparar byte a byte com o conteúdo aprovado.",
+                            f"Reler {target_path} e validar exatamente a alteração estrutural aprovada."
                         ],
                         risks=[
-                            "Todo o conteúdo anterior do arquivo será substituído; a prévia mostra o conteúdo integral novo.",
-                            "A gravação só ocorre após aprovação explícita e se o fingerprint original continuar idêntico.",
+                            "Microtarefa determinística de um único arquivo; o código não é executado.",
+                            "A alteração exige aprovação explícita, comparação SHA-256 e validação sintática quando aplicável.",
                         ],
                         completion_criteria=[
                             completion,
-                            f"O código de {item['path']} compila sem erros de sintaxe.",
+                            f"O conteúdo final de {target_path} foi relido e validado.",
                         ],
                         deterministic_operation=operation,
                     )
-                elif kind in {"remove_python_symbol", "replace_python_symbol", "insert_python_symbol"}:
-                    symbol_name = operation["symbol_name"]
-                    symbol_kind = operation["symbol_kind"]
-                    replacing = kind == "replace_python_symbol"
-                    inserting = kind == "insert_python_symbol"
-                    verb = "Inserir" if inserting else "Substituir" if replacing else "Remover"
-                    summary = f"{verb} a {symbol_kind} Python '{symbol_name}' em {target_path}."
-                    if inserting:
-                        description = (
-                            f"Inserir a {symbol_kind} '{symbol_name}' {operation['position']} "
-                            f"da definição '{operation['anchor_name']}'. Prévia: "
-                            + operation["inserted_block"][:1200]
-                        )
-                        completion = f"A {symbol_kind} '{symbol_name}' foi inserida e o arquivo continua sintaticamente válido."
-                    else:
-                        description = (
-                            f"{verb} o bloco AST da {symbol_kind} '{symbol_name}' "
-                            f"(linhas {operation['start_line']}-{operation['end_line']}) em {target_path}."
-                        )
-                        if replacing:
-                            description += " Prévia da nova implementação: " + operation["replacement_span"][:1200]
-                            completion = f"A {symbol_kind} '{symbol_name}' foi substituída e o arquivo continua sintaticamente válido."
-                        else:
-                            completion = f"A {symbol_kind} '{symbol_name}' foi removida e o arquivo continua sintaticamente válido."
-                elif kind == "remove_lines":
-                    start_line, end_line = operation["start_line"], operation["end_line"]
-                    summary = f"Remover as linhas {start_line}-{end_line} do arquivo {target_path}."
-                    description = (
-                        f"Remover as linhas {start_line}-{end_line} de {target_path}. "
-                        f"Conteúdo observado: {operation['expected_lines']!r}"
+                assessment = assess_security(task)
+                if assessment.sensitive:
+                    deterministic_plan = ExecutionPlan(
+                        deterministic_plan.summary,
+                        deterministic_plan.steps,
+                        deterministic_plan.validation,
+                        deterministic_plan.risks,
+                        deterministic_plan.completion_criteria,
+                        assessment.level,
+                        security_requirements_for(assessment.level),
+                        deterministic_plan.deterministic_operation,
                     )
-                    completion = f"As linhas {start_line}-{end_line} foram removidas de {target_path}."
-                else:
-                    line = operation["line"]
-                    removing = kind == "remove_line"
-                    verb = "Remover" if removing else "Adicionar"
-                    summary = (
-                        f"{verb} exatamente a linha '{line}' do arquivo {target_path}."
-                        if removing else f"{verb} exatamente a linha '{line}' ao arquivo {target_path}."
-                    )
-                    description = f"{verb} a linha literal '{line}' em {target_path} e reler o arquivo."
-                    completion = (
-                        f"A linha literal '{line}' foi {'removida de' if removing else 'adicionada a'} {target_path}."
-                    )
-                deterministic_plan = ExecutionPlan(
-                    summary=summary,
-                    steps=[
-                        f"Inspecionar {target_path} e confirmar que o conteúdo não mudou desde a preparação.",
-                        description,
-                    ],
-                    validation=[
-                        f"Reler {target_path} e validar exatamente a alteração estrutural aprovada."
-                    ],
-                    risks=[
-                        "Microtarefa determinística de um único arquivo; o código não é executado.",
-                        "A alteração exige aprovação explícita, comparação SHA-256 e validação sintática quando aplicável.",
-                    ],
-                    completion_criteria=[
-                        completion,
-                        f"O conteúdo final de {target_path} foi relido e validado.",
-                    ],
-                    deterministic_operation=operation,
-                )
-            assessment = assess_security(task)
-            if assessment.sensitive:
-                deterministic_plan = ExecutionPlan(
-                    deterministic_plan.summary,
-                    deterministic_plan.steps,
-                    deterministic_plan.validation,
-                    deterministic_plan.risks,
-                    deterministic_plan.completion_criteria,
-                    assessment.level,
-                    security_requirements_for(assessment.level),
-                    deterministic_plan.deterministic_operation,
-                )
-            state.record(
-                "security_assessment",
-                "Task security sensitivity assessed for deterministic single-file planning.",
-                level=assessment.level,
-                matched_signals=list(assessment.matched_signals),
-            )
-            state.record(
-                "plan_fallback_created",
-                "A bounded single-file plan was created without a model planning call.",
-                fallback_kind="single_file_operation",
-                target_path=target_path,
-                planning_mode="deterministic_single_file",
-                reason="A one-file edit has a fixed inspect-edit-readback workflow; model-generated planning is unnecessary.",
-                requires_user_approval=True,
-                model=getattr(self.llm, "model", None),
-            )
-            if assessment.sensitive:
                 state.record(
-                    "security_mode_enabled",
-                    "Security-sensitive execution controls enabled.",
+                    "security_assessment",
+                    "Task security sensitivity assessed for deterministic single-file planning.",
                     level=assessment.level,
-                    requirements=deterministic_plan.security_requirements,
+                    matched_signals=list(assessment.matched_signals),
                 )
-            return deterministic_plan
+                state.record(
+                    "plan_fallback_created",
+                    "A bounded single-file plan was created without a model planning call.",
+                    fallback_kind="single_file_operation",
+                    target_path=target_path,
+                    planning_mode="deterministic_single_file",
+                    reason="A one-file edit has a fixed inspect-edit-readback workflow; model-generated planning is unnecessary.",
+                    requires_user_approval=True,
+                    model=getattr(self.llm, "model", None),
+                )
+                if assessment.sensitive:
+                    state.record(
+                        "security_mode_enabled",
+                        "Security-sensitive execution controls enabled.",
+                        level=assessment.level,
+                        requirements=deterministic_plan.security_requirements,
+                    )
+                return deterministic_plan
         context = self._build_context(
             root, task, conversation_history, active_editor_context,
             project_inventory_data=project_inventory_data,

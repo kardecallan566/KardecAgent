@@ -58,6 +58,28 @@ SMALL_MODEL_TOOLS = frozenset({
     "append_file", "replace_in_file", "apply_patch", "create_directory",
     "run_command", "run_checks", "complete_step", "request_plan_change", "finish",
 })
+_GIT_REQUEST = re.compile(
+    r"\b(git\w*|commit\w*|comit\w*|push|pull|merge|mescl\w*|branch\w*|ramo|pr|pull request|checkout)\b",
+    re.IGNORECASE,
+)
+_WEB_REQUEST = re.compile(
+    r"\b(pesquis\w*|busqu\w*|buscar|internet|web|online|documenta[cç][aã]o|docs?|search|research|latest|vers[aã]o mais recente)\b",
+    re.IGNORECASE,
+)
+WEB_TOOLS = frozenset({"search_web", "fetch_web_page", "search_github_repositories"})
+GIT_READ_TOOLS = frozenset({"git_status", "git_diff", "git_log", "git_branches", "git_remotes", "git_pr_status"})
+
+
+def small_model_tools(request: str) -> frozenset[str]:
+    """Core tools, plus Git and web only when the request calls for them."""
+    names = SMALL_MODEL_TOOLS
+    if _GIT_REQUEST.search(request):
+        names = names | GIT_READ_TOOLS | GIT_MUTATING_TOOLS
+    if _WEB_REQUEST.search(request):
+        names = names | WEB_TOOLS
+    return names
+
+
 RISK_RANK = {"normal": 0, "low_risk": 1, "sensitive": 2, "high_risk": 3}
 
 class AgentExecutor:
@@ -342,6 +364,10 @@ class AgentExecutor:
                     result["verified"] = False
                 else:
                     result["summary"]["passed"] += 1
+                    # The summary was computed before this check existed: a project
+                    # with no test command must still be verifiable by it.
+                    ok = result["summary"]["failed"] == 0
+                    result["summary"]["verified"] = result["verified"] = ok
 
         profile = detect_project(root)
         if profile.kind in {"web", "static-html"}:
@@ -1237,10 +1263,8 @@ class AgentExecutor:
         execution_instructions = compact_tool_instructions() if use_compact_prompt else tool_instructions()
         action_tools = tool_definitions()
         if use_compact_prompt:
-            action_tools = [
-                item for item in action_tools
-                if item["function"]["name"] in SMALL_MODEL_TOOLS
-            ]
+            offered = small_model_tools(" ".join([task, *plan.steps]))
+            action_tools = [item for item in action_tools if item["function"]["name"] in offered]
             # The same inventory is already at the top level; do not send it twice.
             execution_context["parent_context"] = {
                 key: value for key, value in parent_context.items()
