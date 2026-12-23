@@ -610,9 +610,10 @@ def main() -> int:
         root = resolve_project_root(args.project)
         return _tasks(root)
     if args.command == "studio":
-        from .studio_protocol import run_stdio
+        from .studio_protocol import serve_studio
         root = resolve_project_root(args.project)
-        return run_stdio(root, AgentLoop(_build_llm(settings), settings))
+        llm = _build_llm(settings)
+        return serve_studio(root, lambda: AgentLoop(llm, settings))
     if args.command == "ollama-health":
         return _ollama_health(settings)
     if args.command == "benchmark":

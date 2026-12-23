@@ -476,6 +476,12 @@ def _skill_fingerprint(catalog: SkillCatalog, skill_id: str) -> str:
     return digest.hexdigest()
 
 
+def _builtin_skill_ids(catalog: SkillCatalog) -> set[str]:
+    if os.getenv("KARDECAGENT_AUTO_BUILTIN_SKILLS", "1").strip().lower() in {"0", "false", "no"}:
+        return set()
+    return {item.id for item in catalog.discover() if item.source == "builtin"}
+
+
 def _valid_skill_approvals(catalog: SkillCatalog, approvals: dict[str, str]) -> list[str]:
     manifests = {item.id: item for item in catalog.discover()}
     cache: dict[str, bool] = {}
@@ -503,8 +509,9 @@ def _valid_skill_approvals(catalog: SkillCatalog, approvals: dict[str, str]) -> 
 def _skill_approval_valid(root: Path, approvals: dict[str, str], skill_ids: list[str]) -> bool:
     try:
         catalog = SkillCatalog(root)
+        trusted = _builtin_skill_ids(catalog)
         return all(
-            approvals.get(skill_id) == _skill_fingerprint(catalog, skill_id)
+            skill_id in trusted or approvals.get(skill_id) == _skill_fingerprint(catalog, skill_id)
             for skill_id in skill_ids
         )
     except (OSError, SkillError):
@@ -662,7 +669,15 @@ def _skill_command(root: Path, message: dict, approved_skill_fingerprints: dict[
     raise SkillError("Comando de Skills desconhecido.")
 
 
-def run_stdio(project_root: Path, agent: AgentLoop) -> int:
+def serve_studio(project_root: Path, make_agent) -> int:
+    """Run the Studio protocol, reopening it in place when the workspace changes."""
+    result = run_stdio(project_root, make_agent())
+    while isinstance(result, Path):
+        result = run_stdio(result, make_agent())
+    return result
+
+
+def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
     """Serve a bounded JSONL command/event stream for the desktop Studio."""
     root = project_root.resolve()
     seen_command_ids: dict[str, None] = {}
@@ -865,6 +880,18 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
             _write({"type": "runtime.error", "schema_version": 1, "message": str(exc)})
             continue
 
+        if message.get("schema_version") == 1 and message.get("type") == "workspace.change":
+            requested = (message.get("payload") or {}).get("project_root")
+            target = Path(requested).resolve() if isinstance(requested, str) and requested.strip() else None
+            if target is None or not target.is_dir():
+                _write({"type": "command.rejected", "schema_version": 1,
+                        "command_id": message.get("command_id"), "reason": "project_root must be an existing folder."})
+                continue
+            # Leaving this loop drops all per-project state; the process, the
+            # model client and Ollama's loaded model stay alive.
+            heartbeat_stop.set()
+            _write({"type": "workspace.changed", "schema_version": 1, "project_root": str(target)})
+            return target
         if message.get("schema_version") == 1 and message.get("type") in {"cognitive.registry.get", "cognitive.registry.save"}:
             command_identifier = message.get("command_id")
             if (
@@ -2046,8 +2073,9 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
             )
             recent_task_outcomes.append(_task_outcome_from_state(instruction, state))
             del recent_task_outcomes[:-20]
+            reported = [event for event in state.events if event.event_type != "execution_report"]
             result_summary = (
-                state.events[-1].message if state.events
+                reported[-1].message if reported
                 else f"Task ended with status {state.status.value}."
             )
             _write({

@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from ..tools.mcp import call_app_tool, configured_apps, list_app_tools
 from .test_gate import failed_checks_only, needs_test
 from ..config import Settings
 from ..harness import load_registry
@@ -81,6 +82,8 @@ def small_model_tools(request: str) -> frozenset[str]:
     return names
 
 
+_NEW_FILE_TASK = re.compile(
+    r"\b(?:nov[oa]s?\s+(?:arquivo|script)s?|(?:arquivo|script)s?\s+nov[oa]s?|new\s+file)\b", re.IGNORECASE)
 RISK_RANK = {"normal": 0, "low_risk": 1, "sensitive": 2, "high_risk": 3}
 
 class AgentExecutor:
@@ -1006,6 +1009,10 @@ class AgentExecutor:
             return json.dumps(git_branch_list(root).__dict__, ensure_ascii=False)
         if action.tool == "git_remotes":
             return json.dumps(git_remote_list(root).__dict__, ensure_ascii=False)
+        if action.tool == "app_list":
+            return json.dumps(list_app_tools(args.get("app")), ensure_ascii=False)
+        if action.tool == "app_call":
+            return json.dumps(call_app_tool(args["app"], args["tool"], args.get("arguments")), ensure_ascii=False)
         if action.tool == "git_pr_status":
             return json.dumps(gh_pr_status(root).__dict__, ensure_ascii=False)
         git_operations = {
@@ -1263,8 +1270,19 @@ class AgentExecutor:
             ]
         execution_instructions = compact_tool_instructions() if use_compact_prompt else tool_instructions()
         action_tools = tool_definitions()
+        apps = sorted(configured_apps())
+        if apps:
+            execution_context["apps"] = {
+                "configured": apps,
+                "usage": "app_list with app shows its tools; app_call runs one after user approval.",
+            }
+        else:
+            action_tools = [item for item in action_tools
+                            if item["function"]["name"] not in {"app_list", "app_call"}]
         if use_compact_prompt:
             offered = small_model_tools(" ".join([task, *plan.steps]))
+            if apps:
+                offered = offered | {"app_list", "app_call"}
             action_tools = [item for item in action_tools if item["function"]["name"] in offered]
             # The same inventory is already at the top level; do not send it twice.
             execution_context["parent_context"] = {
@@ -1676,17 +1694,17 @@ class AgentExecutor:
                 action.tool == "run_command"
                 and self._contains_git_mutation_command(action.arguments.get("command", ""))
             )
-            if action.tool in GIT_MUTATING_TOOLS or git_command_requires_approval:
+            if action.tool in GIT_MUTATING_TOOLS | {"app_call"} or git_command_requires_approval:
                 approval_details = {
                     key: action.arguments[key]
-                    for key in ("remote", "branch", "base", "number", "method", "title", "paths", "message", "draft", "set_upstream", "prune")
+                    for key in ("app", "tool", "arguments", "remote", "branch", "base", "number", "method", "title", "paths", "message", "draft", "set_upstream", "prune")
                     if key in action.arguments
                 }
                 if git_command_requires_approval:
                     approval_details["command"] = self._redact_git_command(action.arguments["command"])
                 approval_summary = " · ".join(f"{key}={value}" for key, value in approval_details.items())
                 approval_plan = ExecutionPlan(
-                    summary=f"Autorização Git: {action.tool}" + (f" · {approval_summary}" if approval_summary else ""),
+                    summary=f"Autorização: {action.tool}" + (f" · {approval_summary}" if approval_summary else ""),
                     steps=[f"Executar {action.tool} após autorização explícita do usuário."],
                     validation=["Verificar o código de saída e o resultado retornado pelo Git."],
                     risks=["Esta operação altera referências, histórico local ou remoto do repositório."],
@@ -1710,6 +1728,20 @@ class AgentExecutor:
                     continue
                 state.record("git_approval_granted", "User explicitly authorized this Git operation.",
                              tool=action.tool, details=approval_details)
+
+            if action.tool == "write_file" and _NEW_FILE_TASK.search(task):
+                wanted = str(action.arguments.get("path", ""))
+                if ((root / wanted).is_file() and Path(wanted).name.lower() not in task.lower()
+                        and not any(event.event_type == "file_change" and wanted in str(event.data)
+                                    for event in state.events)):
+                    state.record("overwrite_blocked", "The request asks for a new file; an existing one was kept.",
+                                 path=wanted)
+                    messages += [{"role": "assistant", "content": response.content},
+                                 {"role": "user", "content": json.dumps({
+                                     "error": "file_already_exists", "path": wanted,
+                                     "instruction": "The user asked for a NEW file. Choose a new descriptive file name.",
+                                 })}]
+                    continue
 
             if action.tool == "complete_step":
                 step = action.arguments["step"]

@@ -53,6 +53,29 @@ _NEEDS_PLANNING = re.compile(
     r"\b(implement\w*|adicion\w*|feature|funcionalidade|testes?|tests?|corri[gj]\w*|consert\w*|bug|fix|refator\w*|integr\w*)\b",
     re.IGNORECASE,
 )
+_NEW_FILE = re.compile(
+    r"\b(?:nov[oa]s?\s+(?:arquivo|script)s?|(?:arquivo|script)s?\s+nov[oa]s?|(?:crie|criar|cria)\s+um\s+(?:arquivo|script)|new\s+file)\b",
+    re.IGNORECASE,
+)
+_CREATION_TASK = re.compile(r"\b(?:crie|criar|cria|create|implemente|implementar|implement|adicione|adicionar|add)\b", re.IGNORECASE)
+
+
+def _fallback_plan(task: str) -> ExecutionPlan:
+    """Generic, approval-gated plan for when a small model cannot format one."""
+    request = " ".join(task.split())[:400]
+    first = (
+        f"Criar arquivo(s) novo(s), sem substituir os existentes, para: {request}"
+        if _NEW_FILE.search(task) else f"Implementar no projeto: {request}"
+    )
+    return ExecutionPlan(
+        summary=request,
+        steps=[first, "Reler os arquivos alterados e validar o resultado."],
+        validation=["Executar as verificações disponíveis e reler os arquivos."],
+        risks=["Plano genérico: o modelo não devolveu um plano válido. Revise antes de aprovar."],
+        completion_criteria=["O pedido foi atendido e os arquivos foram relidos."],
+    )
+
+
 _FILE_REFERENCE = re.compile(
     r"(?<![\w./\\])((?:[\w.-]+[\\/])*[\w.-]+\.[A-Za-z0-9_-]{1,10})(?![\w])",
     re.IGNORECASE,
@@ -85,6 +108,9 @@ def _deterministic_simple_file_plan(
 ) -> ExecutionPlan | None:
     """Build an approval-gated plan for a clearly bounded one-file request."""
     if not isinstance(task, str) or not task.strip():
+        return None
+
+    if _NEW_FILE.search(task) and not _FILE_REFERENCE.search(task):
         return None
 
     create_match = _SIMPLE_FILE_CREATE.search(task)
@@ -1551,6 +1577,14 @@ class AgentLoop:
             try:
                 plan = parse_plan(response.content)
             except PlanError as exc:
+                if "summary" in str(exc):
+                    try:
+                        payload = extract_json_payload(response.content)
+                        if isinstance(payload, dict) and payload.get("steps"):
+                            payload["summary"] = task[:400]
+                            plan = parse_plan(json.dumps(payload, ensure_ascii=False))
+                    except Exception:
+                        pass
                 if "completion_criteria" in str(exc):
                     try:
                         raw_payload = extract_json_payload(response.content)
@@ -1581,6 +1615,11 @@ class AgentLoop:
                 state.record("security_mode_enabled", "Security-sensitive execution controls enabled.",
                              level=assessment.level, requirements=plan.security_requirements)
             return plan
+        if (_CREATION_TASK.search(task)
+                and any(event.event_type == "plan_error" and "plan " in event.message for event in state.events)):
+            state.record("plan_fallback_created", "A generic plan was created after invalid model plans.",
+                         fallback_kind="generic", requires_user_approval=True)
+            return _fallback_plan(task)
         return None
 
     def answer_informational_question(

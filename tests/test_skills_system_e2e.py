@@ -36,7 +36,8 @@ def save_outcome(root, task_name, preparation, success):
     )
 
 
-def test_end_to_end_skill_activation_outcomes_and_learning(tmp_path):
+def test_end_to_end_skill_activation_outcomes_and_learning(tmp_path, monkeypatch):
+    monkeypatch.setenv("KARDECAGENT_AUTO_BUILTIN_SKILLS", "0")
     approvals = {}
     command(
         tmp_path, approvals, "skills.save",
@@ -74,6 +75,7 @@ def test_end_to_end_skill_activation_outcomes_and_learning(tmp_path):
 
 
 def test_end_to_end_github_preview_install_then_separate_activation(tmp_path, monkeypatch):
+    monkeypatch.setenv("KARDECAGENT_AUTO_BUILTIN_SKILLS", "0")
     manifest = {
         "id": "python-testing", "name": "Python testing",
         "description": "Testing guidance", "tags": ["python", "testing"],

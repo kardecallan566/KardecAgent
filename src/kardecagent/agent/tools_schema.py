@@ -44,6 +44,8 @@ TOOL_SCHEMAS = {
     "git_commit": {"required": ["message", "paths"], "types": {"message": str, "paths": list}, "optional": {}},
     "git_merge": {"required": ["branch"], "types": {"branch": str}, "optional": {}},
     "git_create_pr": {"required": ["title"], "types": {"title": str}, "optional": {"body": str, "base": str, "draft": bool}},
+    "app_list": {"required": [], "types": {}, "optional": {"app": str}},
+    "app_call": {"required": ["app", "tool"], "types": {"app": str, "tool": str}, "optional": {"arguments": dict}},
     "git_pr_status": {"required": [], "types": {}, "optional": {}},
     "git_merge_pr": {"required": ["number"], "types": {"number": int}, "optional": {"method": str}},
     "request_plan_change": {
