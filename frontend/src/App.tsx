@@ -742,6 +742,8 @@ function App() {
     setMemoryLoaded(false);
     setMemoryError(null);
     memoryCommandId.current = null;
+    projectSymbolsCommandId.current = null;
+    setFileSearchLoading(false);
     if (memoryRequestTimer.current) window.clearTimeout(memoryRequestTimer.current);
     memoryRequestTimer.current = null;
     setMemoryLoading(false);
@@ -1122,10 +1124,10 @@ function App() {
           setFileSearchResults([]);
           return;
         }
-        const separator = projectRoot?.includes("\\\\") ? "\\\\" : "/";
-        const rootPath = (projectRoot || "").replace(/[\\\\/]+$/, "");
+        const separator = projectRoot?.includes("\\") ? "\\" : "/";
+        const rootPath = (projectRoot || "").replace(/[\\/]+$/, "");
         const symbols = (result.symbols || []).map(symbol => ({
-          path: rootPath + separator + symbol.path.replace(/[\\\\/]/g, separator),
+          path: rootPath + separator + symbol.path.replace(/[\\/]/g, separator),
           name: symbol.qualified_name || symbol.name,
           line: symbol.line,
           preview: [symbol.kind, symbol.signature, symbol.path].filter(Boolean).join(" · "),
