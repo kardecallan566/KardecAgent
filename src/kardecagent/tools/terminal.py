@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import re
 import shlex
 import subprocess
 from dataclasses import dataclass
@@ -19,6 +21,24 @@ class CommandResult:
 class ParsedCommand:
     argv: tuple[str, ...]
     executable: str
+
+
+_SECRET_ENV_NAME = re.compile(
+    r"(?:^|_)(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?)(?:_|$)",
+    re.IGNORECASE,
+)
+
+
+def command_environment() -> dict[str, str]:
+    """Environment for agent commands, without variables that look like secrets.
+
+    KARDECAGENT_ENV_PASSTHROUGH is a comma-separated list of names to keep.
+    """
+    keep = {name.strip().upper() for name in os.getenv("KARDECAGENT_ENV_PASSTHROUGH", "").split(",")}
+    return {
+        name: value for name, value in os.environ.items()
+        if name.upper() in keep or not _SECRET_ENV_NAME.search(name)
+    }
 
 
 DEFAULT_ALLOWED_COMMANDS = {
@@ -155,6 +175,7 @@ def run_command(
             list(parsed.argv),
             cwd=root,
             shell=False,
+            env=command_environment(),
             capture_output=True,
             text=True,
             timeout=timeout,

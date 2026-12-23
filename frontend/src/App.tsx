@@ -2400,6 +2400,49 @@ function App() {
     finally { setFileSaving(false); }
   }
 
+  function askAgentAboutSelection(target: HTMLTextAreaElement) {
+    if (!openedPath) return;
+    const { selectionStart: start, selectionEnd: end, value } = target;
+    const firstLine = value.slice(0, start).split("\n").length;
+    const selected = value.slice(start, end).replace(/\n$/, "");
+    const lastLine = firstLine + Math.max(0, selected.split("\n").length - 1);
+    const path = projectRoot && openedPath.startsWith(projectRoot) ? openedPath.slice(projectRoot.length).replace(/^[/\\]+/, "") : openedPath;
+    const reference = selected
+      ? `Em ${path}, linhas ${firstLine}-${lastLine}:\n\`\`\`\n${selected.slice(0, 4000)}\n\`\`\`\n`
+      : `Em ${path}, linha ${firstLine}: `;
+    setInstructionDraft(draft => (draft ? draft + "\n" + reference : reference).slice(0, 8000));
+    setActiveNav("agent");
+    setAgentPaneCollapsed(false);
+    requestAnimationFrame(() => document.getElementById("manager-instruction")?.focus());
+  }
+
+  function toggleLineComment(target: HTMLTextAreaElement) {
+    if (!openedPath) return;
+    const extension = (openedPath.split(".").pop() || "").toLowerCase();
+    const marker = ["py", "pyi", "sh", "yml", "yaml", "toml"].includes(extension) ? "#"
+      : ["js", "jsx", "ts", "tsx", "rs", "go", "java", "c", "cpp", "cs"].includes(extension) ? "//" : null;
+    if (!marker) return;
+    const { selectionStart, selectionEnd, value } = target;
+    const start = value.lastIndexOf("\n", selectionStart - 1) + 1;
+    const anchor = selectionEnd > selectionStart && value[selectionEnd - 1] === "\n" ? selectionEnd - 1 : selectionEnd;
+    const next = value.indexOf("\n", anchor);
+    const end = next === -1 ? value.length : next;
+    const lines = value.slice(start, end).split("\n");
+    const uncomment = lines.every(line => !line.trim() || line.trimStart().startsWith(marker));
+    const block = lines.map(line => {
+      if (!line.trim()) return line;
+      const indent = line.length - line.trimStart().length;
+      const rest = line.slice(indent);
+      return line.slice(0, indent) + (uncomment ? rest.slice(marker.length).replace(/^ /, "") : marker + " " + rest);
+    }).join("\n");
+    const content = value.slice(0, start) + block + value.slice(end);
+    setFileContent(content);
+    setFileDirty(true);
+    setToolEditorDiagnostics([]);
+    setOpenTabs(tabs => tabs.map(tab => tab.path === openedPath ? { ...tab, content, dirty: true } : tab));
+    requestAnimationFrame(() => { target.selectionStart = start; target.selectionEnd = start + block.length; });
+  }
+
   async function submitInstruction() {
     const instruction = instructionDraft.trim();
     if (!projectRoot || !instruction || runtimeStatus !== "online" || runtimeBusy) return;
@@ -3221,10 +3264,12 @@ function App() {
             <>
               <div className="tabs">{openTabs.map(tab => <button key={tab.path} className={openedPath === tab.path ? "tab active" : "tab"} onClick={() => { setOpenedPath(tab.path); setSelectedFile(tab.name); setFileContent(tab.content); setFileDirty(tab.dirty); }}><FileCode2 size={14}/>{tab.name}{tab.dirty && <span className="dirty-dot"/>}<span className="tab-close" onClick={event => { event.stopPropagation(); const remaining = openTabs.filter(item => item.path !== tab.path); setOpenTabs(remaining); if (openedPath === tab.path) { const next = remaining[remaining.length - 1]; setOpenedPath(next?.path || null); setSelectedFile(next?.name || "App.tsx"); setFileContent(next?.content || ""); setFileDirty(next?.dirty || false); } }}>×</span></button>)}<div className="tab-placeholder">{openedPath || "KardecAgent Studio"}</div>{openedPath && <><button className="save-file-button icon-only" onClick={() => void runQuality(false)} disabled={qualityBusy} title="Analisar lint" aria-label="Analisar lint"><Activity size={15}/></button><button className="save-file-button icon-only" onClick={() => requestPythonCodeActions(fileContent, editorRef.current?.selectionStart ?? 0)} disabled={codeActionsBusy || runtimeStatus !== "online" || !["py", "pyi"].includes((openedPath.split(".").pop() || "").toLowerCase())} title="Ações rápidas · Ctrl+." aria-label="Ações rápidas"><Zap size={15}/></button><button className="save-file-button icon-only" onClick={() => void runQuality(true)} disabled={qualityBusy} title="Corrigir problemas de lint" aria-label="Corrigir problemas de lint"><Zap size={15}/></button><button className="save-file-button icon-only" onClick={() => void formatCurrentFile()} disabled={qualityBusy} title="Corrigir indentação e formatar" aria-label="Corrigir indentação e formatar"><IndentIncrease size={15}/></button><button className="save-file-button icon-only" onClick={runCurrentFile} disabled={runningFile} title="Executar arquivo" aria-label="Executar arquivo"><Play size={15}/></button><button className="save-file-button icon-only" onClick={saveCurrentFile} disabled={!fileDirty || fileSaving} title="Salvar arquivo" aria-label="Salvar arquivo"><Save size={15}/></button></>}</div>
               <div className="editor">
-                {openedPath ? <div className="file-view"><div className="file-path"><span>{openedPath}</span><span>{openedPath.split(".").pop()?.toUpperCase()} · UTF-8 · Ctrl+Space completar · Ctrl+. ações rápidas · F2 renomear · F12 definição · Shift+F12 referências</span><span>{semanticNotice || (editorDiagnostics.length ? editorDiagnostics.length + " problema(s)" : "Sem problemas detectados")}</span></div>{signatureHelp && <div className="editor-signature-help"><strong>{signatureHelp.detail || signatureHelp.name}</strong>{signatureHelp.parameters?.length ? <span>{signatureHelp.parameters.map((parameter, index) => <em className={index === signatureHelp.active_parameter ? "active" : ""} key={parameter + index}>{parameter}{index < (signatureHelp.parameters?.length || 0) - 1 ? ", " : ""}</em>)}</span> : null}{signatureHelp.doc && <small>{signatureHelp.doc}</small>}</div>}<div className="code-editor-wrap">{settings.showLineNumbers && <div className="line-numbers">{fileContent.split("\n").map((_, index) => <span key={index}>{index + 1}</span>)}</div>}<div className="code-surface"><pre className="syntax-highlight" aria-hidden="true" style={{ fontFamily: settings.editorFontFamily, fontSize: `${settings.editorFontSize}px`, lineHeight: settings.lineHeight, tabSize: settings.tabSize, whiteSpace: settings.wordWrap ? "pre-wrap" : "pre" }}>{highlightSource(fileContent, openedPath.split(".").pop() || "")}{"\n"}</pre><textarea ref={editorRef} className="code-editor" spellCheck={false} value={fileContent} style={{ fontFamily: settings.editorFontFamily, fontSize: `${settings.editorFontSize}px`, lineHeight: settings.lineHeight, tabSize: settings.tabSize, whiteSpace: settings.wordWrap ? "pre-wrap" : "pre" }} onChange={event => { setFileContent(event.target.value); setFileDirty(true); setToolEditorDiagnostics([]); setCodeActions([]); setCodeActionsBusy(false); codeActionSource.current = null; codeActionRequest.current = null; setOpenTabs(tabs => tabs.map(tab => tab.path === openedPath ? { ...tab, content: event.target.value, dirty: true } : tab)); refreshEditorCompletions(event.target.value, event.target.selectionStart); const beforeCursor = event.target.value.slice(0, event.target.selectionStart); if (signatureTimer.current !== null) window.clearTimeout(signatureTimer.current); if (/[A-Za-z_]\w*\([^()\n]*$/.test(beforeCursor)) { const value = event.target.value; const cursor = event.target.selectionStart; signatureTimer.current = window.setTimeout(() => requestPythonSemantic("signature", value, cursor), 180); } else setSignatureHelp(null); }} onClick={event => refreshEditorCompletions(event.currentTarget.value, event.currentTarget.selectionStart)} onScroll={event => { const overlay = event.currentTarget.previousElementSibling as HTMLElement | null; if (overlay) { overlay.scrollTop = event.currentTarget.scrollTop; overlay.scrollLeft = event.currentTarget.scrollLeft; } }} onKeyDown={event => {
+                {openedPath ? <div className="file-view"><div className="file-path"><span>{openedPath}</span><span>{openedPath.split(".").pop()?.toUpperCase()} · UTF-8 · Ctrl+Space completar · Ctrl+L perguntar ao agente · Ctrl+/ comentar · Ctrl+. ações rápidas · F2 renomear · F12 definição · Shift+F12 referências</span><span>{semanticNotice || (editorDiagnostics.length ? editorDiagnostics.length + " problema(s)" : "Sem problemas detectados")}</span></div>{signatureHelp && <div className="editor-signature-help"><strong>{signatureHelp.detail || signatureHelp.name}</strong>{signatureHelp.parameters?.length ? <span>{signatureHelp.parameters.map((parameter, index) => <em className={index === signatureHelp.active_parameter ? "active" : ""} key={parameter + index}>{parameter}{index < (signatureHelp.parameters?.length || 0) - 1 ? ", " : ""}</em>)}</span> : null}{signatureHelp.doc && <small>{signatureHelp.doc}</small>}</div>}<div className="code-editor-wrap">{settings.showLineNumbers && <div className="line-numbers">{fileContent.split("\n").map((_, index) => <span key={index}>{index + 1}</span>)}</div>}<div className="code-surface"><pre className="syntax-highlight" aria-hidden="true" style={{ fontFamily: settings.editorFontFamily, fontSize: `${settings.editorFontSize}px`, lineHeight: settings.lineHeight, tabSize: settings.tabSize, whiteSpace: settings.wordWrap ? "pre-wrap" : "pre" }}>{highlightSource(fileContent, openedPath.split(".").pop() || "")}{"\n"}</pre><textarea ref={editorRef} className="code-editor" spellCheck={false} value={fileContent} style={{ fontFamily: settings.editorFontFamily, fontSize: `${settings.editorFontSize}px`, lineHeight: settings.lineHeight, tabSize: settings.tabSize, whiteSpace: settings.wordWrap ? "pre-wrap" : "pre" }} onChange={event => { setFileContent(event.target.value); setFileDirty(true); setToolEditorDiagnostics([]); setCodeActions([]); setCodeActionsBusy(false); codeActionSource.current = null; codeActionRequest.current = null; setOpenTabs(tabs => tabs.map(tab => tab.path === openedPath ? { ...tab, content: event.target.value, dirty: true } : tab)); refreshEditorCompletions(event.target.value, event.target.selectionStart); const beforeCursor = event.target.value.slice(0, event.target.selectionStart); if (signatureTimer.current !== null) window.clearTimeout(signatureTimer.current); if (/[A-Za-z_]\w*\([^()\n]*$/.test(beforeCursor)) { const value = event.target.value; const cursor = event.target.selectionStart; signatureTimer.current = window.setTimeout(() => requestPythonSemantic("signature", value, cursor), 180); } else setSignatureHelp(null); }} onClick={event => refreshEditorCompletions(event.currentTarget.value, event.currentTarget.selectionStart)} onScroll={event => { const overlay = event.currentTarget.previousElementSibling as HTMLElement | null; if (overlay) { overlay.scrollTop = event.currentTarget.scrollTop; overlay.scrollLeft = event.currentTarget.scrollLeft; } }} onKeyDown={event => {
                   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); void saveCurrentFile(); return; }
                   if ((event.ctrlKey || event.metaKey) && event.code === "Space") { event.preventDefault(); refreshEditorCompletions(event.currentTarget.value, event.currentTarget.selectionStart, true); return; }
                   if ((event.ctrlKey || event.metaKey) && event.key === ".") { event.preventDefault(); requestPythonCodeActions(event.currentTarget.value, event.currentTarget.selectionStart); return; }
+                  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "l") { event.preventDefault(); askAgentAboutSelection(event.currentTarget); return; }
+                  if ((event.ctrlKey || event.metaKey) && event.key === "/") { event.preventDefault(); toggleLineComment(event.currentTarget); return; }
                   if (event.key === "F2") { event.preventDefault(); requestSymbolRename(event.currentTarget.value, event.currentTarget.selectionStart); return; }
                   if (event.key === "F12" && !event.shiftKey) { event.preventDefault(); requestPythonSemantic("definition", event.currentTarget.value, event.currentTarget.selectionStart); return; }
                   if (event.key === "F12" && event.shiftKey) { event.preventDefault(); requestPythonSemantic("references", event.currentTarget.value, event.currentTarget.selectionStart); return; }
