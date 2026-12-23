@@ -27,6 +27,7 @@ from .agent.skill_marketplace import (
 from .agent.skill_learning import SkillLearningEngine
 from .agent.state import AgentEvent
 from .agent.persistence import PersistenceError, TaskStore, task_id
+from .project.symbols import build_symbol_index
 from .studio.language import python_semantic_request
 from .studio.code_actions import python_code_actions
 from .studio.refactor import RenamePreviewManager
@@ -1620,6 +1621,60 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int:
                     "schema_version": 1,
                     "command_id": command_identifier,
                     "payload": {"available": False, "actions": [], "message": str(exc)[:500]},
+                })
+            continue
+        if message.get("schema_version") == 1 and message.get("type") == "project.symbols.search":
+            command_identifier = message.get("command_id")
+            payload = message.get("payload")
+            payload = payload if isinstance(payload, dict) else {}
+            if not isinstance(command_identifier, str) or not command_identifier.strip():
+                _write({"type": "project.symbols.response", "schema_version": 1, "payload": {"available": False, "symbols": [], "message": "command_id is required."}})
+                continue
+            if command_identifier in seen_command_ids:
+                _write({"type": "command.rejected", "schema_version": 1, "command_id": command_identifier, "reason": "command_id has already been processed."})
+                continue
+            seen_command_ids[command_identifier] = None
+            if len(seen_command_ids) > MAX_SEEN_COMMAND_IDS:
+                del seen_command_ids[next(iter(seen_command_ids))]
+            try:
+                requested_root = payload.get("project_root")
+                query = payload.get("query")
+                limit = payload.get("limit", 30)
+                try:
+                    workspace_matches = isinstance(requested_root, str) and Path(requested_root).resolve() == root
+                except (OSError, RuntimeError):
+                    workspace_matches = False
+                if not workspace_matches:
+                    raise ValueError("project_root does not match the active runtime workspace.")
+                if not isinstance(query, str) or not query.strip() or len(query) > 160:
+                    raise ValueError("query must contain between 1 and 160 characters.")
+                if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
+                    raise ValueError("limit must be between 1 and 50.")
+                result = build_symbol_index(root, query=query.strip(), limit=limit)
+                _write({"type": "command.accepted", "schema_version": 1, "command_id": command_identifier, "accepted": True})
+                _write({
+                    "type": "project.symbols.response",
+                    "schema_version": 1,
+                    "command_id": command_identifier,
+                    "payload": {
+                        "available": True,
+                        "query": query.strip(),
+                        "symbols": result["symbols"],
+                        "symbol_count": result["symbol_count"],
+                        "indexed_files": result["indexed_files"],
+                        "reused_files": result["reused_files"],
+                        "changed_files": result["changed_files"],
+                        "truncated": result["truncated"],
+                        "persisted": result["persisted"],
+                        "source_of_truth": "core_project_symbol_index",
+                    },
+                })
+            except Exception as exc:
+                _write({
+                    "type": "project.symbols.response",
+                    "schema_version": 1,
+                    "command_id": command_identifier,
+                    "payload": {"available": False, "symbols": [], "message": str(exc)[:500]},
                 })
             continue
         if message.get("schema_version") == 1 and message.get("type") == "editor.semantic":

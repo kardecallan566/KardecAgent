@@ -275,6 +275,7 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] P2 L2 initial Python symbol index: class/function/method definitions, source lines, imports, lexical references and package-local module dependency candidates.
 - [x] P2 task-aware bounded symbol summary shared with planning and execution; parse failures degrade to L0/L1 context.
 - [~] P2 semantic dependency graph and cross-language symbol retrieval (Python-only initial coverage; lexical references are not resolved call graphs).
+- [~] Expose the Core's canonical symbol index through the Studio runtime protocol; editor consumption, navigation, and stale-result handling remain.
 - [ ] P2 verification: synthetic repositories with 1k/10k/50k files and incremental update benchmarks.
 
 
