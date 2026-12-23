@@ -45,3 +45,7 @@ temp/
 frontend/src-tauri/core-dist/*.exe
 frontend/src-tauri/core-dist/*.dll
 frontend/src-tauri/core-dist/*.pyd
+
+# Frontend
+frontend/node_modules/
+frontend/tsconfig.tsbuildinfo

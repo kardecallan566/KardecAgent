@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from .test_gate import failed_checks_only, needs_test
 from ..config import Settings
 from ..harness import load_registry
 from ..harness.registry import compose_system_prompt
@@ -1864,6 +1865,25 @@ class AgentExecutor:
                     path for path, kind in latest_changed.items()
                     if kind != "deleted"
                 )
+                # Asked once only, so a project that cannot be tested never deadlocks.
+                if needs_test(task, changed_paths, profile.commands,
+                              (plan.impact_analysis or {}).get("planned_paths", [])) and not any(
+                    event.event_type == "tests_required" for event in state.events
+                ):
+                    verification_repair_mode = True
+                    state.record("tests_required", "Finish rejected once: changed behavior has no test.",
+                                 changed_paths=changed_paths)
+                    state.transition(TaskStatus.RUNNING, reason="A test for the change was requested.")
+                    messages += [{"role": "assistant", "content": response.content},
+                                 {"role": "user", "content": json.dumps({
+                                     "error": "tests_required",
+                                     "changed_paths": changed_paths,
+                                     "test_command": profile.commands.get("test"),
+                                     "instruction": "Add or update a test that exercises the new behavior, run it, then finish. "
+                                                    "If the test file is outside the approved scope, use request_plan_change. "
+                                                    "If a test is truly impossible, finish again and say why in reason.",
+                                 }, ensure_ascii=False)}]
+                    continue
                 verification = self.verify(
                     root, security_required=security_required,
                     changed_paths=changed_paths,
@@ -1878,7 +1898,7 @@ class AgentExecutor:
                     state.transition(TaskStatus.RUNNING, reason="Completion verification failed; continuing execution.")
                     messages += [{"role": "assistant", "content": response.content},
                                  {"role": "user", "content": json.dumps({
-                                     "verification": verification,
+                                     "verification": failed_checks_only(verification),
                                      "instruction": "Diagnose the failed checks, fix the implementation, and retest before finishing.",
                                  }, ensure_ascii=False)}]
                     verification_failure_count += 1
