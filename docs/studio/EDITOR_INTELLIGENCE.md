@@ -54,3 +54,10 @@ O editor disponibiliza correções rápidas por meio de Ruff:
 - O extra `studio` instala Jedi e Ruff. O instalador Windows distribui o executável Ruff ao lado do Core independente.
 
 A primeira versão cobre correções seguras disponibilizadas pelo Ruff. Ações de refatoração mais amplas e sugestões semânticas serão adicionadas em etapas posteriores.
+
+
+## Shared Core project-symbol index
+
+The Studio runtime exposes a read-only `project.symbols.search` command backed by the same incremental Python symbol index used to prepare agent context. It validates that the request targets the runtime's canonical workspace, bounds query length and result count, and returns symbol paths, qualified names, kinds, signatures and source lines with index-cache telemetry.
+
+This is the first integration slice: the Core is now the authoritative source for project-wide Python symbol search. The editor consumes this response from the workspace search dialog using the `@symbol` prefix. Results navigate directly to the indexed source line, and request IDs discard responses from superseded searches. The shared-index slice is complete for Python symbol search; other languages remain outside semantic-index support. The index remains Python-only; other languages are not advertised as semantically indexed.

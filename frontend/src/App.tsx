@@ -697,6 +697,7 @@ function App() {
   const [collapsedChatDates, setCollapsedChatDates] = useState<Record<string, boolean>>({});
   const pendingInstructionCommandId = useRef<string | null>(null);
   const memoryCommandId = useRef<string | null>(null);
+  const projectSymbolsCommandId = useRef<string | null>(null);
   const cognitiveRegistryCommandId = useRef<string | null>(null);
   const appsSearchCommandId = useRef<string | null>(null);
   const appsPageCommandId = useRef<string | null>(null);
@@ -741,6 +742,8 @@ function App() {
     setMemoryLoaded(false);
     setMemoryError(null);
     memoryCommandId.current = null;
+    projectSymbolsCommandId.current = null;
+    setFileSearchLoading(false);
     if (memoryRequestTimer.current) window.clearTimeout(memoryRequestTimer.current);
     memoryRequestTimer.current = null;
     setMemoryLoading(false);
@@ -1098,6 +1101,41 @@ function App() {
         codeActionSource.current = request.source;
         setCodeActions(result.actions || []);
         setSemanticNotice(result.message || ((result.actions || []).length + " ação(ões) rápida(s) disponível(is)."));
+        return;
+      }
+      if (message.type === "project.symbols.response") {
+        const commandId = typeof message.command_id === "string" ? message.command_id : "";
+        if (!commandId || projectSymbolsCommandId.current !== commandId) return;
+        projectSymbolsCommandId.current = null;
+        setFileSearchLoading(false);
+        const result = message.payload as {
+          available?: boolean;
+          message?: string;
+          symbols?: Array<{ path: string; name: string; qualified_name?: string; kind: string; line: number; signature?: string | null }>;
+          symbol_count?: number;
+          indexed_files?: number;
+          reused_files?: number;
+          changed_files?: number;
+          truncated?: boolean;
+          persisted?: boolean;
+        } | undefined;
+        if (!result?.available) {
+          setFileSearchError(result?.message || "O Core não conseguiu consultar o índice de símbolos.");
+          setFileSearchResults([]);
+          return;
+        }
+        const separator = projectRoot?.includes("\\") ? "\\" : "/";
+        const rootPath = (projectRoot || "").replace(/[\\/]+$/, "");
+        const symbols = (result.symbols || []).map(symbol => ({
+          path: rootPath + separator + symbol.path.replace(/[\\/]/g, separator),
+          name: symbol.qualified_name || symbol.name,
+          line: symbol.line,
+          preview: [symbol.kind, symbol.signature, symbol.path].filter(Boolean).join(" · "),
+        }));
+        setFileSearchResults(symbols);
+        setFileSearchError(null);
+        const cacheNote = (result.reused_files || 0) + " reutilizados · " + (result.changed_files || 0) + " atualizados";
+        setSemanticNotice("Índice compartilhado do Core · " + (result.symbol_count || symbols.length) + " símbolo(s) · " + (result.indexed_files || 0) + " arquivo(s) Python indexado(s) · " + cacheNote + (result.truncated ? " · resultados limitados" : ""));
         return;
       }
       if (message.type === "editor.semantic.response") {
@@ -2273,11 +2311,44 @@ function App() {
 
   async function searchWorkspaceFiles() {
     if (!projectRoot || !fileSearchQuery.trim() || fileSearchLoading) return;
+    const query = fileSearchQuery.trim();
     setFileSearchLoading(true);
     setFileSearchError(null);
+    if (query.startsWith("@")) {
+      const symbolQuery = query.slice(1).trim();
+      if (!symbolQuery) {
+        setFileSearchError("Digite o nome de um símbolo após @.");
+        setFileSearchLoading(false);
+        return;
+      }
+      if (runtimeStatus !== "online") {
+        setFileSearchError("Inicie o Core para pesquisar símbolos no índice compartilhado do agente.");
+        setFileSearchLoading(false);
+        return;
+      }
+      const commandId = "project-symbols-" + crypto.randomUUID();
+      projectSymbolsCommandId.current = commandId;
+      try {
+        await invoke("send_runtime_command", {
+          message: {
+            type: "project.symbols.search",
+            schema_version: 1,
+            command_id: commandId,
+            payload: { project_root: projectRoot, query: symbolQuery, limit: 50 },
+          },
+        });
+      } catch (error) {
+        if (projectSymbolsCommandId.current === commandId) {
+          projectSymbolsCommandId.current = null;
+          setFileSearchError("Falha ao consultar o índice compartilhado: " + String(error));
+          setFileSearchLoading(false);
+        }
+      }
+      return;
+    }
     try {
       const results = await invoke<Array<{ path: string; name: string; line: number; preview: string }>>(
-        "search_project_files", { projectRoot, query: fileSearchQuery.trim() }
+        "search_project_files", { projectRoot, query }
       );
       setFileSearchResults(results);
     } catch (error) {
@@ -3653,8 +3724,8 @@ function App() {
             <input
               autoFocus
               value={fileSearchQuery}
-              placeholder="Buscar texto ou nome de arquivo no projeto..."
-              onChange={event => { setFileSearchQuery(event.target.value); setFileSearchResults([]); setFileSearchError(null); }}
+              placeholder="Buscar arquivos ou texto · @símbolo para buscar no índice do agente..."
+              onChange={event => { if (projectSymbolsCommandId.current) { projectSymbolsCommandId.current = null; setFileSearchLoading(false); } setFileSearchQuery(event.target.value); setFileSearchResults([]); setFileSearchError(null); }}
               onKeyDown={event => { if (event.key === "Enter") void searchWorkspaceFiles(); }}
             />
             <button onClick={() => void searchWorkspaceFiles()} disabled={!fileSearchQuery.trim() || fileSearchLoading}>{fileSearchLoading ? "Buscando..." : "Buscar"}</button>
@@ -3670,10 +3741,10 @@ function App() {
               <span className="workspace-search-result-preview">{result.preview || " "}</span>
             </button>)}
             {!fileSearchLoading && fileSearchQuery.trim() && !fileSearchError && fileSearchResults.length === 0 && <div className="workspace-search-empty">Nenhum resultado encontrado.</div>}
-            {!fileSearchQuery.trim() && <div className="workspace-search-empty">Digite um termo para pesquisar no conteúdo e nos nomes dos arquivos.</div>}
+            {!fileSearchQuery.trim() && <div className="workspace-search-empty">Digite um termo para pesquisar arquivos ou use @nome para localizar símbolos no índice compartilhado do Core.</div>}
             {fileSearchResults.length === 100 && <div className="workspace-search-limit">Exibindo os primeiros 100 resultados.</div>}
           </div>
-          <div className="workspace-search-footer">Pesquisa local · ignora dependências, builds e arquivos binários · Esc para fechar</div>
+          <div className="workspace-search-footer">Pesquisa local · @símbolo usa o índice compartilhado do agente · Esc para fechar</div>
         </section>
       </div>}
       {restoreNotice && <div className="restore-notice" role="status">

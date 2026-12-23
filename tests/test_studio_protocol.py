@@ -1300,3 +1300,52 @@ def test_run_stdio_forwards_specialist_dispatch_approval(monkeypatch, tmp_path):
     assert len(captured_kinds) == 1
     assert captured_kinds[0][0] == "specialist_dispatch"
     assert "coding-specialist" in captured_kinds[0][1]
+
+
+def test_run_stdio_searches_shared_project_symbol_index(monkeypatch, tmp_path):
+    command = {
+        "type": "project.symbols.search",
+        "schema_version": 1,
+        "command_id": "symbols-1",
+        "payload": {"project_root": str(tmp_path), "query": "invoice", "limit": 12},
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+    expected = {
+        "symbols": [{"path": "src/billing.py", "name": "create_invoice", "qualified_name": "Billing.create_invoice", "kind": "method", "line": 8, "end_line": 12, "signature": "create_invoice(self)", "dependencies": []}],
+        "symbol_count": 1, "indexed_files": 3, "reused_files": 0,
+        "changed_files": 3, "truncated": False, "persisted": True,
+    }
+    monkeypatch.setattr(studio_protocol, "build_symbol_index", lambda root, **kwargs: expected)
+
+    class FakeAgent:
+        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0)
+
+    assert studio_protocol.run_stdio(Path(tmp_path), FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    response = next(item for item in messages if item["type"] == "project.symbols.response")
+    assert response["command_id"] == "symbols-1"
+    assert response["payload"]["source_of_truth"] == "core_project_symbol_index"
+    assert response["payload"]["symbols"] == expected["symbols"]
+
+
+def test_run_stdio_rejects_symbol_search_for_another_workspace(monkeypatch, tmp_path):
+    command = {
+        "type": "project.symbols.search",
+        "schema_version": 1,
+        "command_id": "symbols-outside",
+        "payload": {"project_root": str(tmp_path / "elsewhere"), "query": "invoice"},
+    }
+    monkeypatch.setattr(studio_protocol.sys, "stdin", io.StringIO(json.dumps(command) + "\n"))
+    output = io.StringIO()
+    monkeypatch.setattr(studio_protocol.sys, "stdout", output)
+
+    class FakeAgent:
+        settings = SimpleNamespace(max_iterations=4, max_command_output_chars=1200, llm_timeout_seconds=30.0, command_timeout_seconds=15.0)
+
+    assert studio_protocol.run_stdio(Path(tmp_path), FakeAgent()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    response = next(item for item in messages if item["type"] == "project.symbols.response")
+    assert response["payload"]["available"] is False
+    assert "does not match" in response["payload"]["message"]
