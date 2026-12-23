@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import re
+import os
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from .github import git_auth_environment
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,7 @@ def _git(root: Path, args: list[str], timeout: float = 30.0) -> GitResult:
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            env={**os.environ, **git_auth_environment()} if args[0] in {"push", "pull", "fetch"} else None,
         )
         return GitResult(command, p.returncode, p.stdout, p.stderr)
     except subprocess.TimeoutExpired as exc:

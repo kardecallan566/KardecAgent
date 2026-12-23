@@ -2073,9 +2073,13 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
             )
             recent_task_outcomes.append(_task_outcome_from_state(instruction, state))
             del recent_task_outcomes[:-20]
-            reported = [event for event in state.events if event.event_type != "execution_report"]
+            reported = [event for event in state.events
+                        if event.event_type not in {"execution_report", "skill_outcome"}]
+            causes = [event for event in reported
+                      if re.search(r"fail|error|reject|denied|blocked|violation|stall", event.event_type)]
             result_summary = (
-                reported[-1].message if reported
+                reported[-1].message + (f" Causa: {causes[-1].message}" if causes and causes[-1] is not reported[-1] else "")
+                if reported
                 else f"Task ended with status {state.status.value}."
             )
             _write({

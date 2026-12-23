@@ -1743,3 +1743,4 @@ body { min-width:900px; }
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #9b85f5;outline-offset:1px}
 .project-card,.task-mini,.skill-sidebar-item,.activity-log-card{border-radius:8px;transition:background-color .12s,border-color .12s}
 .project-card:hover,.task-mini:hover,.skill-sidebar-item:hover{background:#1e2028}
+.studio-github{padding:8px 10px;border-bottom:1px solid #292c34;font-size:11px}

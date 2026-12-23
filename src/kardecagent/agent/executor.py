@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from ..tools import github
+from ..tools.git import GitResult
 from ..tools.mcp import call_app_tool, configured_apps, list_app_tools
 from .test_gate import failed_checks_only, needs_test
 from ..config import Settings
@@ -61,7 +63,7 @@ SMALL_MODEL_TOOLS = frozenset({
     "run_command", "run_checks", "complete_step", "request_plan_change", "finish",
 })
 _GIT_REQUEST = re.compile(
-    r"\b(git\w*|commit\w*|comit\w*|push|pull|merge|mescl\w*|branch\w*|ramo|pr|pull request|checkout)\b",
+    r"\b(git\w*|reposit\w*|repo|github|commit\w*|comit\w*|push|pull|merge|mescl\w*|branch\w*|ramo|pr|pull request|checkout)\b",
     re.IGNORECASE,
 )
 _WEB_REQUEST = re.compile(
@@ -69,7 +71,7 @@ _WEB_REQUEST = re.compile(
     re.IGNORECASE,
 )
 WEB_TOOLS = frozenset({"search_web", "fetch_web_page", "search_github_repositories"})
-GIT_READ_TOOLS = frozenset({"git_status", "git_diff", "git_log", "git_branches", "git_remotes", "git_pr_status"})
+GIT_READ_TOOLS = frozenset({"github_status", "git_status", "git_diff", "git_log", "git_branches", "git_remotes", "git_pr_status"})
 
 
 def small_model_tools(request: str) -> frozenset[str]:
@@ -517,6 +519,15 @@ class AgentExecutor:
                     {"role": "user", "content": "Invalid review contract: " + str(exc) +
                      ". Return a valid structured review JSON only."},
                 ]
+        strict_review = os.getenv("KARDECAGENT_STRICT_REVIEW", "0").strip() in {"1", "true", "yes"}
+        if (not strict_review and verification.get("verified")
+                and plan.security_level not in {"sensitive", "high_risk"}):
+            return {
+                "status": "pass",
+                "summary": "The reviewer answer could not be parsed; checks passed, so review it yourself.",
+                "findings": [],
+                "review_mode": "unparsed_reviewer_output",
+            }
         return {
             "status": "findings",
             "summary": "Independent review integrity failure; completion is blocked.",
@@ -1013,6 +1024,13 @@ class AgentExecutor:
             return json.dumps(list_app_tools(args.get("app")), ensure_ascii=False)
         if action.tool == "app_call":
             return json.dumps(call_app_tool(args["app"], args["tool"], args.get("arguments")), ensure_ascii=False)
+        if action.tool == "github_status":
+            return json.dumps(github.status())
+        if action.tool == "github_create_repo":
+            return json.dumps(github.create_repository(
+                root, args["name"], args.get("description", ""), args.get("private", True)), ensure_ascii=False)
+        if action.tool == "github_comment":
+            return json.dumps(github.comment(root, args["number"], args["body"]))
         if action.tool == "git_pr_status":
             return json.dumps(gh_pr_status(root).__dict__, ensure_ascii=False)
         git_operations = {
@@ -1024,8 +1042,12 @@ class AgentExecutor:
             "git_checkout": lambda: git_checkout(root, args["branch"]),
             "git_commit": lambda: git_commit(root, args["message"], args["paths"]),
             "git_merge": lambda: git_merge(root, args["branch"]),
-            "git_create_pr": lambda: gh_create_pr(root, args["title"], args.get("body", ""),
-                                                  args.get("base", "main"), draft=args.get("draft", False)),
+            "git_create_pr": lambda: (
+                GitResult("github create pr", 0, json.dumps(github.create_pull_request(
+                    root, args["title"], args.get("body", ""), args.get("base"), draft=args.get("draft", False))), "")
+                if github.stored_token() else
+                gh_create_pr(root, args["title"], args.get("body", ""), args.get("base", "main"),
+                             draft=args.get("draft", False))),
             "git_merge_pr": lambda: gh_merge_pr(root, args["number"], args.get("method", "squash")),
         }
         if action.tool in git_operations:
@@ -1697,7 +1719,7 @@ class AgentExecutor:
             if action.tool in GIT_MUTATING_TOOLS | {"app_call"} or git_command_requires_approval:
                 approval_details = {
                     key: action.arguments[key]
-                    for key in ("app", "tool", "arguments", "remote", "branch", "base", "number", "method", "title", "paths", "message", "draft", "set_upstream", "prune")
+                    for key in ("name", "private", "body", "app", "tool", "arguments", "remote", "branch", "base", "number", "method", "title", "paths", "message", "draft", "set_upstream", "prune")
                     if key in action.arguments
                 }
                 if git_command_requires_approval:

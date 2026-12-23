@@ -46,6 +46,9 @@ TOOL_SCHEMAS = {
     "git_create_pr": {"required": ["title"], "types": {"title": str}, "optional": {"body": str, "base": str, "draft": bool}},
     "app_list": {"required": [], "types": {}, "optional": {"app": str}},
     "app_call": {"required": ["app", "tool"], "types": {"app": str, "tool": str}, "optional": {"arguments": dict}},
+    "github_status": {"required": [], "types": {}, "optional": {}},
+    "github_create_repo": {"required": ["name"], "types": {"name": str}, "optional": {"description": str, "private": bool}},
+    "github_comment": {"required": ["number", "body"], "types": {"number": int, "body": str}, "optional": {}},
     "git_pr_status": {"required": [], "types": {}, "optional": {}},
     "git_merge_pr": {"required": ["number"], "types": {"number": int}, "optional": {"method": str}},
     "request_plan_change": {
@@ -59,7 +62,7 @@ TOOL_SCHEMAS = {
 
 from ..llm.cleaner import extract_json_payload
 
-GIT_MUTATING_TOOLS = {"git_fetch", "git_pull", "git_push", "git_create_branch", "git_checkout", "git_commit", "git_merge", "git_create_pr", "git_merge_pr"}
+GIT_MUTATING_TOOLS = {"git_fetch", "git_pull", "git_push", "git_create_branch", "git_checkout", "git_commit", "git_merge", "git_create_pr", "git_merge_pr", "github_create_repo", "github_comment"}
 STEP_REQUIRED_TOOLS = {"list_files", "read_file", "search_files", "search_code", "write_file", "create_directory", "append_file", "replace_in_file", "apply_patch", "run_command", "run_checks", "run_browser_qa", "open_file", "complete_step"} | GIT_MUTATING_TOOLS
 
 def _validate_arguments(tool: str, arguments: Any) -> dict[str, Any]:

@@ -7,6 +7,7 @@ import json
 import re
 from pathlib import Path
 
+from .micro_agents import micro_board, plan_files, should_use_micro_agents
 from .exploration import MAX_ROUNDS, explore, parse_request, relevant_files
 from ..config import Settings
 from ..llm.router import ChatClient
@@ -74,6 +75,14 @@ def _fallback_plan(task: str) -> ExecutionPlan:
         risks=["Plano genérico: o modelo não devolveu um plano válido. Revise antes de aprovar."],
         completion_criteria=["O pedido foi atendido e os arquivos foram relidos."],
     )
+
+
+def _board_files(root: Path, board) -> list[str]:
+    """Existing files the subtasks were allowed to change, for the parent checks."""
+    return sorted({
+        path for subtask in board.subtasks.values() for path in subtask.scope
+        if (root / path).is_file()
+    })
 
 
 _FILE_REFERENCE = re.compile(
@@ -2002,7 +2011,9 @@ class AgentLoop:
                 )
             )
         )
-        if not deterministic_single_file and should_decompose:
+        # Small models: one short-lived agent per file instead of one long context.
+        micro = not model_switch_declined and should_use_micro_agents(self.llm, plan)
+        if not deterministic_single_file and (should_decompose or micro):
             state.record(
                 "subtask_decomposition_started",
                 "Approved plan is being decomposed into smaller logical tasks."
@@ -2012,10 +2023,13 @@ class AgentLoop:
                 model_switch_performed=False,
             )
             try:
-                board = orchestrator.decompose(
+                board = micro_board(plan) if micro else orchestrator.decompose(
                     plan, root, inventory=inventory,
                     require_approved_scope=model_switch_declined,
                 )
+                if micro:
+                    state.record("micro_agents_planned", "One small agent per file will run in order.",
+                                 files=plan_files(plan))
                 store.save(state, plan=plan, board=board, approved=True)
                 state.record(
                     "subtask_decomposed",
@@ -2052,7 +2066,7 @@ class AgentLoop:
                     return state
                 state.transition(TaskStatus.VERIFYING, reason="Parent verification after subtask execution started.")
                 verification = self.executor.verify(
-                    root, security_required=plan.security_level in {"sensitive", "high_risk"}
+                    root, security_required=plan.security_level in {"sensitive", "high_risk"}, changed_paths=_board_files(root, board)
                 )
                 state.record("verification", "Parent task verification executed.", verification=verification)
                 if not verification["verified"]:
@@ -2632,7 +2646,7 @@ class AgentLoop:
             if board.completed:
                 state.transition(TaskStatus.VERIFYING, reason="Parent verification after resume started.")
                 verification = self.executor.verify(
-                    root, security_required=plan.security_level in {"sensitive", "high_risk"}
+                    root, security_required=plan.security_level in {"sensitive", "high_risk"}, changed_paths=_board_files(root, board)
                 )
                 state.record("verification", "Parent task verification executed after resume.",
                              verification=verification)

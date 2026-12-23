@@ -1008,6 +1008,43 @@ fn write_mcp_config(app: tauri::AppHandle, content: String) -> Result<(), String
     std::fs::write(path, content).map_err(|e| format!("Não foi possível salvar mcp.json: {e}"))
 }
 
+fn github_token_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let home = app.path().home_dir().map_err(|e| format!("Pasta do usuário indisponível: {e}"))?;
+    Ok(home.join(".kardecagent").join("github_token"))
+}
+
+#[tauri::command]
+fn github_token_saved(app: tauri::AppHandle) -> Result<bool, String> {
+    Ok(github_token_path(&app)?.is_file())
+}
+
+/// Stores the token for the Python core. An empty value removes it.
+#[tauri::command]
+fn save_github_token(app: tauri::AppHandle, token: String) -> Result<(), String> {
+    let path = github_token_path(&app)?;
+    let token = token.trim();
+    if token.is_empty() {
+        return match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Não foi possível remover o token: {e}")),
+            _ => Ok(()),
+        };
+    }
+    if token.len() > 256 || !token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err("O token tem um formato inválido.".into());
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Não foi possível criar a pasta: {e}"))?;
+    }
+    std::fs::write(&path, token).map_err(|e| format!("Não foi possível salvar o token: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("Não foi possível proteger o token: {e}"))?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn switch_runtime_workspace(state: State<'_, RuntimeState>, project_path: String) -> Result<(), String> {
     let root = Path::new(&project_path)
@@ -1549,6 +1586,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             read_mcp_config,
+            github_token_saved,
+            save_github_token,
             write_mcp_config,
             read_project_entries,
             search_project_files,

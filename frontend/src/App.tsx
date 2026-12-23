@@ -11,7 +11,7 @@ import {
   Zap, GitFork, Circle, AlertCircle, Settings, Wifi, RefreshCw, X, CheckCircle, Play, FilePlus2, FolderPlus, Terminal, Send, Square, IndentIncrease
 } from "lucide-react";
 import { buildErrorReport, isErrorEvent, redact } from "./studio/report";
-import { FileFilter, McpEditor, SearchBox, matches } from "./studio/ui";
+import { FileFilter, GitHubConnect, McpEditor, SearchBox, matches } from "./studio/ui";
 
 type NavItem = "explorer" | "projects" | "agent" | "tasks" | "approvals" | "activity" | "skills" | "github" | "apps";
 type SkillLearningProposal = {
@@ -2826,7 +2826,7 @@ function App() {
               <SearchBox value={projectQuery} onChange={setProjectQuery} label="Buscar projeto"/>
               {recentProjects.length ? recentProjects.filter(project => matches(projectQuery, project.name, project.path)).map(project => <button key={project.path} className={projectRoot === project.path ? "project-recent-item selected" : "project-recent-item"} onClick={() => void activateProject(project.path)}><Folder size={14}/><span><strong>{project.name}</strong><small>{project.path}</small></span></button>) : <div className="empty-state"><FolderOpen/><strong>Nenhum projeto recente</strong><small>Abra ou crie um projeto para começar.</small></div>}
             </div>
-          ) : activeNav === "github" ? (
+          ) : activeNav === "github" ? (<><GitHubConnect onAsk={text => { setInstructionDraft(text); setActiveNav("agent"); setAgentPaneCollapsed(false); }}/>
             <div className="integration-sidebar">
               <div className="integration-intro"><Github size={24}/><strong>GitHub</strong><p>Pesquise repositórios e projetos públicos sem sair do Studio.</p></div>
               <div className="integration-status-row"><span>Pesquisa pública</span><strong className="integration-status-ready">Disponível</strong></div>
@@ -2837,9 +2837,9 @@ function App() {
               <button className="integration-primary" disabled={!appsSearchEnabled || !appsSearchQuery.trim() || appsSearchLoading || runtimeStatus !== "online" || runtimeBusy} onClick={() => void searchApps()}>{appsSearchLoading ? "Pesquisando..." : "Pesquisar no GitHub"}</button>
               {appsSearchError && <div className="integration-error" role="alert">{appsSearchError}</div>}
               {appsSearchResults.map((result,index) => <article className="integration-result" key={result.url+index}><strong>{result.title}</strong><p>{result.snippet || result.url}</p><a href={result.url} target="_blank" rel="noreferrer">Abrir resultado ↗</a></article>)}
-              <div className="integration-note">Acesso autenticado, repositórios privados, Issues e Pull Requests ainda não estão habilitados. Nenhuma credencial é solicitada nesta integração.</div>
+              <div className="integration-note">A pesquisa abaixo usa apenas repositórios públicos. Para publicar, criar PRs e comentar, conecte sua conta acima. Toda ação que altera algo pede aprovação.</div>
               <button className="project-sidebar-action" onClick={() => { setSettingsSection("apps"); setSettingsOpen(true); }}>Gerenciar permissões e conectores</button>
-            </div>
+            </div></>
           ) : activeNav === "apps" ? (
             <div className="integration-sidebar">
               <div className="integration-intro"><Plug size={24}/><strong>Central de aplicativos</strong><p>Serviços que o KardecAgent pode utilizar, com permissões explícitas e estado de disponibilidade.</p></div>
