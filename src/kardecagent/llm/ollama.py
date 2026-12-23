@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import json
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -120,6 +121,7 @@ class OllamaClient:
             "model": self.model,
             "messages": prepared,
             "stream": False,
+            "think": False,
             "options": options,
         }
         if any(
@@ -230,7 +232,12 @@ class OllamaClient:
     ) -> OllamaResponse:
         """Use Ollama's native function-calling interface and normalize its first call."""
         deadline = time.monotonic() + self.timeout
-        prepared, budget_info = self.prepare_context(messages)
+        prepared, budget_info = self.prepare_context(
+            messages,
+            reserved_tokens=self.context_budget_manager.estimate_tokens(
+                json.dumps(tools, separators=(",", ":"))
+            ),
+        )
         effective_output_reserve = budget_info.get(
             "effective_output_reserve", budget_info["output_reserve"]
         )
@@ -252,6 +259,7 @@ class OllamaClient:
             "messages": prepared,
             "tools": tools,
             "stream": False,
+            "think": False,
             "options": options,
         }
         try:
@@ -368,7 +376,7 @@ class OllamaClient:
         return OllamaResponse(content=content, raw=data)
 
     def prepare_context(
-        self, messages: list[dict[str, Any]]
+        self, messages: list[dict[str, Any]], *, reserved_tokens: int = 0
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         """Measure every Ollama request and trim only explicitly ephemeral turns."""
         capability_profile = self.get_model_capability_profile()
@@ -376,7 +384,7 @@ class OllamaClient:
         task_type, task_type_source = ContextCompiler.task_type_from_messages(messages)
         initial_measurement = self.context_budget_manager.measure_for_profile(messages, capability_profile)
         context_compilation = ContextCompiler.compile(
-            input_limit=initial_measurement.budget.input_limit,
+            input_limit=max(1, initial_measurement.budget.input_limit - reserved_tokens),
             configured_budgets=self.context_budget_manager.source_budgets,
             task_type=task_type,
             metadata_source=task_type_source,
@@ -384,7 +392,7 @@ class OllamaClient:
         structured_messages, source_budget_reports = (
             self.context_budget_manager.trim_structured_context(
                 messages,
-                input_limit=initial_measurement.budget.input_limit,
+                input_limit=max(1, initial_measurement.budget.input_limit - reserved_tokens),
                 task_type=task_type,
                 metadata_source=task_type_source,
             )
@@ -392,11 +400,11 @@ class OllamaClient:
         measurement = self.context_budget_manager.measure_for_profile(structured_messages, capability_profile)
         prepared, removed = self.context_budget_manager.trim_ephemeral(
             structured_messages,
-            input_limit=measurement.budget.input_limit,
+            input_limit=max(1, measurement.budget.input_limit - reserved_tokens),
         )
         prepared, compaction_report = self.context_budget_manager.compact_optional_context(
             prepared,
-            input_limit=measurement.budget.input_limit,
+            input_limit=max(1, measurement.budget.input_limit - reserved_tokens),
         )
         final_measurement = self.context_budget_manager.measure_for_profile(prepared, capability_profile)
         removed_sources = [
@@ -420,6 +428,7 @@ class OllamaClient:
             0,
             final_measurement.budget.working_limit
             - final_measurement.prompt_tokens
+            - reserved_tokens
             - final_measurement.budget.safety_margin,
         )
         effective_output_reserve = min(
@@ -436,7 +445,8 @@ class OllamaClient:
             "parameter_billions": profile.get("parameter_billions"),
             "metadata_available": profile.get("metadata_available", False),
             "ollama_template_status": profile.get("ollama_template_status", "unknown"),
-            "prompt_tokens": final_measurement.prompt_tokens,
+            "prompt_tokens": final_measurement.prompt_tokens + reserved_tokens,
+            "tool_schema_tokens": reserved_tokens,
             "count_kind": final_measurement.count_kind,
             "working_limit": final_measurement.budget.working_limit,
             "runtime_context_window": (

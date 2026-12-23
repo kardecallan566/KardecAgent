@@ -274,7 +274,8 @@ def test_context_profile_metadata_failure_uses_unknown_model_budget(monkeypatch)
 
 
 def test_prepare_context_measures_and_trims_only_marked_ephemeral_messages(monkeypatch):
-    client = OllamaClient()
+    from kardecagent.llm.context_budget import ContextBudgetManager
+    client = OllamaClient(context_budget_manager=ContextBudgetManager(small_model_working_limit=4096))
     monkeypatch.setattr(
         client,
         "show_model",
@@ -311,7 +312,8 @@ def test_chat_attaches_context_budget_telemetry_without_sending_internal_flags(m
         def json(self):
             return {"message": {"role": "assistant", "content": "ok"}}
 
-    client = OllamaClient()
+    from kardecagent.llm.context_budget import ContextBudgetManager
+    client = OllamaClient(context_budget_manager=ContextBudgetManager(small_model_working_limit=4096))
     monkeypatch.setattr(
         client,
         "show_model",
@@ -501,7 +503,7 @@ def test_ollama_json_mode_retries_once_without_format_after_empty_response(monke
         return FakeResponse("" if len(payloads) == 1 else '{"summary":"ok"}')
 
     client = OllamaClient()
-    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+    monkeypatch.setattr(client, "prepare_context", lambda messages, **_: (messages, {
         "output_reserve": 512, "context_window": None, "working_limit": 512,
     }))
     monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
@@ -539,7 +541,7 @@ def test_ollama_chat_with_tools_falls_back_to_json_protocol_on_empty_native_resu
         }})
 
     client = OllamaClient()
-    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+    monkeypatch.setattr(client, "prepare_context", lambda messages, **_: (messages, {
         "output_reserve": 512, "context_window": None, "working_limit": 512,
     }))
     monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
@@ -563,7 +565,7 @@ def test_ollama_chat_reports_empty_model_response_with_model_and_done_reason(mon
             return {"done_reason": "length", "message": {"role": "assistant", "content": ""}}
 
     client = OllamaClient(model="lfm3:latest")
-    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+    monkeypatch.setattr(client, "prepare_context", lambda messages, **_: (messages, {
         "output_reserve": 512, "context_window": None, "working_limit": 512,
     }))
     monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", lambda *args, **kwargs: FakeResponse())
@@ -602,7 +604,7 @@ def test_ollama_chat_retries_empty_length_response_once_with_bounded_headroom(mo
         return responses.pop(0)
 
     client = OllamaClient(model="lfm3:latest")
-    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+    monkeypatch.setattr(client, "prepare_context", lambda messages, **_: (messages, {
         "output_reserve": 512,
         "context_window": None,
         "working_limit": 4096,
@@ -642,7 +644,7 @@ def test_ollama_chat_does_not_retry_empty_non_length_response(monkeypatch):
         return FakeResponse()
 
     client = OllamaClient(model="lfm3:latest")
-    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+    monkeypatch.setattr(client, "prepare_context", lambda messages, **_: (messages, {
         "output_reserve": 512,
         "context_window": None,
         "working_limit": 4096,
@@ -670,7 +672,7 @@ def test_ollama_chat_with_tools_rejects_malformed_native_arguments(monkeypatch):
             }]}}
 
     client = OllamaClient()
-    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+    monkeypatch.setattr(client, "prepare_context", lambda messages, **_: (messages, {
         "output_reserve": 512, "context_window": None, "working_limit": 512,
     }))
     monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", lambda *args, **kwargs: FakeResponse())
@@ -693,7 +695,7 @@ def test_ollama_chat_with_tools_rejects_multiple_native_actions(monkeypatch):
             ]}}
 
     client = OllamaClient()
-    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+    monkeypatch.setattr(client, "prepare_context", lambda messages, **_: (messages, {
         "output_reserve": 512, "context_window": None, "working_limit": 512,
     }))
     monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", lambda *args, **kwargs: FakeResponse())
@@ -713,7 +715,7 @@ def test_chat_adapts_output_reserve_to_measured_prompt_headroom(monkeypatch):
             return {"message": {"role": "assistant", "content": "oi"}}
 
     client = OllamaClient(model="lfm3:latest")
-    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+    monkeypatch.setattr(client, "prepare_context", lambda messages, **_: (messages, {
         "output_reserve": 1024,
         "effective_output_reserve": 384,
         "prompt_tokens": 3000,
@@ -734,7 +736,7 @@ def test_chat_adapts_output_reserve_to_measured_prompt_headroom(monkeypatch):
 
 def test_chat_fails_before_request_when_safe_output_headroom_is_too_small(monkeypatch):
     client = OllamaClient(model="lfm3:latest")
-    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+    monkeypatch.setattr(client, "prepare_context", lambda messages, **_: (messages, {
         "output_reserve": 1024,
         "effective_output_reserve": 12,
         "prompt_tokens": 4000,
@@ -1048,7 +1050,7 @@ def test_ollama_tool_protocol_fallback_shares_one_deadline(monkeypatch):
         "kardecagent.llm.ollama.time.monotonic",
         lambda: clock["now"],
     )
-    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+    monkeypatch.setattr(client, "prepare_context", lambda messages, **_: (messages, {
         "output_reserve": 512, "effective_output_reserve": 512,
         "context_window": None, "working_limit": 4096,
         "prompt_tokens": 1000, "safety_margin": 100,

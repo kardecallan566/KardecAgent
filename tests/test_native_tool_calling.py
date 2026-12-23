@@ -93,7 +93,7 @@ def test_ollama_native_prose_response_retries_with_json_action_protocol(monkeypa
         }})
 
     client = OllamaClient(model="lfm3:latest")
-    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+    monkeypatch.setattr(client, "prepare_context", lambda messages, **_: (messages, {
         "output_reserve": 512, "context_window": None, "working_limit": 512,
     }))
     monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)
@@ -124,7 +124,7 @@ def test_ollama_native_prose_and_invalid_fallback_fail_with_clear_diagnostic(mon
         }})
 
     client = OllamaClient(model="lfm3:latest")
-    monkeypatch.setattr(client, "prepare_context", lambda messages: (messages, {
+    monkeypatch.setattr(client, "prepare_context", lambda messages, **_: (messages, {
         "output_reserve": 512, "context_window": None, "working_limit": 512,
     }))
     monkeypatch.setattr("kardecagent.llm.ollama.httpx.post", fake_post)

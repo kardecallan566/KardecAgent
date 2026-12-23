@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from math import isfinite
 from typing import Any, Callable, Iterable, Mapping
@@ -34,9 +35,11 @@ class ContextMeasurement:
 class ContextBudgetManager:
     """Conservative token budgeting; model capabilities are never inferred from names."""
 
-    default_working_limit: int = 8192
-    small_model_working_limit: int = 4096
-    output_reserve: int = 1024
+    default_working_limit: int = 16384
+    small_model_working_limit: int = field(
+        default_factory=lambda: int(os.getenv("KARDECAGENT_SMALL_CTX", "16384"))
+    )
+    output_reserve: int = 4096
     safety_ratio: float = 0.10
     tokenizer: TokenCounter | None = None
     source_budgets: dict[str, int] = field(default_factory=lambda: {
@@ -81,7 +84,7 @@ class ContextBudgetManager:
             return configured
         if isinstance(context_window, bool) or not isinstance(context_window, int) or context_window <= 0:
             raise ValueError("context_window must be a positive integer or None")
-        ratio = 0.65 if parameter_billions is not None and parameter_billions > 7.0 else 0.50
+        ratio = 0.65 if parameter_billions is not None and parameter_billions > 7.0 else 0.90
         return max(1, min(configured, int(context_window * ratio)))
 
     def budget(

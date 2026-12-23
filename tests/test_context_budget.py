@@ -27,9 +27,9 @@ def test_small_model_profile_uses_explicit_parameter_metadata():
     manager = ContextBudgetManager()
     small = manager.budget(context_window=32768, parameter_billions=3.09)
     unknown = manager.budget(context_window=32768)
-    assert small.working_limit == 4096
+    assert small.working_limit == 16384
     assert small.input_limit < small.working_limit
-    assert unknown.working_limit == 4096
+    assert unknown.working_limit == 16384
 
 
 def test_context_window_is_a_hard_upper_bound_for_working_limit():
@@ -258,7 +258,7 @@ def test_budget_manager_uses_normalized_model_capability_profile():
 
     assert budget.context_window == 32768
     assert budget.model_parameter_billions == 3.5
-    assert budget.working_limit == 4096
+    assert budget.working_limit == 16384
 
 
 def test_profile_measurement_uses_conservative_unknown_metadata():

@@ -52,6 +52,11 @@ from .tool_failure_guard import count_unrecovered_tool_failures
 from .tool_failure_policy import assess_tool_failure
 
 CHECK_KINDS = ("test", "typecheck", "lint", "build", "validate")
+SMALL_MODEL_TOOLS = frozenset({
+    "list_files", "read_file", "search_files", "search_code", "write_file",
+    "append_file", "replace_in_file", "apply_patch", "create_directory",
+    "run_command", "run_checks", "complete_step", "request_plan_change", "finish",
+})
 RISK_RANK = {"normal": 0, "low_risk": 1, "sensitive": 2, "high_risk": 3}
 
 class AgentExecutor:
@@ -226,6 +231,15 @@ class AgentExecutor:
         for path in paths:
             if not self._scope_allows(root, path, scope):
                 raise ValueError(f"subtask scope violation: {path}")
+
+    def _syntax_errors(self, root: Path, action) -> list[dict]:
+        """Parse the files an edit just touched, without executing project code."""
+        if action.tool == "apply_patch":
+            paths = self._patch_paths(action.arguments.get("patch", ""))
+        else:
+            paths = [action.arguments.get("path")]
+        report = validate_changed_files(root, [path for path in paths if path])
+        return [item for item in report["files"] if item.get("status") == "failed"][:5]
 
     def _run_check(self, root: Path, kind: str) -> dict:
         if kind == "security":
@@ -1212,7 +1226,7 @@ class AgentExecutor:
             if isinstance(working_limit, int):
                 configured_working_limits.append(working_limit)
         small_model_budget = min(configured_working_limits) if configured_working_limits else None
-        use_compact_prompt = isinstance(small_model_budget, int) and small_model_budget <= 4096
+        use_compact_prompt = isinstance(small_model_budget, int) and small_model_budget <= 16384
         skill_sections = list((context or {}).get("skill_prompt_sections", []))
         if use_compact_prompt:
             skill_sections = [
@@ -1220,6 +1234,18 @@ class AgentExecutor:
                 for section in skill_sections[:2]
             ]
         execution_instructions = compact_tool_instructions() if use_compact_prompt else tool_instructions()
+        action_tools = tool_definitions()
+        if use_compact_prompt:
+            action_tools = [
+                item for item in action_tools
+                if item["function"]["name"] in SMALL_MODEL_TOOLS
+            ]
+            # The same inventory is already at the top level; do not send it twice.
+            execution_context["parent_context"] = {
+                key: value for key, value in parent_context.items()
+                if key not in {"project_files", "project_map", "project_symbols",
+                               "available_skills", "workspace_access", "project"}
+            }
         messages = [
             {"role": "system", "content": compose_system_prompt(
                 "You are KardecAgent, a local software engineering agent in the implementation phase.",
@@ -1233,7 +1259,7 @@ class AgentExecutor:
         if messages and isinstance(messages[0], dict):
             messages[0]["kardecagent_task_type"] = "coding"
         route_decision = evaluate_task_model_route(
-            self.llm, messages, tools=tool_definitions()
+            self.llm, messages, tools=action_tools
         )
         state.record(
             "model_route_planned",
@@ -1380,7 +1406,7 @@ class AgentExecutor:
                 persistence_callback(state, plan)
             try:
                 native_chat = getattr(self.llm, 'chat_with_tools', None)
-                response = native_chat(messages, tool_definitions()) if callable(native_chat) else self.llm.chat(messages)
+                response = native_chat(messages, action_tools) if callable(native_chat) else self.llm.chat(messages)
             except Exception as exc:
                 duration = round(time.monotonic() - model_started, 3)
                 error = f"{type(exc).__name__}: {exc}"
@@ -2164,12 +2190,23 @@ class AgentExecutor:
                         "an implementation, continue that implementation using the evidence already returned. "
                         "Do not switch models or restart the inspection."
                     )
+                syntax_errors = []
+                if not no_op and action.tool in {"write_file", "append_file", "replace_in_file", "apply_patch"}:
+                    syntax_errors = self._syntax_errors(root, action)
+                    if syntax_errors:
+                        state.record("post_edit_syntax_failed", "The edit left files with syntax errors.",
+                                     tool=action.tool, errors=syntax_errors, plan_step=action.plan_step)
+                        next_instruction = (
+                            "The edit was saved but has syntax errors, listed in syntax_errors. "
+                            "Fix them now, before completing the active step."
+                        )
                 messages += [
                     {"role": "assistant", "content": response.content,
                      "kardecagent_ephemeral": True,
                      "kardecagent_context_source": "execution_action"},
                     {"role": "user", "content": json.dumps({
                                  "tool": action.tool, "result": result,
+                                 **({"syntax_errors": syntax_errors} if syntax_errors else {}),
                                  "plan_progress": tracker.as_dict(),
                                  "active_step": {
                                      "number": tracker.current_step,
