@@ -3725,7 +3725,7 @@ function App() {
               autoFocus
               value={fileSearchQuery}
               placeholder="Buscar arquivos ou texto · @símbolo para buscar no índice do agente..."
-              onChange={event => { setFileSearchQuery(event.target.value); setFileSearchResults([]); setFileSearchError(null); }}
+              onChange={event => { if (projectSymbolsCommandId.current) { projectSymbolsCommandId.current = null; setFileSearchLoading(false); } setFileSearchQuery(event.target.value); setFileSearchResults([]); setFileSearchError(null); }}
               onKeyDown={event => { if (event.key === "Enter") void searchWorkspaceFiles(); }}
             />
             <button onClick={() => void searchWorkspaceFiles()} disabled={!fileSearchQuery.trim() || fileSearchLoading}>{fileSearchLoading ? "Buscando..." : "Buscar"}</button>
