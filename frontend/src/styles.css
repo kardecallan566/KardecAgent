@@ -1726,3 +1726,20 @@ body { min-width:900px; }
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
+
+/* Studio: busca, ações rápidas e acabamento das seções */
+.studio-search{width:100%;margin:0 0 8px;padding:7px 9px;border:1px solid #343742;border-radius:6px;background:#1b1d24;color:inherit;font:inherit;font-size:11px}
+.studio-file-filter{padding:4px 8px 0}
+.studio-file-results{display:flex;flex-direction:column;max-height:220px;overflow:auto;margin-bottom:6px;border-bottom:1px solid #292c34}
+.studio-file-results button{text-align:left;padding:5px 6px;border-radius:4px;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex-shrink:0}
+.studio-file-results button:hover{background:#262832}
+.studio-file-results small,.studio-hint{color:#858d9c;font-size:11px;line-height:1.6}
+.studio-actions{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.studio-actions button,.studio-chip{border:1px solid #383b46;border-radius:999px;padding:4px 10px;font-size:10px;background:#20222a}
+.studio-actions button:hover:not(:disabled),.studio-chip:hover{border-color:#9b85f5}
+.studio-actions button:disabled{opacity:.45;cursor:not-allowed}
+.studio-chips{display:flex;flex-wrap:wrap;gap:5px;margin:8px 10px 0}
+.studio-code{width:100%;padding:10px;border:1px solid #343742;border-radius:6px;background:#111318;color:#d9dce4;font:11px/1.6 ui-monospace,Menlo,monospace;resize:vertical}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #9b85f5;outline-offset:1px}
+.project-card,.task-mini,.skill-sidebar-item,.activity-log-card{border-radius:8px;transition:background-color .12s,border-color .12s}
+.project-card:hover,.task-mini:hover,.skill-sidebar-item:hover{background:#1e2028}

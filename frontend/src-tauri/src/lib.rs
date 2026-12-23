@@ -729,6 +729,7 @@ fn start_runtime(
     cognitive_brain_enabled: bool,
     cognitive_brain_model: String,
     python_executable: Option<String>,
+    agent_env: Option<std::collections::HashMap<String, String>>,
 ) -> Result<(), String> {
     let root = Path::new(&project_path)
         .canonicalize()
@@ -796,6 +797,12 @@ fn start_runtime(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // Only agent behavior switches may come from the UI, never arbitrary variables.
+    for (name, value) in agent_env.unwrap_or_default() {
+        if AGENT_ENV_ALLOWED.contains(&name.as_str()) && value.len() <= 16 {
+            command.env(name, value);
+        }
+    }
     let mut child = command.spawn().map_err(|e| format!("Não foi possível iniciar o core Python: {e}"))?;
 
     let stdin = child.stdin.take().ok_or("Falha ao abrir stdin do runtime.")?;
@@ -961,6 +968,44 @@ fn test_ollama_connection(
         routing_enabled: result.get("routing_enabled").and_then(Value::as_bool).unwrap_or(false),
         response: response.to_string(),
     })
+}
+
+const AGENT_ENV_ALLOWED: [&str; 5] = [
+    "KARDECAGENT_SMALL_CTX",
+    "KARDECAGENT_MAX_ITERATIONS",
+    "KARDECAGENT_REQUIRE_TESTS",
+    "KARDECAGENT_STRICT_STEPS",
+    "KARDECAGENT_AUTO_BUILTIN_SKILLS",
+];
+
+fn mcp_config_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let home = app.path().home_dir().map_err(|e| format!("Pasta do usuário indisponível: {e}"))?;
+    Ok(home.join(".kardecagent").join("mcp.json"))
+}
+
+#[tauri::command]
+fn read_mcp_config(app: tauri::AppHandle) -> Result<String, String> {
+    match std::fs::read_to_string(mcp_config_path(&app)?) {
+        Ok(content) => Ok(content),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(format!("Não foi possível ler mcp.json: {error}")),
+    }
+}
+
+#[tauri::command]
+fn write_mcp_config(app: tauri::AppHandle, content: String) -> Result<(), String> {
+    if content.len() > 64 * 1024 {
+        return Err("mcp.json excede 64 KiB.".into());
+    }
+    let parsed: Value = serde_json::from_str(&content).map_err(|e| format!("JSON inválido: {e}"))?;
+    if !parsed.get("mcpServers").map(Value::is_object).unwrap_or(false) {
+        return Err("O JSON precisa ter um objeto \"mcpServers\".".into());
+    }
+    let path = mcp_config_path(&app)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Não foi possível criar a pasta: {e}"))?;
+    }
+    std::fs::write(path, content).map_err(|e| format!("Não foi possível salvar mcp.json: {e}"))
 }
 
 #[tauri::command]
@@ -1503,6 +1548,8 @@ pub fn run() {
         .manage(TerminalState::default())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            read_mcp_config,
+            write_mcp_config,
             read_project_entries,
             search_project_files,
             read_project_file,

@@ -10,6 +10,8 @@ import {
   ListTodo, Plus, Search, ShieldCheck, Workflow, Save,
   Zap, GitFork, Circle, AlertCircle, Settings, Wifi, RefreshCw, X, CheckCircle, Play, FilePlus2, FolderPlus, Terminal, Send, Square, IndentIncrease
 } from "lucide-react";
+import { buildErrorReport, isErrorEvent, redact } from "./studio/report";
+import { FileFilter, McpEditor, SearchBox, matches } from "./studio/ui";
 
 type NavItem = "explorer" | "projects" | "agent" | "tasks" | "approvals" | "activity" | "skills" | "github" | "apps";
 type SkillLearningProposal = {
@@ -38,8 +40,9 @@ type StudioSettings = {
   shell: "powershell" | "cmd"; terminalFontSize: number;
   uiTheme: "dark" | "midnight" | "light"; uiFontFamily: string; uiFontSize: number; accentColor: "violet" | "cyan" | "blue" | "green";
   confirmBeforeTaskRemoval: boolean; showWorkspaceOverview: boolean;
+  contextWindow: number; maxIterations: number; requireTests: "plan" | "strict" | "0"; strictSteps: boolean; autoBuiltinSkills: boolean; autoSave: boolean;
 };
-type SettingsSection = "core" | "intelligence" | "apps" | "editor" | "appearance" | "terminal" | "memory" | "diagnostics" | "workspace";
+type SettingsSection = "agent" | "core" | "intelligence" | "apps" | "editor" | "appearance" | "terminal" | "memory" | "diagnostics" | "workspace";
 type AppSearchResult = { title: string; url: string; snippet: string };
 type CoreDiagnostics = { running: boolean; pid: number | null; python_executable: string | null; launch_mode: string | null; project_root: string | null; last_exit_code: number | null };
 type TerminalDiagnostics = { running: boolean; pid: number | null; last_exit_code: number | null };
@@ -365,8 +368,18 @@ const DEFAULT_SETTINGS: StudioSettings = {
   ollamaUrl: "http://127.0.0.1:11434", model: "qwen3.5:4b", fastModel: "", modelRoutingEnabled: false, cognitiveBrainEnabled: false, cognitiveBrainModel: "", timeout: 180, pythonPath: "", autoStartCore: true,
   editorFontSize: 13, editorFontFamily: "Shantell Sans", lineHeight: 1.6, tabSize: 2, wordWrap: false, showLineNumbers: true,
   shell: "powershell", terminalFontSize: 12,
-  uiTheme: "dark", uiFontFamily: "Shantell Sans", uiFontSize: 13, accentColor: "violet", confirmBeforeTaskRemoval: true, showWorkspaceOverview: true
+  uiTheme: "dark", uiFontFamily: "Shantell Sans", uiFontSize: 13, accentColor: "violet", confirmBeforeTaskRemoval: true, showWorkspaceOverview: true,
+  contextWindow: 16384, maxIterations: 20, requireTests: "plan", strictSteps: false, autoBuiltinSkills: true, autoSave: false
 };
+function agentEnvironment(settings: StudioSettings): Record<string, string> {
+  return {
+    KARDECAGENT_SMALL_CTX: String(settings.contextWindow),
+    KARDECAGENT_MAX_ITERATIONS: String(settings.maxIterations),
+    KARDECAGENT_REQUIRE_TESTS: settings.requireTests,
+    KARDECAGENT_STRICT_STEPS: settings.strictSteps ? "1" : "0",
+    KARDECAGENT_AUTO_BUILTIN_SKILLS: settings.autoBuiltinSkills ? "1" : "0",
+  };
+}
 type ProjectEntry = { name: string; path: string; is_dir: boolean };
 async function collectProjectCompletionPaths(projectRoot: string, initialEntries?: ProjectEntry[]): Promise<string[]> {
   const ignored = new Set([".git", ".hg", ".svn", ".venv", "venv", "node_modules", "dist", "build", ".next", "__pycache__", ".pytest_cache", ".mypy_cache", ".kardecagent", "target"]);
@@ -748,6 +761,9 @@ function App() {
 
 
   const [eventSearch, setEventSearch] = useState("");
+  const [projectQuery, setProjectQuery] = useState("");
+  const [skillQuery, setSkillQuery] = useState("");
+  const [taskQuery, setTaskQuery] = useState("");
   const [copiedActivityId, setCopiedActivityId] = useState<string | null>(null);
   const [activityFilter, setActivityFilter] = useState<"all" | "brain" | "model" | "tools" | "files" | "tasks" | "alerts">("all");
   const filteredEvents = runtimeEvents.filter(event => (event.type + " " + event.message + " " + runtimeEventDetails(event.data).join(" ")).toLowerCase().includes(eventSearch.trim().toLowerCase()));
@@ -2105,7 +2121,8 @@ function App() {
         projectPath: projectRoot, ollamaBaseUrl: settings.ollamaUrl, llmModel: settings.model,
         fastModel: settings.fastModel, modelRoutingEnabled: settings.modelRoutingEnabled,
         cognitiveBrainEnabled: settings.cognitiveBrainEnabled, cognitiveBrainModel: settings.cognitiveBrainModel.trim(),
-        llmTimeoutSeconds: settings.timeout, pythonExecutable: settings.pythonPath.trim() || null
+        llmTimeoutSeconds: settings.timeout, pythonExecutable: settings.pythonPath.trim() || null,
+        agentEnv: agentEnvironment(settings)
       });
       await refreshCoreDiagnostics();
     } catch (error) {
@@ -2115,6 +2132,12 @@ function App() {
       setRuntimeError(String(error));
     }
   }
+
+  useEffect(() => {
+    if (!settings.autoSave || !openTabs.some(tab => tab.dirty)) return;
+    const timer = window.setTimeout(() => void saveAllFiles(), 1000);
+    return () => window.clearTimeout(timer);
+  }, [settings.autoSave, openTabs, fileContent]);
 
   async function saveAllFiles() {
     if (!projectRoot) return;
@@ -2192,6 +2215,8 @@ function App() {
         await invoke("start_runtime", {
           projectPath: selected, ollamaBaseUrl: settings.ollamaUrl, llmModel: settings.model,
           fastModel: settings.fastModel, modelRoutingEnabled: settings.modelRoutingEnabled,
+          cognitiveBrainEnabled: settings.cognitiveBrainEnabled, cognitiveBrainModel: settings.cognitiveBrainModel.trim(),
+          agentEnv: agentEnvironment(settings),
           llmTimeoutSeconds: settings.timeout, pythonExecutable: settings.pythonPath.trim() || null
         });
       } else setRuntimeStatus("offline");
@@ -2779,6 +2804,7 @@ function App() {
           {activeNav === "explorer" ? (
             <>
               <div className="project-heading"><ChevronDown size={14}/><Folder size={15} className="folder-icon"/> {projectRoot ? projectRoot.replaceAll("\\\\", "/").split("/").filter(Boolean).pop() : "KARDECAGENT"}</div>
+              {projectRoot && <FileFilter root={projectRoot} paths={projectCompletionFiles} onOpen={path => void openEntry({ name: path.split(/[\\/]/).pop() || path, path, is_dir: false })}/>}
               <div className="tree">
                 {!projectRoot && <>
                   <div className="tree-row"><ChevronDown/><Folder/><span>frontend</span></div>
@@ -2797,7 +2823,8 @@ function App() {
               <button className="project-sidebar-action" onClick={() => void openProject()}><FolderOpen size={14}/> Abrir pasta existente</button>
               <button className="project-sidebar-action" onClick={() => void createNewProject()}><FolderPlus size={14}/> Criar projeto</button>
               <div className="project-sidebar-heading">Recentes · {recentProjects.length}/10</div>
-              {recentProjects.length ? recentProjects.map(project => <button key={project.path} className={projectRoot === project.path ? "project-recent-item selected" : "project-recent-item"} onClick={() => void activateProject(project.path)}><Folder size={14}/><span><strong>{project.name}</strong><small>{project.path}</small></span></button>) : <div className="empty-state"><FolderOpen/><strong>Nenhum projeto recente</strong><small>Abra ou crie um projeto para começar.</small></div>}
+              <SearchBox value={projectQuery} onChange={setProjectQuery} label="Buscar projeto"/>
+              {recentProjects.length ? recentProjects.filter(project => matches(projectQuery, project.name, project.path)).map(project => <button key={project.path} className={projectRoot === project.path ? "project-recent-item selected" : "project-recent-item"} onClick={() => void activateProject(project.path)}><Folder size={14}/><span><strong>{project.name}</strong><small>{project.path}</small></span></button>) : <div className="empty-state"><FolderOpen/><strong>Nenhum projeto recente</strong><small>Abra ou crie um projeto para começar.</small></div>}
             </div>
           ) : activeNav === "github" ? (
             <div className="integration-sidebar">
@@ -2823,9 +2850,9 @@ function App() {
               <button className="project-sidebar-action" onClick={() => { setSettingsSection("apps"); setSettingsOpen(true); }}>Abrir central de permissões</button>
             </div>
           ) : activeNav === "tasks" ? (
-            <div className="task-sidebar">{runtimeTasks.length ? runtimeTasks.slice().reverse().map(task => { const removable = !["Em execução", "Validando", "Retomando", "Recebida", "Aguardando aprovação", "Decisão enviada"].includes(task.status); return <div className="task-mini" key={task.executionId}><CircleDot className={task.status === "Em execução" || task.status === "Validando" || task.status === "Retomando" ? "active" : task.status === "Concluída" || task.status === "Verificada" ? "done" : task.status === "Falhou" || task.status === "Recuperável" ? "failed" : "queued"}/><div className="task-mini-content"><strong>{task.title}</strong><small>{task.id.slice(0, 8)} · {task.status}</small>{task.recoverable && <button className="task-resume-button" disabled={runtimeBusy || runtimeStatus !== "online"} onClick={() => resumeTask(task)}><GitBranch size={12}/> Retomar tarefa</button>}</div>{removable && <button className="task-remove-button" disabled={deletingTaskIds.includes(task.id)} title={deletingTaskIds.includes(task.id) ? "Aguardando confirmação do Core" : "Remover do histórico (não apaga arquivos)"} aria-label={"Remover tarefa " + task.title + " do histórico"} onClick={() => void removeTask(task)}>{deletingTaskIds.includes(task.id) ? <RefreshCw size={13} className="spin"/> : <X size={13}/>}</button>}</div>; }) : <div className="empty-state"><ListTodo/><strong>Nenhuma tarefa recebida</strong><small>Envie uma instrução ao gestor na área Agent.</small></div>}</div>
+            <div className="task-sidebar"><SearchBox value={taskQuery} onChange={setTaskQuery} label="Filtrar por pedido ou estado"/>{runtimeTasks.length ? runtimeTasks.slice().reverse().filter(task => matches(taskQuery, task.title, task.status)).map(task => { const removable = !["Em execução", "Validando", "Retomando", "Recebida", "Aguardando aprovação", "Decisão enviada"].includes(task.status); return <div className="task-mini" key={task.executionId}><CircleDot className={task.status === "Em execução" || task.status === "Validando" || task.status === "Retomando" ? "active" : task.status === "Concluída" || task.status === "Verificada" ? "done" : task.status === "Falhou" || task.status === "Recuperável" ? "failed" : "queued"}/><div className="task-mini-content"><strong>{task.title}</strong><small>{task.id.slice(0, 8)} · {task.status}</small>{task.recoverable && <button className="task-resume-button" disabled={runtimeBusy || runtimeStatus !== "online"} onClick={() => resumeTask(task)}><GitBranch size={12}/> Retomar tarefa</button>}</div>{removable && <button className="task-remove-button" disabled={deletingTaskIds.includes(task.id)} title={deletingTaskIds.includes(task.id) ? "Aguardando confirmação do Core" : "Remover do histórico (não apaga arquivos)"} aria-label={"Remover tarefa " + task.title + " do histórico"} onClick={() => void removeTask(task)}>{deletingTaskIds.includes(task.id) ? <RefreshCw size={13} className="spin"/> : <X size={13}/>}</button>}<div className="studio-actions"><button type="button" title="Colocar o pedido de novo no chat" onClick={() => { setInstructionDraft(task.title); setActiveNav("agent"); setAgentPaneCollapsed(false); }}>Repetir</button><button type="button" title="Copiar os erros desta tarefa" onClick={() => void copyActivityText(buildErrorReport(runtimeEvents.filter(event => event.executionId === task.executionId || event.taskId === task.id), { project: projectRoot, model: settings.model, tasks: [task.title] }))}>Copiar erros</button></div></div>; }) : <div className="empty-state"><ListTodo/><strong>Nenhuma tarefa recebida</strong><small>Envie uma instrução ao gestor na área Agent.</small></div>}</div>
           ) : activeNav === "skills" ? (
-            <div className="skill-sidebar"><button className="project-sidebar-action" onClick={openNewSkillForm}><Plus size={14}/> Nova Skill</button><div className="project-sidebar-heading">Catálogo · {skillItems.length}</div>{skillItems.map(skill => <button key={skill.id} className="skill-sidebar-item" onClick={() => openEditSkillForm(skill)}><WandSparkles size={14}/><span><strong>{skill.name}</strong><small>{skill.source === "builtin" ? "Nativa · " : ""}{skill.id}</small></span><i className={skillApprovedIds.includes(skill.id) ? "enabled" : ""}/></button>)}</div>
+            <div className="skill-sidebar"><button className="project-sidebar-action" onClick={openNewSkillForm}><Plus size={14}/> Nova Skill</button><div className="project-sidebar-heading">Catálogo · {skillItems.length}</div><SearchBox value={skillQuery} onChange={setSkillQuery} label="Buscar Skill"/>{skillItems.filter(skill => matches(skillQuery, skill.name, skill.id, skill.description)).map(skill => <button key={skill.id} className="skill-sidebar-item" onClick={() => openEditSkillForm(skill)}><WandSparkles size={14}/><span><strong>{skill.name}</strong><small>{skill.source === "builtin" ? (settings.autoBuiltinSkills ? "Nativa · automática · " : "Nativa · ") : "Projeto · "}{skill.id}</small></span><i className={skillApprovedIds.includes(skill.id) ? "enabled" : ""}/></button>)}</div>
           ) : activeNav === "approvals" ? (<>
             <section className={"transaction-recovery-card" + (recoveryConflicts.length ? " has-conflicts" : "")}>
               <div className="transaction-recovery-heading"><ShieldCheck size={15}/><strong>Integridade das transações</strong><span>{recoveryStatusLoading ? "Verificando" : recoveryStatusError ? "Indisponível" : recoveryConflicts.length ? recoveryConflicts.length + " conflito(s)" : "Sem conflitos"}</span></div>
@@ -2843,7 +2870,7 @@ function App() {
                       </>
                     : <p>Nenhuma transação interrompida ou conflito de recuperação foi encontrado neste workspace.</p>}
             </section>
-            {pendingApproval ? <div className="approval-sidebar-card"><ShieldCheck/><strong>Aprovação pendente</strong><small>{pendingApproval.kind === "high_risk" ? "Confirmação adicional de alto risco" : pendingApproval.kind === "model_switch" ? "Troca de modelo aguardando sua decisão" : pendingApproval.kind === "specialist_dispatch" ? "Especialista aguardando sua decisão" : "Plano aguardando sua decisão"}</small><span>Risco: {pendingApproval.risk}</span></div> : null}{approvalHistory.length ? <div className="approval-history"><strong>Histórico de aprovações</strong>{approvalHistory.slice().reverse().map(item => <article key={item.approvalId}><span>{item.kind === "high_risk" ? "Alto risco" : item.kind === "model_switch" ? "Troca de modelo" : item.kind === "specialist_dispatch" ? "Especialista" : "Plano"}</span><small>{item.status} · risco {item.risk}</small><p>{item.summary}</p></article>)}</div> : !pendingApproval ? <div className="empty-state"><ShieldCheck/><strong>Nenhuma aprovação registrada</strong><small>Solicitações do gestor aparecerão aqui.</small></div> : null}</>) :
+            {pendingApproval ? <div className="approval-sidebar-card"><ShieldCheck/><strong>Aprovação pendente</strong><small>{pendingApproval.kind === "high_risk" ? "Confirmação adicional de alto risco" : pendingApproval.kind === "model_switch" ? "Troca de modelo aguardando sua decisão" : pendingApproval.kind === "specialist_dispatch" ? "Especialista aguardando sua decisão" : "Plano aguardando sua decisão"}</small><span>Risco: {pendingApproval.risk}</span></div> : null}{approvalHistory.length ? <div className="approval-history"><strong>Histórico de aprovações</strong><div className="studio-actions"><button type="button" onClick={() => void copyActivityText(redact(approvalHistory.map(item => `${item.status} · ${item.kind} · risco ${item.risk}\n${item.summary}`).join("\n\n")))}>Copiar histórico</button></div>{approvalHistory.slice().reverse().map(item => <article key={item.approvalId}><span>{item.kind === "high_risk" ? "Alto risco" : item.kind === "model_switch" ? "Troca de modelo" : item.kind === "specialist_dispatch" ? "Especialista" : "Plano"}</span><small>{item.status} · risco {item.risk}</small><p>{item.summary}</p></article>)}</div> : !pendingApproval ? <div className="empty-state"><ShieldCheck/><strong>Nenhuma aprovação registrada</strong><small>Solicitações do gestor aparecerão aqui.</small></div> : null}</>) :
           <div className="empty-state"><Bot/><strong>Agent Workspace</strong><small>Conecte o core para iniciar tarefas.</small></div>}
         </aside>}
 
@@ -2854,15 +2881,15 @@ function App() {
               {projectRoot && <section className="project-current-card"><div className="project-current-icon"><FolderOpen size={20}/></div><div><span className="eyebrow">PROJETO ATUAL</span><strong>{projectRoot.replaceAll("\\", "/").split("/").filter(Boolean).pop() || projectRoot}</strong><small>{projectRoot}</small></div><span className="project-current-status">{runtimeStatus === "online" ? "Core online" : runtimeStatus === "connecting" ? "Conectando" : "Core offline"}</span></section>}
               <div className="project-manager-actions"><button onClick={() => void openProject()}><FolderOpen size={15}/> Abrir projeto existente</button><button onClick={() => void createNewProject()}><FolderPlus size={15}/> Criar novo projeto</button></div>
               <section className="project-recent-grid"><div className="process-section-title"><strong>Projetos recentes</strong><span>Até 10 workspaces neste computador</span></div>
-                {recentProjects.length ? recentProjects.map(project => <article className={projectRoot === project.path ? "project-card current" : "project-card"} key={project.path}>
+                {recentProjects.length ? recentProjects.filter(project => matches(projectQuery, project.name, project.path)).map(project => <article className={projectRoot === project.path ? "project-card current" : "project-card"} key={project.path}>
                   <div className="project-card-icon"><Folder size={18}/></div><div className="project-card-content"><strong>{project.name}</strong><small>{project.path}</small><span>Última abertura: {new Date(project.lastOpenedAt).toLocaleString("pt-BR")}</span></div>
-                  <div className="project-card-actions"><button onClick={() => void activateProject(project.path)}>{projectRoot === project.path ? "Atual" : "Abrir"}</button><button className="project-remove" title="Remover da lista de recentes" onClick={() => removeRecentProject(project.path)}>Remover</button></div>
+                  <div className="project-card-actions"><button onClick={() => void activateProject(project.path)}>{projectRoot === project.path ? "Atual" : "Abrir"}</button><button title="Copiar caminho" onClick={() => void copyActivityText(project.path)}>Copiar caminho</button><button className="project-remove" title="Remover da lista de recentes" onClick={() => removeRecentProject(project.path)}>Remover</button></div>
                 </article>) : <div className="runtime-graph-empty"><FolderOpen size={22}/><strong>Nenhum projeto recente</strong><p>Abra uma pasta existente ou crie um projeto para que ele apareça nesta lista.</p></div>}
               </section>
             </div>
           ) : activeNav === "skills" ? (
             <div className="skills-manager">
-              <div className="process-toolbar"><div><span className="eyebrow">BIBLIOTECA NATIVA + PROJETO</span><h2>Gerenciador de Skills</h2><p>Explore Skills nativas incluídas na IDE e crie Skills do projeto. Todas exigem autorização explícita e não concedem permissões.</p></div><div className="skills-toolbar-actions"><button onClick={() => sendSkillCommand("skills.list")} disabled={skillsLoading || runtimeStatus !== "online"}><RefreshCw size={14}/> Atualizar</button><button onClick={() => sendSkillCommand("skills.learning.report")} disabled={skillsLoading || runtimeStatus !== "online"}><Activity size={14}/> Analisar uso</button><button onClick={openNewSkillForm} disabled={!projectRoot}><Plus size={14}/> Nova Skill</button></div></div>
+              <div className="process-toolbar"><div><span className="eyebrow">BIBLIOTECA NATIVA + PROJETO</span><h2>Gerenciador de Skills</h2><p>Explore Skills nativas incluídas na IDE e crie Skills do projeto. Skills do projeto exigem sua autorização; nenhuma Skill concede permissões.</p></div><div className="skills-toolbar-actions"><button onClick={() => sendSkillCommand("skills.list")} disabled={skillsLoading || runtimeStatus !== "online"}><RefreshCw size={14}/> Atualizar</button><button onClick={() => sendSkillCommand("skills.learning.report")} disabled={skillsLoading || runtimeStatus !== "online"}><Activity size={14}/> Analisar uso</button><button onClick={openNewSkillForm} disabled={!projectRoot}><Plus size={14}/> Nova Skill</button></div></div>
               <section className="skill-marketplace">
                 <div className="skill-marketplace-heading"><div><span className="eyebrow">CATÁLOGO EXTERNO</span><h3>Marketplace de Skills</h3><p>Visualize uma Skill pública do GitHub antes de importar. Nenhum código do repositório é executado.</p></div><WandSparkles size={22}/></div>
                 <div className="skill-marketplace-search"><input aria-label="URL pública da Skill no GitHub" value={skillImportUrl} onChange={event => setSkillImportUrl(event.target.value)} placeholder="https://github.com/owner/repo/tree/main/skills/python-testing"/><button onClick={() => sendSkillCommand("skills.import.preview", { source_url: skillImportUrl.trim() })} disabled={skillsLoading || !skillImportUrl.trim() || runtimeStatus !== "online"}><Search size={14}/> Visualizar</button></div>
@@ -2994,6 +3021,10 @@ function App() {
               <div className="activity-metric-grid"><article><span>CHAMADAS AO MODELO</span><strong>{runtimeEvents.filter(event => event.type === "model_request_started").length}</strong><small>{modelResponseEvents.length} respostas observadas</small></article><article><span>TOKENS (ENTRADA / SAÍDA)</span><strong>{formatTelemetryCount(modelInputTokens)} / {formatTelemetryCount(modelOutputTokens)}</strong><small>Entrada em {knownInputTokenResponses}/{modelResponseEvents.length} respostas · saída em {knownOutputTokenResponses}/{modelResponseEvents.length}</small></article><article><span>LATÊNCIA LLM</span><strong>{formatTelemetryDuration(modelLatencySeconds)}</strong><small>Tempo medido no executor</small></article><article><span>LATÊNCIA DO PROVEDOR</span><strong>{formatTelemetryDuration(providerLatencySeconds)}</strong><small>Informada pelo provedor</small></article><article><span>FERRAMENTAS</span><strong>{toolFinishedEvents.length}</strong><small>{formatTelemetryDuration(toolLatencySeconds)} de execução</small></article><article><span>CPU / MEMÓRIA</span><strong>{formatTelemetryDuration(processCpuSeconds)} / {formatTelemetryBytes(processMemoryBytes)}</strong><small>{processMemoryKind === "peak_rss" ? "Pico RSS do processo" : processMemoryKind === "working_set" ? "Working set atual" : "Memória indisponível"}</small></article><article><span>ETAPAS CONCLUÍDAS</span><strong>{runtimePlanSteps.filter(step => step.status === "completed").length}/{runtimePlanSteps.length}</strong><small>Plano atual</small></article><article><span>ALERTAS / FALHAS</span><strong>{activityFailureCount}</strong><small>Eventos de erro e bloqueio observados</small></article><article><span>EVENTOS DE ARQUIVOS</span><strong>{activityFileCount}</strong><small>Operações e alterações registradas</small></article><article><span>APROVAÇÕES</span><strong>{activityApprovalCount}</strong><small>Solicitações e decisões observadas</small></article></div>
               <section className="activity-timeline activity-log-console">
                 <div className="activity-console-heading"><div><span className="eyebrow">RASTRO OPERACIONAL</span><h3>Decisões e eventos do agente</h3><p>Registros observáveis de planejamento, estratégia, modelos, ferramentas e verificações.</p></div><button type="button" className="activity-copy-all" disabled={!activityFilteredEvents.length} onClick={() => void copyActivityText(activityFilteredEvents.slice().reverse().map(event => { const trace = runtimeDecisionTrace(event); return [event.timestamp || "", event.type, event.message, trace ? "Decisão: " + trace.decision : "", trace && trace.reason ? "Motivo: " + trace.reason : "", trace && trace.model ? "Modelo: " + trace.model : "", ...(trace ? trace.evidence : []), ...runtimeEventDetails(event.data)].filter(Boolean).join("\n"); }).join("\n\n"))}><Copy size={14}/> Copiar atividade</button></div>
+                <div className="studio-actions">
+                  <button type="button" disabled={!runtimeEvents.some(isErrorEvent)} onClick={() => void copyActivityText(buildErrorReport(runtimeEvents, { project: projectRoot, model: settings.model, tasks: runtimeTasks.map(task => task.title) }))}>Copiar erros para IA ({runtimeEvents.filter(isErrorEvent).length})</button>
+                  <button type="button" disabled={!runtimeEvents.some(isErrorEvent)} onClick={() => { setInstructionDraft(buildErrorReport(runtimeEvents, { project: projectRoot, model: settings.model }).slice(0, 8000)); setActiveNav("agent"); setAgentPaneCollapsed(false); }}>Pedir ao agente para corrigir</button>
+                </div>
                 <div className="activity-log-toolbar"><input className="event-search" aria-label="Filtrar atividade" placeholder="Buscar decisão, modelo, ferramenta, arquivo..." value={eventSearch} onChange={event => setEventSearch(event.target.value)} />
                   <div className="activity-filter-bar" role="group" aria-label="Filtrar categoria de atividade">
                     {([{id:"all",label:"Tudo"},{id:"brain",label:"Cérebro"},{id:"model",label:"Modelos"},{id:"tools",label:"Ferramentas"},{id:"files",label:"Arquivos"},{id:"tasks",label:"Tarefas"},{id:"alerts",label:"Alertas"}] as const).map(filter => <button key={filter.id} type="button" className={activityFilter === filter.id ? "activity-filter active" : "activity-filter"} onClick={() => setActivityFilter(filter.id)}>{filter.label}{filter.id === "alerts" && activityFailureCount > 0 ? <i>{activityFailureCount}</i> : null}</button>)}
@@ -3374,6 +3405,7 @@ function App() {
               <pre>{pendingApproval.summary}</pre>
               <div className="approval-actions"><button onClick={() => respondToApproval("reject")} className="approval-reject" disabled={approvalSubmitting}>Rejeitar</button><button onClick={() => respondToApproval("approve")} className="approval-accept" disabled={approvalSubmitting}>{approvalSubmitting ? "Enviando..." : pendingApproval.kind === "model_switch" ? "Aprovar troca" : pendingApproval.kind === "specialist_dispatch" ? "Aprovar especialista" : "Aprovar execução"}</button></div>
             </div> : chatMessages.length === 0 ? <div className="agent-empty"><div className="agent-orb"><Bot size={24}/></div><strong>Pronto para trabalhar</strong><p>Abra um projeto e descreva o que deseja construir. O KardecAgent planeja, executa e valida com você no controle.</p></div> : null}
+            {!instructionDraft && <div className="studio-chips">{["Explique a estrutura deste projeto", "Rode os testes e corrija o que falhar", "Revise o arquivo aberto e aponte bugs", "Faça o commit das alterações"].map(text => <button type="button" className="studio-chip" key={text} onClick={() => setInstructionDraft(text)}>{text}</button>)}</div>}
             <div className="agent-composer">
               <label htmlFor="manager-instruction">Instrução para o gestor</label>
               <textarea id="manager-instruction" value={instructionDraft} onChange={event => setInstructionDraft(event.target.value.slice(0, 8000))} placeholder="Ex.: Analise o projeto, proponha um plano e implemente a autenticação..." rows={4} maxLength={8000}/>
@@ -3391,6 +3423,7 @@ function App() {
           <header className="settings-header"><div><span className="eyebrow">CENTRAL DE PREFERÊNCIAS</span><h2 id="settings-title">Configurações do KardecAgent Studio</h2></div><button className="icon-button" onClick={() => setSettingsOpen(false)} aria-label="Fechar configurações"><X size={18}/></button></header>
           <div className="settings-layout">
             <nav className="settings-nav" aria-label="Categorias de configuração">
+              <button className={settingsSection === "agent" ? "active" : ""} onClick={() => setSettingsSection("agent")}><Workflow size={15}/> Comportamento do agente</button>
               <button className={settingsSection === "core" ? "active" : ""} onClick={() => setSettingsSection("core")}><Bot size={15}/> Core e IA</button>
               <button className={settingsSection === "intelligence" ? "active" : ""} onClick={() => setSettingsSection("intelligence")}><Workflow size={15}/> Inteligências</button>
               <button className={settingsSection === "apps" ? "active" : ""} onClick={() => setSettingsSection("apps")}><Search size={15}/> Aplicativos</button>
@@ -3402,6 +3435,25 @@ function App() {
               <button className={settingsSection === "workspace" ? "active" : ""} onClick={() => setSettingsSection("workspace")}><Folder size={15}/> Workspace e segurança</button>
             </nav>
             <div className="settings-page">
+              {settingsSection === "agent" && <>
+                <div className="settings-page-heading"><strong>Comportamento do agente</strong><p>Ajuste como o agente trabalha com modelos pequenos. Salvar reinicia o Core.</p></div>
+                <div className="settings-section">
+                  <label>Janela de contexto (tokens)
+                    <select value={settings.contextWindow} onChange={event => setSettings(current => ({ ...current, contextWindow: Number(event.target.value) }))}>
+                      <option value={8192}>8192 · usa menos memória</option><option value={16384}>16384 · recomendado</option><option value={32768}>32768 · exige mais memória</option>
+                    </select>
+                  </label>
+                  <label>Máximo de passos por tarefa<input type="number" min={5} max={100} value={settings.maxIterations} onChange={event => setSettings(current => ({ ...current, maxIterations: Math.min(100, Math.max(5, Number(event.target.value) || 20)) }))}/></label>
+                  <label>Exigir teste para mudanças de comportamento
+                    <select value={settings.requireTests} onChange={event => setSettings(current => ({ ...current, requireTests: event.target.value as StudioSettings["requireTests"] }))}>
+                      <option value="plan">Quando o plano inclui teste</option><option value="strict">Sempre</option><option value="0">Nunca</option>
+                    </select>
+                  </label>
+                  <label className="settings-toggle"><input type="checkbox" checked={settings.strictSteps} onChange={event => setSettings(current => ({ ...current, strictSteps: event.target.checked }))}/> Seguir os passos do plano de forma rígida</label>
+                  <label className="settings-toggle"><input type="checkbox" checked={settings.autoBuiltinSkills} onChange={event => setSettings(current => ({ ...current, autoBuiltinSkills: event.target.checked }))}/> Usar Skills nativas automaticamente</label>
+                </div>
+              </>}
+              {settingsSection === "apps" && <McpEditor/>}
               {settingsSection === "core" && <>
                 <div className="settings-page-heading"><strong>Core e inteligência artificial</strong><p>Controle a conexão local, o modelo e o ambiente Python usado pelo agente.</p></div>
                 <div className="settings-section">
@@ -3628,6 +3680,16 @@ function App() {
                   </article>)}
                 </div>
               </>}
+              {settingsSection === "editor" && <div className="settings-section">
+                <label className="settings-toggle"><input type="checkbox" checked={settings.autoSave} onChange={event => setSettings(current => ({ ...current, autoSave: event.target.checked }))}/> Salvar arquivos automaticamente após 1 segundo sem digitar</label>
+              </div>}
+              {settingsSection === "workspace" && <div className="settings-section">
+                <div className="settings-section-title"><strong>Suas preferências</strong></div>
+                <div className="settings-actions">
+                  <button type="button" className="settings-secondary" onClick={() => void copyActivityText(JSON.stringify(settings, null, 2))}>Copiar como JSON</button>
+                  <button type="button" className="settings-secondary" onClick={() => { if (window.confirm("Restaurar todas as configurações para o padrão?")) setSettings(DEFAULT_SETTINGS); }}>Restaurar padrões</button>
+                </div>
+              </div>}
               {settingsSection === "workspace" && <>
                 <div className="settings-page-heading"><strong>Workspace e segurança</strong><p>Defina como o Studio confirma ações que alteram o histórico e organiza seu ambiente.</p></div>
                 <div className="settings-section">
@@ -3667,7 +3729,7 @@ function App() {
                   {coreDiagnosticsError && <div className="ollama-test-result error"><AlertCircle size={15}/><p>{coreDiagnosticsError}</p></div>}
                   {runtimeError && <div className="ollama-test-result error"><AlertCircle size={15}/><p>{runtimeError}</p></div>}
                   {runtimeEvents.some(item => item.type === "runtime.log") && <div className="diagnostic-logs"><strong>Últimos registros do Core</strong>{runtimeEvents.filter(item => item.type === "runtime.log").slice(-8).map(item => <pre key={item.id}>{item.message}</pre>)}</div>}
-                  <div className="settings-actions"><button className="settings-secondary" onClick={() => void refreshCoreDiagnostics()}>Atualizar diagnóstico</button><button className="settings-primary" disabled={!projectRoot || runtimeBusy} onClick={() => void restartCore()}>Reiniciar Core</button></div>
+                  <div className="settings-actions"><button className="settings-secondary" onClick={() => void refreshCoreDiagnostics()}>Atualizar diagnóstico</button><button className="settings-secondary" onClick={() => void copyActivityText(redact(JSON.stringify({ core: coreDiagnostics, runtimeError, coreDiagnosticsError, model: settings.model, agent: agentEnvironment(settings) }, null, 2)) + "\n\n" + buildErrorReport(runtimeEvents, { project: projectRoot, model: settings.model }))}>Copiar diagnóstico</button><button className="settings-primary" disabled={!projectRoot || runtimeBusy} onClick={() => void restartCore()}>Reiniciar Core</button></div>
                 </div>
               </>}
             </div>
@@ -3680,7 +3742,8 @@ function App() {
             }
             const previous = { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem("kardecagent.studio.settings") || "{}") };
             const connectionChanged = previous.ollamaUrl !== settings.ollamaUrl || previous.model !== settings.model || previous.fastModel !== settings.fastModel || previous.modelRoutingEnabled !== settings.modelRoutingEnabled || previous.cognitiveBrainEnabled !== settings.cognitiveBrainEnabled || previous.cognitiveBrainModel !== settings.cognitiveBrainModel || previous.timeout !== settings.timeout || previous.pythonPath !== settings.pythonPath;
-            const startupChanged = previous.autoStartCore !== settings.autoStartCore;
+            const startupChanged = previous.autoStartCore !== settings.autoStartCore
+              || JSON.stringify(agentEnvironment(previous)) !== JSON.stringify(agentEnvironment(settings));
             localStorage.setItem("kardecagent.studio.settings", JSON.stringify(settings));
             setOllamaTest(null);
             setSettingsOpen(false);
