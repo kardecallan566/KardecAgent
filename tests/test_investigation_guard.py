@@ -89,7 +89,8 @@ def test_missing_matching_investigation_is_not_blocked():
     assert result is None
 
 
-def test_code_search_cannot_execute_outside_the_active_approved_step(tmp_path):
+def test_code_search_cannot_execute_outside_the_active_approved_step(tmp_path, monkeypatch):
+    monkeypatch.setenv("KARDECAGENT_STRICT_STEPS", "1")
     from kardecagent.agent.loop import AgentLoop
     from kardecagent.agent.plan import ExecutionPlan
     from kardecagent.agent.state import TaskState

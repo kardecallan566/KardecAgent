@@ -134,7 +134,8 @@ def test_approved_plan_starts_execution_and_checkpoint_after_approval(tmp_path: 
     assert not any(event.event_type == "checkpoint_created" for event in state.events)
 
 
-def test_plan_scope_violation_is_rejected(tmp_path: Path):
+def test_plan_scope_violation_is_rejected(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("KARDECAGENT_STRICT_STEPS", "1")
     (tmp_path / "pyproject.toml").write_text(
         "[project]\nname='fixture'\nversion='0.1.0'\n",
         encoding="utf-8",

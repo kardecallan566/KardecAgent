@@ -7,6 +7,7 @@ import json
 import re
 from pathlib import Path
 
+from .exploration import MAX_ROUNDS, explore, parse_request, relevant_files
 from ..config import Settings
 from ..llm.router import ChatClient
 from ..llm.task_routing import evaluate_task_model_route
@@ -1415,12 +1416,19 @@ class AgentLoop:
             project_inventory_data=project_inventory_data,
             project_symbol_data=project_symbol_data,
         )
+        file_contents = relevant_files(root, task)
+        if file_contents:
+            context["file_contents"] = file_contents
+            state.record("planning_files_read", "Relevant files were read before planning.",
+                         paths=sorted(file_contents))
         base_messages = [
             {"role": "system", "content": compose_system_prompt(
                 SYSTEM_PROMPT, load_registry(root / ".kardecagent" / "harness.json"),
                 phase="KARDECAGENT_TOOL_JSON\nKARDECAGENT_PLANNING\n" + plan_instructions() + project_brief_instructions(
                     build_project_brief(task, detect_project(root), context["project_files"])
-                ) + " You are in the planning phase. Do not call implementation tools.",
+                ) + " You are in the planning phase. Do not call implementation tools. "
+                "file_contents holds code already read for you. If you still need to see code before planning, reply ONLY with "
+                '{"explore":{"read":["path"],"search":["text"]}} (at most twice). Otherwise return the plan.',
             ), "kardecagent_task_type": "planning"},
             {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
         ]
@@ -1446,7 +1454,9 @@ class AgentLoop:
                 phase="planning",
                 **(route_decision.get("switch_request") or {}),
             )
-        for _ in range(min(2, self.settings.max_iterations)):
+        attempts, explore_rounds = 0, 0
+        while attempts < min(2, self.settings.max_iterations):
+            attempts += 1
             response = None
             provider_error = None
             try:
@@ -1525,6 +1535,19 @@ class AgentLoop:
                 )
             state.record("plan_response", response.content)
             plan = None
+            request = parse_request(response.content)
+            if request is not None and explore_rounds < MAX_ROUNDS:
+                explore_rounds += 1
+                attempts -= 1
+                state.record("planning_exploration", "The model asked to see code before planning.", **request)
+                messages = messages + [
+                    {"role": "assistant", "content": response.content},
+                    {"role": "user", "content": json.dumps({
+                        "exploration_result": explore(root, request),
+                        "instruction": "Return the plan now, or ask once more if essential.",
+                    }, ensure_ascii=False)},
+                ]
+                continue
             try:
                 plan = parse_plan(response.content)
             except PlanError as exc:

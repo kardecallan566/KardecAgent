@@ -5,6 +5,7 @@ from dataclasses import replace
 import difflib
 import hashlib
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -1333,6 +1334,7 @@ class AgentExecutor:
         independent_review_attempts = sum(
             1 for event in state.events if event.event_type == "independent_review"
         )
+        strict_steps = os.getenv("KARDECAGENT_STRICT_STEPS", "0").strip().lower() in {"1", "true", "yes"}
         verification_repair_mode = False
         protocol_escalation_attempted = False
 
@@ -1554,6 +1556,15 @@ class AgentExecutor:
             last_invalid_signature = None
             repeated_invalid_count = 0
 
+            # The plan guides the model. A wrong step number is bookkeeping, not a
+            # reason to reject the action: scope and approval checks still apply.
+            if (not strict_steps and action.tool != "complete_step" and action.plan_step is not None
+                    and not tracker.completed and action.plan_step != tracker.current_step):
+                state.record("plan_step_rebound", "Action was assigned to the active plan step.",
+                             tool=action.tool, requested_step=action.plan_step,
+                             active_step=tracker.current_step)
+                action = replace(action, plan_step=tracker.current_step)
+
             if action.tool == "request_plan_change":
                 if not allow_plan_changes:
                     state.record("plan_change_blocked",
@@ -1705,6 +1716,11 @@ class AgentExecutor:
                 if tracker.completed or step != action.plan_step or step != tracker.current_step:
                     state.record("plan_scope_violation", "Step completion rejected.",
                                  requested_step=step, active_step=active_step_number())
+                    messages += [{"role": "assistant", "content": response.content},
+                                 {"role": "user", "content": json.dumps({
+                                     "error": "wrong_plan_step", "active_plan_step": active_step_number(),
+                                     "instruction": "Only the active step can be completed. Continue with it, or finish if the task is done.",
+                                 })}]
                     continue
                 semantic_evidence = evaluate_step_evidence(
                     step, plan.steps[step - 1], state.events, action.arguments["evidence"]
@@ -1780,6 +1796,22 @@ class AgentExecutor:
                 continue
 
             if action.tool == "finish":
+                # The model insisted after one reminder, real changes exist and no
+                # Git operation is owed: let the completion gates (evidence, checks,
+                # review) judge the result instead of stalling on bookkeeping.
+                if (not strict_steps and not tracker.completed
+                        and any(event.message == "Finish rejected: plan has incomplete steps."
+                                for event in state.events)
+                        and any(event.event_type == "file_change" for event in state.events)
+                        and not _GIT_REQUEST.search(" ".join(plan.steps[tracker.current_step - 1:]))):
+                    closed = []
+                    while not tracker.completed:
+                        tracker.start(tracker.current_step)
+                        closed.append(tracker.current_step)
+                        tracker.complete(tracker.current_step)
+                    verification_repair_mode = True
+                    state.record("plan_steps_closed_by_finish", "Remaining steps were closed by finish.",
+                                 steps=closed)
                 if not tracker.completed:
                     state.record("plan_scope_violation", "Finish rejected: plan has incomplete steps.",
                                  progress=tracker.as_dict(), active_step=active_step_number(),

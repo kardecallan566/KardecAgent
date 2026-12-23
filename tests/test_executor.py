@@ -443,7 +443,8 @@ def test_model_request_failure_is_journaled_and_task_is_terminal(tmp_path: Path)
 
 
 
-def test_executor_stops_repeated_future_step_actions_instead_of_burning_iterations(tmp_path: Path):
+def test_executor_stops_repeated_future_step_actions_instead_of_burning_iterations(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("KARDECAGENT_STRICT_STEPS", "1")
     llm = FakeLLM([
         '{"tool":"write_file","arguments":{"path":"teste.py","content":"for i in range(11):\n    print(i)"},"plan_step":2}',
         '{"tool":"create_directory","arguments":{"path":"./"},"plan_step":1}',
