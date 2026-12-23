@@ -368,6 +368,35 @@ const DEFAULT_SETTINGS: StudioSettings = {
   uiTheme: "dark", uiFontFamily: "Shantell Sans", uiFontSize: 13, accentColor: "violet", confirmBeforeTaskRemoval: true, showWorkspaceOverview: true
 };
 type ProjectEntry = { name: string; path: string; is_dir: boolean };
+async function collectProjectCompletionPaths(projectRoot: string, initialEntries?: ProjectEntry[]): Promise<string[]> {
+  const ignored = new Set([".git", ".hg", ".svn", ".venv", "venv", "node_modules", "dist", "build", ".next", "__pycache__", ".pytest_cache", ".mypy_cache", ".kardecagent", "target"]);
+  const pending: Array<{ path: string; entries?: ProjectEntry[] }> = [{ path: projectRoot, entries: initialEntries }];
+  const paths: string[] = [];
+  let visitedDirectories = 0;
+  while (pending.length && visitedDirectories < 300 && paths.length < 2000) {
+    const current = pending.shift()!;
+    let entries: ProjectEntry[];
+    try {
+      entries = current.entries ?? await invoke<ProjectEntry[]>("read_project_entries", { projectRoot, projectPath: current.path });
+    } catch {
+      continue;
+    }
+    visitedDirectories += 1;
+    for (const entry of entries) {
+      if (entry.is_dir) {
+        if (!ignored.has(entry.name.toLowerCase())) {
+          paths.push(entry.path + "/");
+          pending.push({ path: entry.path });
+        }
+      } else {
+        paths.push(entry.path);
+      }
+      if (paths.length >= 2000) break;
+    }
+  }
+  return paths;
+}
+
 type RecentProject = { path: string; name: string; lastOpenedAt: string };
 type SemanticAction = "complete" | "definition" | "references" | "diagnostics" | "signature";
 type SemanticItem = { name?: string; insert_text?: string; kind?: string; detail?: string; doc?: string; path?: string | null; line?: number | null; column?: number | null; description?: string; parameters?: string[]; active_parameter?: number | null };
@@ -620,6 +649,13 @@ function App() {
     } catch { return []; }
   });
   const [projectEntries, setProjectEntries] = useState<ProjectEntry[]>([]);
+  const [projectCompletionFiles, setProjectCompletionFiles] = useState<string[]>([]);
+  const projectCompletionRequest = useRef(0);
+  async function refreshProjectCompletionIndex(root: string, entries: ProjectEntry[]) {
+    const request = ++projectCompletionRequest.current;
+    const paths = await collectProjectCompletionPaths(root, entries);
+    if (request === projectCompletionRequest.current) setProjectCompletionFiles(paths);
+  }
   const [projectTreeRevision, setProjectTreeRevision] = useState(0);
   const [projectError, setProjectError] = useState<string | null>(null);
   const [fileSearchOpen, setFileSearchOpen] = useState(false);
@@ -1035,7 +1071,7 @@ function App() {
             }
             return invoke<ProjectEntry[]>("read_project_entries", { projectRoot, projectPath: projectRoot });
           })
-          .then(entries => setProjectEntries(entries))
+          .then(entries => { setProjectEntries(entries); if (projectRoot) void refreshProjectCompletionIndex(projectRoot, entries); })
           .catch(error => setSemanticNotice("Renomeação aplicada, mas falhou a atualização dos arquivos abertos: " + String(error)));
         setToolEditorDiagnostics([]);
         setSemanticNotice("Símbolo renomeado em " + (result.files || []).length + " arquivo(s).");
@@ -1848,8 +1884,10 @@ function App() {
       source,
       openedPath.split(".").pop() || "",
       cursor,
-      projectEntries.filter(entry => !entry.is_dir).map(entry => entry.path),
+      projectCompletionFiles.length ? projectCompletionFiles : projectEntries.map(entry => entry.path + (entry.is_dir ? "/" : "")),
       force,
+      projectRoot || undefined,
+      openedPath,
     );
     completionRange.current = { start: result.start, end: result.end };
     setEditorCompletions(result.items);
@@ -2121,6 +2159,8 @@ function App() {
     try {
       const entries = await invoke<ProjectEntry[]>("read_project_entries", { projectRoot: selected, projectPath: selected });
       setProjectRoot(selected); setProjectEntries(entries); setProjectError(null);
+      setProjectCompletionFiles([]);
+      void refreshProjectCompletionIndex(selected, entries);
       try { localStorage.setItem("kardecagent.studio.lastProject", selected); } catch { /* local preference storage may be unavailable */ }
       rememberProject(selected);
       setOpenedPath(null); setSelectedFile(""); setFileContent(""); setFileDirty(false); setOpenTabs([]); setRunOutput(null);
@@ -2224,8 +2264,10 @@ function App() {
 
   async function refreshProjectEntries() {
     if (!projectRoot) return;
-    const entries = await invoke<ProjectEntry[]>("read_project_entries", { projectRoot, projectPath: projectRoot });
+    const root = projectRoot;
+    const entries = await invoke<ProjectEntry[]>("read_project_entries", { projectRoot: root, projectPath: root });
     setProjectEntries(entries);
+    await refreshProjectCompletionIndex(root, entries);
     setProjectTreeRevision(revision => revision + 1);
   }
 
@@ -3191,7 +3233,7 @@ function App() {
                   if (editorCompletions.length && (event.key === "Enter" || event.key === "Tab")) { event.preventDefault(); applyEditorCompletion(editorCompletions[activeCompletionIndex]); return; }
                   if (event.key === "Escape") { setEditorCompletions([]); setCodeActions([]); setCodeActionsBusy(false); codeActionSource.current = null; codeActionRequest.current = null; return; }
                   if (event.key === "Tab") { event.preventDefault(); const target = event.currentTarget; const start = target.selectionStart; const end = target.selectionEnd; const value = target.value.slice(0, start) + "  " + target.value.slice(end); setFileContent(value); setFileDirty(true); setOpenTabs(tabs => tabs.map(tab => tab.path === openedPath ? { ...tab, content: value, dirty: true } : tab)); requestAnimationFrame(() => { target.selectionStart = target.selectionEnd = start + 2; }); }
-                }} aria-label="Editor de código" /></div>{codeActions.length > 0 && <div className="editor-completions code-actions-menu" role="listbox" aria-label="Ações rápidas de Python">{codeActions.map(action => <button key={action.id} onMouseDown={event => { event.preventDefault(); applyPythonCodeAction(action); }}><span className="completion-kind symbol">⚡</span><strong>{action.title}</strong><small>{action.code} · correção segura</small></button>)}</div>}{editorCompletions.length > 0 && <div className="editor-completions" role="listbox" aria-label="Sugestões de código">{editorCompletions.map((item, index) => <button key={item.kind + ":" + item.label} className={index === activeCompletionIndex ? "selected" : ""} role="option" aria-selected={index === activeCompletionIndex} onMouseDown={event => { event.preventDefault(); applyEditorCompletion(item); }}><span className={"completion-kind " + item.kind}>{item.kind === "keyword" ? "K" : item.kind === "symbol" ? "ƒ" : "F"}</span><strong>{item.label}</strong><small>{item.detail}</small></button>)}</div>}</div></div> : projectRoot && settings.showWorkspaceOverview ? <div className="workspace-home">
+                }} aria-label="Editor de código" /></div>{codeActions.length > 0 && <div className="editor-completions code-actions-menu" role="listbox" aria-label="Ações rápidas de Python">{codeActions.map(action => <button key={action.id} onMouseDown={event => { event.preventDefault(); applyPythonCodeAction(action); }}><span className="completion-kind symbol">⚡</span><strong>{action.title}</strong><small>{action.code} · correção segura</small></button>)}</div>}{editorCompletions.length > 0 && <div className="editor-completions" role="listbox" aria-label="Sugestões de código">{editorCompletions.map((item, index) => <button key={item.kind + ":" + item.label} className={index === activeCompletionIndex ? "selected" : ""} role="option" aria-selected={index === activeCompletionIndex} onMouseDown={event => { event.preventDefault(); applyEditorCompletion(item); }}><span className={"completion-kind " + item.kind}>{item.kind === "keyword" ? "K" : item.kind === "symbol" ? "ƒ" : item.kind === "import" ? "↗" : "F"}</span><strong>{item.label}</strong><small>{item.detail}</small></button>)}</div>}</div></div> : projectRoot && settings.showWorkspaceOverview ? <div className="workspace-home">
                 <div className="workspace-home-heading"><div><span className="eyebrow">WORKSPACE ATIVO</span><h1>{projectRoot.replaceAll("\\\\", "/").split("/").filter(Boolean).pop() || "Projeto"}</h1><p>{projectRoot}</p></div><span className={`workspace-runtime-pill ${runtimeStatus}`}><i/>{runtimeStatus === "online" ? "Core conectado" : runtimeStatus === "connecting" ? "Conectando ao Core" : "Core desconectado"}</span></div>
                 <div className="workspace-home-actions"><button onClick={() => setActiveNav("explorer")}><Files size={15}/> Explorar arquivos</button><button className="secondary" onClick={() => setActiveNav("tasks")}><Workflow size={15}/> Processos e tarefas</button><button className="secondary" onClick={() => setActiveNav("activity")}><Activity size={15}/> Atividade</button></div>
                 <div className="workspace-overview-grid">

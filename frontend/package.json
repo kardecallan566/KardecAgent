@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
-    "desktop:build": "tauri build"
+    "desktop:build": "tauri build",
+    "test:intelligence": "node scripts/test-intelligence.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

@@ -1,4 +1,4 @@
-export type CompletionKind = "keyword" | "symbol" | "file";
+export type CompletionKind = "keyword" | "symbol" | "file" | "import";
 
 export interface EditorCompletion {
   label: string;
@@ -33,58 +33,137 @@ const LANGUAGE_LABEL: Record<string, string> = {
   ts: "TypeScript", tsx: "TypeScript/React", rs: "Rust", go: "Go",
 };
 
+function normalizeProjectPath(file: string, projectRoot?: string): string {
+  let normalized = file.replace(/\\/g, "/");
+  if (projectRoot) {
+    const root = projectRoot.replace(/\\/g, "/").replace(/\/$/, "");
+    if (normalized.toLowerCase().startsWith((root + "/").toLowerCase())) {
+      normalized = normalized.slice(root.length + 1);
+    }
+  }
+  return normalized.replace(/^\.\//, "").replace(/^\/+/, "");
+}
+
+function pathContext(beforeCursor: string, extension: string): { prefix: string; start: number; pythonDotted: boolean } | null {
+  const quoted = beforeCursor.match(/(?:\bfrom\s*|\bimport\s*|\brequire\s*\(\s*|\bimport\s*\(\s*)["']([^"']*)$/);
+  if (quoted) {
+    const prefix = quoted[1] || "";
+    return { prefix, start: beforeCursor.length - prefix.length, pythonDotted: false };
+  }
+  if (extension === "py" || extension === "pyi") {
+    const currentLine = beforeCursor.slice(beforeCursor.lastIndexOf("\n") + 1);
+    const fromModule = currentLine.match(/^\s*from\s+([A-Za-z_][\w.]*)$/);
+    const importedModule = currentLine.match(/^\s*import\s+([A-Za-z_][\w.]*)$/);
+    const python = fromModule || importedModule;
+    if (python && python[1]) {
+      return { prefix: python[1], start: beforeCursor.length - python[1].length, pythonDotted: true };
+    }
+  }
+  const path = beforeCursor.match(/[A-Za-z0-9_.$@-]*(?:[\\/][A-Za-z0-9_.$@-]*)+$/);
+  if (path) {
+    const prefix = path[0].replace(/\\/g, "/");
+    return { prefix, start: beforeCursor.length - path[0].length, pythonDotted: false };
+  }
+  return null;
+}
+
 export function getEditorCompletions(
   source: string,
   extension: string,
   cursor: number,
   projectFiles: string[] = [],
   force = false,
+  projectRoot?: string,
+  currentFilePath?: string,
 ): { items: EditorCompletion[]; start: number; end: number } {
-  const prefixMatch = source.slice(0, cursor).match(/[A-Za-z_$][\w$]*$/);
-  const prefix = prefixMatch?.[0] ?? "";
-  const start = cursor - prefix.length;
-  if (!force && prefix.length < 2) return { items: [], start, end: cursor };
-
+  const beforeCursor = source.slice(0, cursor);
   const ext = extension.toLowerCase();
+  const context = pathContext(beforeCursor, ext);
+  const identifierMatch = beforeCursor.match(/[A-Za-z_$][\w$]*$/);
+  const prefix = context?.prefix ?? identifierMatch?.[0] ?? "";
+  const start = context?.start ?? cursor - prefix.length;
+  if (!force && prefix.length < 1) return { items: [], start, end: cursor };
+
   const language = LANGUAGE_LABEL[ext] || "Linguagem";
   const candidates = new Map<string, EditorCompletion>();
-  for (const keyword of KEYWORDS[ext] || []) {
-    candidates.set(keyword, {
-      label: keyword, insertText: keyword, detail: language + " · palavra-chave",
-      kind: "keyword",
-    });
-  }
+  const add = (item: EditorCompletion) => {
+    if (!candidates.has(item.label)) candidates.set(item.label, item);
+  };
 
-  const declarations = /\b(?:def|class|function|const|let|var|type|interface|enum|struct|fn|func)\s+([A-Za-z_$][\w$]*)/g;
-  for (const match of source.matchAll(declarations)) {
-    const name = match[1];
-    if (name && !candidates.has(name)) {
-      candidates.set(name, {
-        label: name, insertText: name, detail: "Símbolo declarado neste arquivo",
-        kind: "symbol",
-      });
+  if (!context) {
+    for (const keyword of KEYWORDS[ext] || []) {
+      add({ label: keyword, insertText: keyword, detail: language + " · palavra-chave", kind: "keyword" });
     }
-  }
+    const declarations = /\b(?:def|class|function|const|let|var|type|interface|enum|struct|fn|func)\s+([A-Za-z_$][\w$]*)/g;
+    for (const match of source.matchAll(declarations)) {
+      const name = match[1];
+      if (name) add({ label: name, insertText: name, detail: "Símbolo declarado neste arquivo", kind: "symbol" });
+    }
+    for (const file of projectFiles) {
+      if (/[\\/]$/.test(file)) continue;
+      const relative = normalizeProjectPath(file, projectRoot);
+      const name = relative.split("/").pop() || relative;
+      const stem = name.replace(/\.[^.]+$/, "");
+      if (stem) add({ label: stem, insertText: stem, detail: "Arquivo do projeto · " + relative, kind: "file" });
+    }
+  } else {
+    const currentRelative = currentFilePath ? normalizeProjectPath(currentFilePath, projectRoot) : "";
+    const currentDirectory = currentRelative.includes("/") ? currentRelative.slice(0, currentRelative.lastIndexOf("/")) : "";
+    const relativeToCurrentFile = (target: string) => {
+      if (!currentDirectory) return "./" + target;
+      const from = currentDirectory.split("/").filter(Boolean);
+      const to = target.split("/").filter(Boolean);
+      let common = 0;
+      while (common < from.length && common < to.length && from[common] === to[common]) common += 1;
+      const parts = [...Array(from.length - common).fill(".."), ...to.slice(common)];
+      return (parts.length && parts[0] === ".." ? "" : "./") + parts.join("/");
+    };
 
-  for (const file of projectFiles) {
-    const name = file.split(/[\\/]/).pop() || file;
-    const stem = name.replace(/\.[^.]+$/, "");
-    if (stem && !candidates.has(stem)) {
-      candidates.set(stem, {
-        label: stem, insertText: stem, detail: "Arquivo do projeto · " + file,
-        kind: "file",
-      });
+    for (const entry of projectFiles) {
+      const isDirectory = /[\\/]$/.test(entry);
+      const relative = normalizeProjectPath(entry, projectRoot).replace(/\/$/, "");
+      if (!relative || relative === currentRelative) continue;
+      if (isDirectory) {
+        const target = context.pythonDotted ? relative.replace(/\//g, ".") + "." : relativeToCurrentFile(relative) + "/";
+        add({ label: target, insertText: target, detail: "Pasta do projeto · " + relative, kind: "file" });
+        continue;
+      }
+      const basename = relative.split("/").pop() || relative;
+      if (context.pythonDotted) {
+        if (!/\.(?:py|pyi)$/i.test(basename) || basename.toLowerCase() === "__init__.py") continue;
+      } else if (!/\.(?:[cm]?[jt]sx?|json)$/i.test(basename)) {
+        continue;
+      }
+      const withoutExtension = context.pythonDotted
+        ? relative.replace(/\.(?:py|pyi)$/i, "")
+        : relative.replace(/\.(?:[cm]?[jt]sx?)$/i, "");
+      const moduleFile = withoutExtension.split("/").pop() || withoutExtension;
+      const moduleTarget = moduleFile.toLowerCase() === "index"
+        ? withoutExtension.slice(0, Math.max(0, withoutExtension.lastIndexOf("/")))
+        : withoutExtension;
+      const resolvedModulePath = context.pythonDotted ? "" : relativeToCurrentFile(moduleTarget);
+      const modulePath = context.pythonDotted
+        ? moduleTarget.replace(/\//g, ".")
+        : !moduleTarget && !resolvedModulePath.endsWith("/")
+          ? resolvedModulePath + "/"
+          : resolvedModulePath;
+      if (!modulePath || modulePath === "./.") continue;
+      add({ label: modulePath, insertText: modulePath, detail: "Módulo do projeto · " + relative, kind: "import" });
+      const parts = relative.split("/");
+      for (let index = 1; index < parts.length; index += 1) {
+        const directory = parts.slice(0, index).join("/");
+        const target = context.pythonDotted ? directory.replace(/\//g, ".") + "." : relativeToCurrentFile(directory) + "/";
+        add({ label: target, insertText: target, detail: "Pasta do projeto · " + directory, kind: "file" });
+      }
     }
   }
 
   const normalized = prefix.toLocaleLowerCase();
+  const kindRank: Record<CompletionKind, number> = { symbol: 0, keyword: 1, file: 2, import: 3 };
   const items = [...candidates.values()]
-    .filter(item => item.label.toLocaleLowerCase().startsWith(normalized) && item.label !== prefix)
-    .sort((a, b) => {
-      const rank = (item: EditorCompletion) => item.kind === "symbol" ? 0 : item.kind === "keyword" ? 1 : 2;
-      return rank(a) - rank(b) || a.label.localeCompare(b.label);
-    })
-    .slice(0, 10);
+    .filter(item => item.label.toLocaleLowerCase().startsWith(normalized) && (item.label.toLocaleLowerCase() !== normalized || item.kind === "import"))
+    .sort((a, b) => kindRank[a.kind] - kindRank[b.kind] || a.label.localeCompare(b.label))
+    .slice(0, 15);
   return { items, start, end: cursor };
 }
 
