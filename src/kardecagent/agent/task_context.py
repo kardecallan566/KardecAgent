@@ -55,3 +55,20 @@ def mentioned_context(root: Path, task: str) -> dict[str, str]:
         except (OSError, UnicodeError):
             continue
     return result
+
+
+FOCUSED_PREFIX = "Correção focada em "
+_FIX = re.compile(r"\b(corrij\w*|corrig\w*|arrum\w*|resolv\w*|consert\w*|fix)\b", re.IGNORECASE)
+_NAMED_FILE = re.compile(r"(?<![\w.])([\w-]+\.(?:py|jsx?|tsx?|rs|go|java|cs|html|css))(?!\w)")
+_OTHER_WORK = re.compile(r"\b(cri\w+|adicion\w*|implement\w*|novos?|novas?|testes?|refator\w*|add|create)\b", re.IGNORECASE)
+
+
+def focused_fix_target(root: Path, task: str, files: list[str]) -> str | None:
+    """The single project file a bug-fix request is about, if there is exactly one."""
+    request = task.split("Traceback")[0]
+    if not (_FIX.search(request) or _TRACEBACK.search(task)) or _OTHER_WORK.search(request):
+        return None
+    names = {match.lower() for match in _NAMED_FILE.findall(task.replace("\\", "/"))}
+    # A traceback also names library files: only files of this project count.
+    found = [path for path in files if path.replace("\\", "/").rsplit("/", 1)[-1].lower() in names]
+    return found[0] if len(found) == 1 else None

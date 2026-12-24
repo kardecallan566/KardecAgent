@@ -1288,7 +1288,6 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
                 # project tree and explicitly requested files before asking the model.
                 from .tools.filesystem import ProjectFilesystem
                 from .project.context import project_snapshot
-                import re
                 needs_workspace_context = _requires_workspace_context(text)
                 fs = ProjectFilesystem(root) if needs_workspace_context else None
                 # Greetings and ordinary conversation must not serialize the

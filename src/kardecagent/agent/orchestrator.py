@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from .micro_agents import is_small_model
 from ..config import Settings
 from ..llm.router import ChatClient, EscalatingLLMClient, ModelSwitchRequest
 from ..llm.cleaner import extract_json_payload
@@ -602,6 +603,10 @@ class Orchestrator:
             if type(saved_depth) is not int or saved_depth < 0:
                 raise OrchestrationError("persisted maximum decomposition depth is invalid")
             _max_decomposition_depth = saved_depth
+        # Each extra level adds context. A small local model that failed once
+        # does not do better with five nested retries.
+        if is_small_model(self.llm):
+            _max_decomposition_depth = min(_max_decomposition_depth, 1)
         if (
             not isinstance(_decomposition_budget, list)
             or len(_decomposition_budget) != 1

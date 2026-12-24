@@ -7,7 +7,8 @@ import json
 import re
 from pathlib import Path
 
-from .task_context import mentioned_context, relevant_history
+from ..project.context import iter_project_files
+from .task_context import FOCUSED_PREFIX, focused_fix_target, mentioned_context, relevant_history
 from .micro_agents import micro_board, plan_files, should_use_micro_agents
 from .exploration import MAX_ROUNDS, explore, parse_request, relevant_files
 from ..config import Settings
@@ -1246,6 +1247,20 @@ class AgentLoop:
 
     def _create_plan(self, root: Path, task: str, state: TaskState, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None, project_inventory_data: dict | None = None, project_symbol_data: dict | None = None) -> ExecutionPlan | None:
         conversation_history = relevant_history(task, conversation_history)
+        target = focused_fix_target(
+            root, task, [path.relative_to(root.resolve()).as_posix() for path in iter_project_files(root)])
+        if target and not assess_security(task).sensitive:
+            # One file, one short plan: nothing from older requests can widen the scope.
+            state.record("focused_fix_planned", "The request is a fix in a single file.", path=target)
+            return ExecutionPlan(
+                summary=FOCUSED_PREFIX + target,
+                steps=[f"Ler `{target}` e identificar a causa do erro informado.",
+                       f"Corrigir somente `{target}`.",
+                       f"Reler `{target}` e validar o resultado."],
+                validation=[f"Reler {target} e executar as verificações disponíveis."],
+                risks=["Somente este arquivo pode ser alterado."],
+                completion_criteria=[f"O erro informado foi corrigido em {target}."],
+            )
         deterministic_plan = _deterministic_simple_file_plan(
             task, conversation_history, active_editor_context
         )
@@ -1932,7 +1947,8 @@ class AgentLoop:
         # A generic one-file plan is not automatically a deterministic
         # microtask. Only an operation with a fully prepared, approved payload
         # may bypass decomposition and model execution.
-        deterministic_single_file = plan.deterministic_operation is not None
+        deterministic_single_file = (plan.deterministic_operation is not None
+                                     or plan.summary.startswith(FOCUSED_PREFIX))
         registry_snapshot = (
             None if deterministic_single_file or self._cognitive_brain is None
             else self._load_cognitive_registry(root, state)
