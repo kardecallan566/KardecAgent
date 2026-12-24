@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 from ..project.context import iter_project_files
-from .task_context import FOCUSED_PREFIX, focused_fix_target, mentioned_context, relevant_history
+from .task_context import planning_memory, previous_request, FOCUSED_PREFIX, focused_fix_target, mentioned_context, relevant_history
 from .micro_agents import micro_board, plan_files, should_use_micro_agents
 from .exploration import MAX_ROUNDS, explore, parse_request, relevant_files
 from ..config import Settings
@@ -1220,7 +1220,7 @@ class AgentLoop:
         return {
             "task": task,
             "project_brief": brief.as_dict(),
-            "project_memory": project_memory,
+            "project_memory": planning_memory(project_memory, files),
             "project": {
                 "kind": profile.kind, "language": profile.language,
                 "framework": profile.framework, "package_manager": profile.package_manager,
@@ -1246,15 +1246,19 @@ class AgentLoop:
             return []
 
     def _create_plan(self, root: Path, task: str, state: TaskState, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None, project_inventory_data: dict | None = None, project_symbol_data: dict | None = None) -> ExecutionPlan | None:
+        history = conversation_history
         conversation_history = relevant_history(task, conversation_history)
         target = focused_fix_target(
-            root, task, [path.relative_to(root.resolve()).as_posix() for path in iter_project_files(root)])
+            root, task, [path.relative_to(root.resolve()).as_posix() for path in iter_project_files(root)], history)
         if target and not assess_security(task).sensitive:
             # One file, one short plan: nothing from older requests can widen the scope.
             state.record("focused_fix_planned", "The request is a fix in a single file.", path=target)
+            asked = " ".join(task.split())[:600]
+            earlier = " ".join(previous_request(history, task).split())[:300]
             return ExecutionPlan(
                 summary=FOCUSED_PREFIX + target,
-                steps=[f"Ler `{target}` e identificar a causa do erro informado.",
+                steps=[f"Ler `{target}` e identificar a causa. Pedido: {asked}"
+                       + (f" Pedido anterior: {earlier}" if earlier else ""),
                        f"Corrigir somente `{target}`.",
                        f"Reler `{target}` e validar o resultado."],
                 validation=[f"Reler {target} e executar as verificações disponíveis."],

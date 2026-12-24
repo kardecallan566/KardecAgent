@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 import json
 import time
@@ -72,7 +73,20 @@ class OllamaClient:
         return self._request("get", path, **kwargs)
 
     def _post(self, path: str, **kwargs):
-        return self._request("post", path, **kwargs)
+        response = self._request("post", path, **kwargs)
+        status = getattr(response, "status_code", 200)
+        if path != "/api/chat" or not isinstance(status, int) or status < 500:
+            return response
+        # Usually the model ran out of memory or rejected an option: try once lighter.
+        logging.getLogger(__name__).warning(
+            "Ollama %s for %s: %s", status, self.model, str(getattr(response, "text", ""))[:300])
+        payload = dict(kwargs.get("json") or {})
+        payload.pop("think", None)
+        options = dict(payload.get("options") or {})
+        if isinstance(options.get("num_ctx"), int):
+            options["num_ctx"] = max(4096, options["num_ctx"] // 2)
+            payload["options"] = options
+        return self._request("post", path, **{**kwargs, "json": payload})
 
     def _request_timeout(self, deadline: float) -> float:
         """Return the remaining wall-clock budget shared by all protocol attempts."""

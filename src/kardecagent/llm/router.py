@@ -239,15 +239,17 @@ class EscalatingLLMClient:
             if self._switch_used:
                 return False, None
             self.refresh_inventory()
-            if self.active_index + 1 >= len(self.clients):
+            index = next((i for i in range(self.active_index + 1, len(self.clients))
+                          if not _tiny_model(getattr(self.clients[i], "model", ""))), None)
+            if index is None:
                 return False, None
             current = self.model
-            target = str(getattr(self.clients[self.active_index + 1], "model", "unknown"))
+            target = str(getattr(self.clients[index], "model", "unknown"))
             request = ModelSwitchRequest(current, target, reason, trigger)
             callback = self.approval_callback
             if callback is None or not bool(callback(request)):
                 return False, request
-            self.active_index += 1
+            self.active_index = index
             self._switch_used = True
             self.last_switch = {
                 "from_model": current,
@@ -336,6 +338,12 @@ class EscalatingLLMClient:
                     )
                 if not approved:
                     raise
+
+
+def _tiny_model(name: object) -> bool:
+    """Below 2B parameters a model cannot drive tools; never offer it as a fallback."""
+    match = re.search(r"(?<![\d.])(\d+(?:\.\d+)?)b\b", str(name).lower())
+    return bool(match and float(match[1]) < 2)
 
 
 _COMPLEX_SIGNALS = (

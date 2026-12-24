@@ -58,17 +58,59 @@ def mentioned_context(root: Path, task: str) -> dict[str, str]:
 
 
 FOCUSED_PREFIX = "Correção focada em "
-_FIX = re.compile(r"\b(corrij\w*|corrig\w*|arrum\w*|resolv\w*|consert\w*|fix)\b", re.IGNORECASE)
+_FIX = re.compile(
+    r"\b(corrij\w*|corrig\w*|corre[cç][aã]o|arrum\w*|resolv\w*|consert\w*|fix)\b|n[aã]o (?:est[aá] )?funciona\w*",
+    re.IGNORECASE)
 _NAMED_FILE = re.compile(r"(?<![\w.])([\w-]+\.(?:py|jsx?|tsx?|rs|go|java|cs|html|css))(?!\w)")
 _OTHER_WORK = re.compile(r"\b(cri\w+|adicion\w*|implement\w*|novos?|novas?|testes?|refator\w*|add|create)\b", re.IGNORECASE)
 
 
-def focused_fix_target(root: Path, task: str, files: list[str]) -> str | None:
+def _project_files_named(text: str, files: list[str]) -> list[str]:
+    names = {match.lower() for match in _NAMED_FILE.findall(text.replace("\\", "/"))}
+    return [path for path in files if path.replace("\\", "/").rsplit("/", 1)[-1].lower() in names]
+
+
+def focused_fix_target(root: Path, task: str, files: list[str], history: list[dict] | None = None) -> str | None:
     """The single project file a bug-fix request is about, if there is exactly one."""
     request = task.split("Traceback")[0]
     if not (_FIX.search(request) or _TRACEBACK.search(task)) or _OTHER_WORK.search(request):
         return None
-    names = {match.lower() for match in _NAMED_FILE.findall(task.replace("\\", "/"))}
     # A traceback also names library files: only files of this project count.
-    found = [path for path in files if path.replace("\\", "/").rsplit("/", 1)[-1].lower() in names]
+    found = _project_files_named(task, files)
+    if not found and not _NAMED_FILE.search(task) and _REFERENTIAL.search(request):
+        found = _project_files_named(previous_request(history, task), files)
     return found[0] if len(found) == 1 else None
+
+
+def previous_request(history: list[dict] | None, task: str, files: list[str] | None = None) -> str:
+    """The latest earlier user message that names a file."""
+    for item in reversed(history or []):
+        content = str(item.get("content", ""))
+        if item.get("role") == "user" and content.strip() != task.strip() and _NAMED_FILE.search(content):
+            return content
+    return ""
+
+
+def planning_memory(memory: dict, files: list[str]) -> dict:
+    """Project decisions without the unfinished work of earlier requests.
+
+    Old pending milestones made small models keep editing files from old tasks.
+    """
+    names = {str(path).replace("\\", "/").rsplit("/", 1)[-1].lower() for path in files}
+    # Same shape as the stored memory, so consumers keep working.
+    def text_of(item) -> str:
+        return str(item.get("text", item) if isinstance(item, dict) else item)
+
+    result = dict(memory)
+    result["milestones"] = []
+    # A criterion tied to a file belongs to the request that created it.
+    result["acceptance_criteria"] = [
+        item for item in memory.get("acceptance_criteria", []) or []
+        if not _NAMED_FILE.search(text_of(item))
+    ][-5:]
+    for key in ("requirements", "decisions"):
+        result[key] = [
+            item for item in memory.get(key, []) or []
+            if all(name.lower() in names for name in _NAMED_FILE.findall(text_of(item)))
+        ][-5:]
+    return result
