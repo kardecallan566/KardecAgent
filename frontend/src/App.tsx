@@ -3643,9 +3643,8 @@ function App() {
                 </div>
                 <div className="settings-section">
                   <div className="settings-section-title"><GitBranch size={16}/><strong>GitHub</strong></div>
-                  <p className="settings-help">A pesquisa pública de repositórios já funciona pela API oficial do GitHub. A conexão autenticada ainda não está ativa: acesso a repositórios privados, Issues, Pull Requests e operações de escrita exigirá OAuth ou GitHub App com escopos mínimos e aprovação por operação.</p>
-                  <div className="diagnostic-row"><span>Pesquisa de repositórios públicos</span><strong>Disponível · somente leitura</strong></div>
-                  <div className="diagnostic-row"><span>Repositórios privados e escrita</span><strong>Em desenvolvimento</strong></div>
+                  <p className="settings-help">Conecte sua conta para o agente criar repositórios, enviar código, abrir Pull Requests e comentar. Toda ação que altera algo pede sua aprovação.</p>
+                  <GitHubConnect onAsk={text => { setSettingsOpen(false); setInstructionDraft(text); setActiveNav("agent"); setAgentPaneCollapsed(false); }}/>
                 </div>
                 <div className="settings-section">
                   <div className="settings-section-title"><Workflow size={16}/><strong>Outros aplicativos planejados</strong></div>
