@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import json
 import time
@@ -76,6 +77,10 @@ class OllamaClient:
     def _post(self, path: str, **kwargs):
         response = run_cancellable(lambda: self._request("post", path, **kwargs))
         status = getattr(response, "status_code", 200)
+        if (path == "/api/chat" and status == 400 and (kwargs.get("json") or {}).get("think")
+                and "think" in str(getattr(response, "text", "")).lower()):
+            payload = {key: value for key, value in kwargs["json"].items() if key != "think"}
+            return run_cancellable(lambda: self._request("post", path, **{**kwargs, "json": payload}))
         if path != "/api/chat" or not isinstance(status, int) or status < 500:
             return response
         # Usually the model ran out of memory or rejected an option: try once lighter.
@@ -136,7 +141,7 @@ class OllamaClient:
             "model": self.model,
             "messages": prepared,
             "stream": False,
-            "think": False,
+            "think": os.getenv("KARDECAGENT_THINK") == "1",
             "options": options,
         }
         if any(
@@ -274,7 +279,7 @@ class OllamaClient:
             "messages": prepared,
             "tools": tools,
             "stream": False,
-            "think": False,
+            "think": os.getenv("KARDECAGENT_THINK") == "1",
             "options": options,
         }
         try:

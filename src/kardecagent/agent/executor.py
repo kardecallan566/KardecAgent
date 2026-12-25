@@ -1901,6 +1901,17 @@ class AgentExecutor:
                     plan.completion_criteria,
                     action.arguments.get("criteria_evidence", []),
                 )
+                # A small model may never format one item per criterion. After two
+                # reminders, real changes are judged by checks and review instead.
+                if (not evidence_result["valid"] and not strict_steps
+                        and sum(event.event_type == "completion_criteria_failed" for event in state.events) >= 2
+                        and any(event.event_type == "file_change" for event in state.events)):
+                    state.record("completion_evidence_waived",
+                                 "The model did not format the evidence; checks and review decide.",
+                                 missing=evidence_result["missing"])
+                    evidence_result = {"valid": True, "missing": [], "unexpected": [], "reason": "waived", "items": [
+                        {"criterion": str(criterion), "evidence": "Não detalhada pelo modelo."}
+                        for criterion in plan.completion_criteria]}
                 if not evidence_result["valid"]:
                     state.record(
                         "completion_criteria_failed",

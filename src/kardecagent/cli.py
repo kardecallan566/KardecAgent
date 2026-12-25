@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import logging
+from pathlib import Path
 
 from .agent import AgentLoop
 from .config import Settings, resolve_project_root
@@ -48,6 +50,12 @@ def build_parser():
     models = subs.add_parser("models", help="List installed Ollama models and a curated local catalog.")
     models.add_argument("--installed-only", action="store_true", help="Show only models installed in Ollama.")
     models.add_argument("--inspect", default=None, help="Inspect metadata for an installed model tag.")
+    evaluate = subs.add_parser("evaluate", help="Run fixed tasks with local models and write a report.")
+    evaluate.add_argument("--model", action="append", help="Ollama model; repeat to compare.")
+    evaluate.add_argument("--only", help="Comma-separated task names.")
+    evaluate.add_argument("--timeout", type=int, default=600, help="Seconds per task.")
+    evaluate.add_argument("--think", action="store_true", help="Keep the model's reasoning in the report (slower).")
+    evaluate.add_argument("--output", default="relatorio-avaliacao.md")
     benchmark = subs.add_parser("benchmark", help="Benchmark local Ollama coding models.")
     benchmark.add_argument("--models", default=None, help="Comma-separated Ollama model names.")
     benchmark.add_argument("--timeout", type=float, default=180.0)
@@ -609,6 +617,18 @@ def main() -> int:
     if args.command == "tasks":
         root = resolve_project_root(args.project)
         return _tasks(root)
+    if args.command == "evaluate":
+        from .evaluation import run_evaluation
+        if args.think:
+            os.environ["KARDECAGENT_THINK"] = "1"
+        output = Path(args.output).resolve()
+        run_evaluation(
+            args.model or [settings.llm_model],
+            lambda model: OllamaClient(settings.ollama_base_url, model, settings.llm_timeout_seconds),
+            settings, output, timeout=args.timeout,
+            only=set(args.only.split(",")) if args.only else None)
+        print(f"Relatório salvo em {output}")
+        return 0
     if args.command == "studio":
         from .studio_protocol import serve_studio
         root = resolve_project_root(args.project)
