@@ -114,3 +114,15 @@ def planning_memory(memory: dict, files: list[str]) -> dict:
             if all(name.lower() in names for name in _NAMED_FILE.findall(text_of(item)))
         ][-5:]
     return result
+
+
+def project_conventions(root: Path) -> str:
+    """Short rules the team keeps in KARDEC.md (or AGENTS.md) at the project root."""
+    for name in ("KARDEC.md", "AGENTS.md"):
+        path = root / name
+        try:
+            if path.is_file() and not path.is_symlink() and path.stat().st_size <= 100_000:
+                return path.read_text(encoding="utf-8")[:2000]
+        except (OSError, UnicodeError):
+            continue
+    return ""

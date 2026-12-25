@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 from ..project.context import iter_project_files
-from .task_context import planning_memory, previous_request, FOCUSED_PREFIX, focused_fix_target, mentioned_context, relevant_history
+from .task_context import project_conventions, planning_memory, previous_request, FOCUSED_PREFIX, focused_fix_target, mentioned_context, relevant_history
 from .micro_agents import micro_board, plan_files, should_use_micro_agents
 from .exploration import MAX_ROUNDS, explore, parse_request, relevant_files
 from ..config import Settings
@@ -1472,6 +1472,9 @@ class AgentLoop:
             project_inventory_data=project_inventory_data,
             project_symbol_data=project_symbol_data,
         )
+        conventions = project_conventions(root)
+        if conventions:
+            context["project_conventions"] = conventions
         marked = mentioned_context(root, task)
         if marked:
             context["marked_by_user"] = marked

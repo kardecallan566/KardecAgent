@@ -1761,3 +1761,4 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .studio-live pre{max-height:180px;overflow:auto;margin:5px 0 0;font:11px/1.5 ui-monospace,Menlo,monospace}
 .studio-live .added{color:#6fcf97}.studio-live .removed{color:#e08b95}.studio-live .hunk{color:#8b93a5}
 .composer-footer button.studio-stop{background:#4a2630;color:#ffb4bd;margin-right:6px}
+.studio-undo{margin-bottom:8px;font-size:11px}.studio-undo>div{padding:6px 0;border-bottom:1px solid #292c34}.studio-undo strong,.studio-undo small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.studio-undo small{color:#858d9c}

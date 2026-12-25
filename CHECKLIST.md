@@ -99,7 +99,7 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Error summarization
 - [x] Git status/diff
 - [x] Pre-task checkpoint (implemented as a post-approval safety checkpoint)
-- [ ] Post-task checkpoint
+- [x] Post-task checkpoint (undo a task's file edits from the Studio)
 - [x] Rollback (safety/confirmation layer with conflict guard)
 - [x] Task interruption/resume
 - [x] Persistent task logs
@@ -133,7 +133,7 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 ## M4 — Persistent Memory
 - [ ] Project profile
 - [ ] Architecture memory
-- [ ] Coding conventions
+- [x] Coding conventions (KARDEC.md / AGENTS.md read when planning and executing)
 - [ ] Decisions
 - [ ] Known issues
 - [ ] Task history

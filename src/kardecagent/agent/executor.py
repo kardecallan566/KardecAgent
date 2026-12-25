@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from .task_context import project_conventions
+from .. import checkpoints
 from ..cancellation import raise_if_cancelled
 from ..tools import github
 from ..tools.git import GitResult
@@ -837,6 +839,10 @@ class AgentExecutor:
         fs = ProjectFilesystem(root)
         mutating = action.tool in {"write_file", "create_directory", "append_file", "replace_in_file", "apply_patch", "run_command"}
         integrity_before = self._workspace_snapshot(root, True) if mutating else None
+        if action.tool in {"write_file", "append_file", "replace_in_file"}:
+            checkpoints.capture(root, [args.get("path")])
+        elif action.tool == "apply_patch":
+            checkpoints.capture(root, self._patch_paths(args.get("patch", "")))
         if action.tool == "list_files":
             return json.dumps(fs.list_files(args.get("limit", 500), args.get("path", ".")), ensure_ascii=False)
         if action.tool == "read_file":
@@ -1293,6 +1299,9 @@ class AgentExecutor:
                 for section in skill_sections[:2]
             ]
         execution_instructions = compact_tool_instructions() if use_compact_prompt else tool_instructions()
+        conventions = project_conventions(root)
+        if conventions:
+            execution_context["project_conventions"] = conventions
         action_tools = tool_definitions()
         apps = sorted(configured_apps())
         if apps:

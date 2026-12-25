@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import cancellation
+from . import cancellation, checkpoints
 from .cancellation import TaskCancelled, cancellable
 from .agent.loop import AgentLoop
 from .agent.cognitive.intent_router import classify_intent, conversational_reply
@@ -401,6 +401,18 @@ def _detach_command_pipe() -> None:
     except (OSError, ValueError, AttributeError):
         return
     sys.stdin = private
+
+
+def _checkpoint_command(root: Path, message: dict) -> dict:
+    try:
+        text = ""
+        if message.get("type") == "checkpoint.restore":
+            identifier = (message.get("payload") or {}).get("id")
+            files = checkpoints.restore(root, identifier if isinstance(identifier, str) else "")
+            text = "Restaurado: " + ", ".join(files[:8])
+        return {"points": checkpoints.available(root), "message": text}
+    except (OSError, checkpoints.CheckpointError) as exc:
+        return {"message": str(exc)[:500]}
 
 
 def _cancelled_event(identifier: str, execution_id: str) -> dict:
@@ -1128,6 +1140,11 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
                 _write({"type": "apps.page.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": False, "message": str(exc)[:1000]}})
             continue
 
+        if message.get("schema_version") == 1 and message.get("type") in {"checkpoint.list", "checkpoint.restore"}:
+            _write({"type": "checkpoint.response", "schema_version": 1, "command_id": message.get("command_id"),
+                    "payload": _checkpoint_command(root, message)})
+            continue
+
         if message.get("schema_version") == 1 and message.get("type") in {"skills.list", "skills.body", "skills.save", "skills.delete", "skills.activation.set", "skills.import.preview", "skills.import.install", "skills.learning.report"}:
             command_identifier = message.get("command_id")
             if not isinstance(command_identifier, str) or not command_identifier.strip() or command_identifier in seen_command_ids:
@@ -1303,7 +1320,7 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
                     })
 
                 try:
-                    with cancellable():
+                    with cancellable(), checkpoints.session(root, text):
                         state = agent.run(
                             root,
                             text.strip(),
@@ -1931,7 +1948,7 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
                 }
                 if payload.get("specialist_reassignment") is not None:
                     resume_kwargs["specialist_reassignment"] = payload["specialist_reassignment"]
-                with cancellable():
+                with cancellable(), checkpoints.session(root, persisted_state.task):
                     state = agent.resume(root, persisted_state.task, **resume_kwargs)
                 summary = state.events[-1].message if state.events else f"Task ended with status {state.status.value}."
                 completed = state.status.value == "completed"
@@ -2138,7 +2155,7 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
             })
 
         try:
-            with cancellable():
+            with cancellable(), checkpoints.session(root, instruction):
                 state = agent.run(
                     root,
                     instruction,
