@@ -1760,3 +1760,4 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .studio-live button{margin-left:auto}
 .studio-live pre{max-height:180px;overflow:auto;margin:5px 0 0;font:11px/1.5 ui-monospace,Menlo,monospace}
 .studio-live .added{color:#6fcf97}.studio-live .removed{color:#e08b95}.studio-live .hunk{color:#8b93a5}
+.composer-footer button.studio-stop{background:#4a2630;color:#ffb4bd;margin-right:6px}

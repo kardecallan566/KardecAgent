@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 
+from ..cancellation import run_cancellable
 from .context_budget import ContextBudgetManager
 from .context_compiler import ContextCompiler
 from .cleaner import extract_json_payload
@@ -73,7 +74,7 @@ class OllamaClient:
         return self._request("get", path, **kwargs)
 
     def _post(self, path: str, **kwargs):
-        response = self._request("post", path, **kwargs)
+        response = run_cancellable(lambda: self._request("post", path, **kwargs))
         status = getattr(response, "status_code", 200)
         if path != "/api/chat" or not isinstance(status, int) or status < 500:
             return response
@@ -86,7 +87,7 @@ class OllamaClient:
         if isinstance(options.get("num_ctx"), int):
             options["num_ctx"] = max(4096, options["num_ctx"] // 2)
             payload["options"] = options
-        return self._request("post", path, **{**kwargs, "json": payload})
+        return run_cancellable(lambda: self._request("post", path, **{**kwargs, "json": payload}))
 
     def _request_timeout(self, deadline: float) -> float:
         """Return the remaining wall-clock budget shared by all protocol attempts."""

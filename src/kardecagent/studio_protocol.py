@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import queue
 import os
 import re
 import shutil
@@ -13,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+from . import cancellation
+from .cancellation import TaskCancelled, cancellable
 from .agent.loop import AgentLoop
 from .agent.cognitive.intent_router import classify_intent, conversational_reply
 from .agent.diagnostics import diagnose_failure
@@ -335,14 +338,90 @@ def _write(message: dict) -> None:
         sys.stdout.flush()
 
 
+class _Inbox:
+    """Read commands on their own thread so a cancel arrives while a task runs."""
+
+    def __init__(self, stream) -> None:
+        self.stream = stream
+        self.items: queue.Queue = queue.Queue()
+        self.closed: BaseException | None = None
+        threading.Thread(target=self._pump, daemon=True).start()
+
+    def _pump(self) -> None:
+        while True:
+            try:
+                message = _parse_message(self.stream)
+            except StudioProtocolError as exc:
+                self.items.put(exc)
+                continue
+            except BaseException as exc:  # EOF or a broken pipe ends the session
+                cancellation.request_cancel()
+                self.items.put(exc)
+                return
+            if isinstance(message, dict) and message.get("type") == "task.cancel":
+                if cancellation.request_cancel():
+                    self.items.put(TaskCancelled())  # wakes a pending approval
+                continue
+            self.items.put(message)
+
+    def read(self) -> dict:
+        while True:
+            if self.closed is not None:
+                raise self.closed
+            item = self.items.get()
+            if isinstance(item, TaskCancelled):
+                if cancellation.requested():
+                    raise item
+                continue  # left over from a task that already ended
+            if isinstance(item, StudioProtocolError):
+                raise item
+            if isinstance(item, BaseException):
+                self.closed = item
+                raise item
+            return item
+
+
+_inbox: _Inbox | None = None
+
+
 def _read_message() -> dict:
-    line = sys.stdin.readline(MAX_SEMANTIC_MESSAGE_BYTES + 1)
+    global _inbox
+    if _inbox is None or _inbox.stream is not sys.stdin:
+        _inbox = _Inbox(sys.stdin)
+    return _inbox.read()
+
+
+def _detach_command_pipe() -> None:
+    """Keep the protocol pipe private: subprocesses get an empty stdin instead."""
+    try:
+        private = os.fdopen(os.dup(0), "r", encoding=sys.stdin.encoding, errors=sys.stdin.errors)
+        null = os.open(os.devnull, os.O_RDONLY)
+        os.dup2(null, 0)
+        os.close(null)
+    except (OSError, ValueError, AttributeError):
+        return
+    sys.stdin = private
+
+
+def _cancelled_event(identifier: str, execution_id: str) -> dict:
+    message = "Tarefa cancelada por você. Alterações já feitas continuam nos arquivos."
+    return {
+        "type": "task.failed", "schema_version": 1,
+        "event_id": f"{identifier}:{execution_id}:terminal",
+        "execution_id": execution_id, "task_id": identifier,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "payload": {"result_summary": message, "message": message, "recoverable": False, "cancelled": True},
+    }
+
+
+def _parse_message(stream) -> dict:
+    line = stream.readline(MAX_SEMANTIC_MESSAGE_BYTES + 1)
     if not line:
         raise EOFError("Studio disconnected while waiting for a command or approval.")
     encoded_size = len(line.encode("utf-8"))
     if encoded_size > MAX_SEMANTIC_MESSAGE_BYTES:
         while line and not line.endswith("\n"):
-            line = sys.stdin.readline(MAX_SEMANTIC_MESSAGE_BYTES + 1)
+            line = stream.readline(MAX_SEMANTIC_MESSAGE_BYTES + 1)
         raise StudioProtocolError("Command exceeds the bounded 6 MiB protocol limit.")
     try:
         message = json.loads(line)
@@ -671,6 +750,7 @@ def _skill_command(root: Path, message: dict, approved_skill_fingerprints: dict[
 
 def serve_studio(project_root: Path, make_agent) -> int:
     """Run the Studio protocol, reopening it in place when the workspace changes."""
+    _detach_command_pipe()
     result = run_stdio(project_root, make_agent())
     while isinstance(result, Path):
         result = run_stdio(result, make_agent())
@@ -1223,24 +1303,25 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
                     })
 
                 try:
-                    state = agent.run(
-                        root,
-                        text.strip(),
-                        event_callback=forward_chat_task_event,
-                        conversation_history=safe_history,
-                        active_editor_context=active_editor,
-                        approval_callback=lambda plan: _approval(identifier, execution_id, plan, kind="plan"),
-                        high_risk_approval_callback=lambda plan: _approval(identifier, execution_id, plan, kind="high_risk"),
-                        model_switch_approval_callback=lambda request: _approval(
-                            identifier, execution_id, request, kind="model_switch"
-                        ),
-                        skill_approval_callback=lambda skill_ids: _skill_approval_valid(
-                            root, approved_skill_fingerprints, list(skill_ids)
-                        ),
-                        specialist_approval_callback=lambda request: _approval(
-                            identifier, execution_id, request, kind="specialist_dispatch"
-                        ),
-                    )
+                    with cancellable():
+                        state = agent.run(
+                            root,
+                            text.strip(),
+                            event_callback=forward_chat_task_event,
+                            conversation_history=safe_history,
+                            active_editor_context=active_editor,
+                            approval_callback=lambda plan: _approval(identifier, execution_id, plan, kind="plan"),
+                            high_risk_approval_callback=lambda plan: _approval(identifier, execution_id, plan, kind="high_risk"),
+                            model_switch_approval_callback=lambda request: _approval(
+                                identifier, execution_id, request, kind="model_switch"
+                            ),
+                            skill_approval_callback=lambda skill_ids: _skill_approval_valid(
+                                root, approved_skill_fingerprints, list(skill_ids)
+                            ),
+                            specialist_approval_callback=lambda request: _approval(
+                                identifier, execution_id, request, kind="specialist_dispatch"
+                            ),
+                        )
                     recent_task_outcomes.append(_task_outcome_from_state(text.strip(), state))
                     del recent_task_outcomes[:-20]
                     summary = state.events[-1].message if state.events else f"Task ended with status {state.status.value}."
@@ -1259,6 +1340,8 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
                             "routed_from_chat": True,
                         },
                     })
+                except TaskCancelled:
+                    _write(_cancelled_event(identifier, execution_id))
                 except (BrokenPipeError, EOFError):
                     return 0
                 except Exception as exc:
@@ -1848,7 +1931,8 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
                 }
                 if payload.get("specialist_reassignment") is not None:
                     resume_kwargs["specialist_reassignment"] = payload["specialist_reassignment"]
-                state = agent.resume(root, persisted_state.task, **resume_kwargs)
+                with cancellable():
+                    state = agent.resume(root, persisted_state.task, **resume_kwargs)
                 summary = state.events[-1].message if state.events else f"Task ended with status {state.status.value}."
                 completed = state.status.value == "completed"
                 _write({
@@ -1865,6 +1949,8 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
                         "resumed": True,
                     },
                 })
+            except TaskCancelled:
+                _write(_cancelled_event(identifier, execution_id))
             except (BrokenPipeError, EOFError):
                 return 0
             except Exception as exc:
@@ -2052,24 +2138,25 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
             })
 
         try:
-            state = agent.run(
-                root,
-                instruction,
-                event_callback=forward_event,
-                conversation_history=conversation_history,
-                active_editor_context=active_editor,
-                approval_callback=lambda plan: _approval(identifier, execution_id, plan, kind="plan"),
-                high_risk_approval_callback=lambda plan: _approval(identifier, execution_id, plan, kind="high_risk"),
-                model_switch_approval_callback=lambda request: _approval(
-                    identifier, execution_id, request, kind="model_switch"
-                ),
-                skill_approval_callback=lambda skill_ids: _skill_approval_valid(
-                    root, approved_skill_fingerprints, list(skill_ids)
-                ),
-                specialist_approval_callback=lambda request: _approval(
-                    identifier, execution_id, request, kind="specialist_dispatch"
-                ),
-            )
+            with cancellable():
+                state = agent.run(
+                    root,
+                    instruction,
+                    event_callback=forward_event,
+                    conversation_history=conversation_history,
+                    active_editor_context=active_editor,
+                    approval_callback=lambda plan: _approval(identifier, execution_id, plan, kind="plan"),
+                    high_risk_approval_callback=lambda plan: _approval(identifier, execution_id, plan, kind="high_risk"),
+                    model_switch_approval_callback=lambda request: _approval(
+                        identifier, execution_id, request, kind="model_switch"
+                    ),
+                    skill_approval_callback=lambda skill_ids: _skill_approval_valid(
+                        root, approved_skill_fingerprints, list(skill_ids)
+                    ),
+                    specialist_approval_callback=lambda request: _approval(
+                        identifier, execution_id, request, kind="specialist_dispatch"
+                    ),
+                )
             recent_task_outcomes.append(_task_outcome_from_state(instruction, state))
             del recent_task_outcomes[:-20]
             reported = [event for event in state.events
@@ -2094,6 +2181,8 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
                     "recoverable": state.status.value in {"failed", "max_iterations"},
                 },
             })
+        except TaskCancelled:
+            _write(_cancelled_event(identifier, execution_id))
         except (BrokenPipeError, EOFError):
             return 0
         except Exception as exc:

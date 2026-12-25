@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from ..cancellation import raise_if_cancelled
 from ..tools import github
 from ..tools.git import GitResult
 from ..tools.mcp import call_app_tool, configured_apps, list_app_tools
@@ -831,6 +832,7 @@ class AgentExecutor:
             }
 
     def _execute_tool(self, root: Path, action, scope: tuple[str, ...] | None, state: TaskState | None = None, subtask_id: str | None = None) -> str:
+        raise_if_cancelled()
         args = action.arguments
         fs = ProjectFilesystem(root)
         mutating = action.tool in {"write_file", "create_directory", "append_file", "replace_in_file", "apply_patch", "run_command"}

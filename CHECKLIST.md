@@ -50,6 +50,7 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Basic dangerous-command protection
 - [x] Configurable allowlist
 - [ ] Process cancellation
+- [x] Cancel the running task from the Studio (stops model waiting and further tools; a command already running finishes on its own)
 - [ ] Resource limits
 - [ ] Interactive commands
 
