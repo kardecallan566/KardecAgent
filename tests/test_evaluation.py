@@ -1,7 +1,7 @@
 import pytest
 
 from kardecagent.config import Settings
-from kardecagent.evaluation import SCENARIOS, check_scenario, run_evaluation
+from kardecagent.evaluation import SCENARIOS, check_scenario, load_custom, run_evaluation
 from kardecagent.llm.client import LLMResponse
 
 
@@ -50,3 +50,12 @@ def test_badly_formatted_evidence_does_not_trap_a_finished_task(tmp_path):
     item = results["fake"][0]
     assert item["status"] == "completed"
     assert any(event.event_type == "completion_evidence_waived" for event in item["events"])
+
+
+def test_user_challenges_are_loaded_and_validated(tmp_path):
+    path = tmp_path / "d.json"
+    path.write_text('[{"name":"meu","prompt":"crie a.py","check":"import a"}]', encoding="utf-8")
+    assert load_custom(path)[0].name == "meu"
+    path.write_text('[{"name":"x","prompt":"p","check":"c","files":{"../fora":"1"}}]', encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_custom(path)

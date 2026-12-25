@@ -1,4 +1,6 @@
 use serde::Serialize;
+mod evaluation;
+
 use serde_json::Value;
 use std::{
     fs,
@@ -1586,8 +1588,13 @@ pub fn run() {
         .manage(RuntimeState::default())
         .manage(TerminalState::default())
         .plugin(tauri_plugin_dialog::init())
+        .manage(evaluation::EvaluationState::default())
         .invoke_handler(tauri::generate_handler![
             read_mcp_config,
+            evaluation::evaluation_info,
+            evaluation::start_evaluation,
+            evaluation::stop_evaluation,
+            evaluation::read_evaluation_report,
             github_token_saved,
             save_github_token,
             write_mcp_config,

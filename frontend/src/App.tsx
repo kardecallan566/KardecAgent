@@ -11,6 +11,7 @@ import {
   Zap, GitFork, Circle, AlertCircle, Settings, Wifi, RefreshCw, X, CheckCircle, Play, FilePlus2, FolderPlus, Terminal, Send, Square, IndentIncrease
 } from "lucide-react";
 import { Mentions, Suggestions, toRelative } from "./studio/mentions";
+import { EvaluationLauncher } from "./studio/evaluation";
 import { UndoPanel } from "./studio/undo";
 import { LiveChangeBar, firstChangedLine, type LiveChange } from "./studio/live";
 import { buildErrorReport, isErrorEvent, redact } from "./studio/report";
@@ -2824,6 +2825,7 @@ function App() {
           <button className={activeNav === "projects" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("projects")} title="Projetos"><FolderOpen /></button>
           <button className={activeNav === "agent" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("agent")} title="Agent"><Bot /></button>
           <button className={activeNav === "tasks" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("tasks")} title="Tarefas"><Workflow /></button>
+          <EvaluationLauncher config={{ pythonExecutable: settings.pythonPath.trim() || null, ollamaBaseUrl: settings.ollamaUrl, agentEnv: agentEnvironment(settings) }}/>
           <button className={activeNav === "approvals" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("approvals")} title="Aprovações"><ShieldCheck /></button>
           <button className={activeNav === "skills" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("skills")} title="Skills"><WandSparkles /></button>
           <div className="rail-section-divider" />

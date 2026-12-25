@@ -56,6 +56,9 @@ def build_parser():
     evaluate.add_argument("--timeout", type=int, default=600, help="Seconds per task.")
     evaluate.add_argument("--think", action="store_true", help="Keep the model's reasoning in the report (slower).")
     evaluate.add_argument("--output", default="relatorio-avaliacao.md")
+    evaluate.add_argument("--scenarios", help="JSON file with your own challenges.")
+    evaluate.add_argument("--list", action="store_true", help="Print installed models and tasks as JSON.")
+    evaluate.add_argument("--json", action="store_true", help="Progress as JSON lines (used by the Studio).")
     benchmark = subs.add_parser("benchmark", help="Benchmark local Ollama coding models.")
     benchmark.add_argument("--models", default=None, help="Comma-separated Ollama model names.")
     benchmark.add_argument("--timeout", type=float, default=180.0)
@@ -618,17 +621,8 @@ def main() -> int:
         root = resolve_project_root(args.project)
         return _tasks(root)
     if args.command == "evaluate":
-        from .evaluation import run_evaluation
-        if args.think:
-            os.environ["KARDECAGENT_THINK"] = "1"
-        output = Path(args.output).resolve()
-        run_evaluation(
-            args.model or [settings.llm_model],
-            lambda model: OllamaClient(settings.ollama_base_url, model, settings.llm_timeout_seconds),
-            settings, output, timeout=args.timeout,
-            only=set(args.only.split(",")) if args.only else None)
-        print(f"Relatório salvo em {output}")
-        return 0
+        from .evaluation import run_command
+        return run_command(args, settings)
     if args.command == "studio":
         from .studio_protocol import serve_studio
         root = resolve_project_root(args.project)

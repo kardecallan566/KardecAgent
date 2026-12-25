@@ -6,6 +6,7 @@ The result is judged by running the code, not by what the agent says.
 """
 from __future__ import annotations
 
+import json
 import os
 import platform
 import re
@@ -18,9 +19,12 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+import httpx
+
 from . import cancellation
 from .agent.loop import AgentLoop
 from .cancellation import TaskCancelled, cancellable
+from .llm import OllamaClient
 from .tools.terminal import command_environment
 
 
@@ -68,7 +72,55 @@ SCENARIOS = (
     Scenario("documentar", "crie o arquivo README.md explicando que este projeto é uma calculadora e como executar calc.py",
              "import pathlib\ns = pathlib.Path('README.md').read_text(encoding='utf-8').lower()\nassert 'calculadora' in s and 'calc.py' in s",
              {"calc.py": "print(1 + 1)\n"}),
+    Scenario("desafio-pilha", "crie pilha.py com a classe Pilha com os métodos empilhar, desempilhar (retorna None se vazia) e tamanho",
+             "from pilha import Pilha\np = Pilha()\nassert p.desempilhar() is None\np.empilhar(1); p.empilhar(2)\n"
+             "assert p.tamanho() == 2 and p.desempilhar() == 2 and p.tamanho() == 1"),
+    Scenario("desafio-csv", "crie relatorio.py com a função total(caminho) que soma a coluna valor de um CSV com cabeçalho nome,valor",
+             "import pathlib\nfrom relatorio import total\n"
+             "pathlib.Path('d.csv').write_text('nome,valor\\na,2.5\\nb,4\\n', encoding='utf-8')\nassert total('d.csv') == 6.5"),
+    Scenario("desafio-tres-arquivos", "em uma pequena loja: crie precos.py com a função preco(nome) (maca=3, uva=5), "
+             "carrinho.py com total(itens) que usa preco, e main.py que imprime total(['maca','uva'])",
+             "import subprocess, sys\nfrom carrinho import total\nassert total(['uva', 'uva']) == 10\n"
+             "assert '8' in subprocess.run([sys.executable, 'main.py'], capture_output=True, text=True, timeout=10).stdout"),
 )
+
+_LEVELS = {"criar-funcao": "fácil", "corrigir-logica": "fácil", "corrigir-sintaxe": "fácil", "documentar": "fácil",
+           "dois-arquivos": "difícil", "renomear": "difícil"}
+
+
+def describe(scenario: Scenario) -> dict:
+    level = "difícil" if scenario.name.startswith("desafio-") else _LEVELS.get(scenario.name, "médio")
+    return {"name": scenario.name, "prompt": scenario.prompt, "level": level}
+
+
+def load_custom(path: Path) -> list[Scenario]:
+    """Challenges written by the user: name, prompt, check (Python) and optional files."""
+    items = json.loads(path.read_text(encoding="utf-8"))
+    result = []
+    for item in items if isinstance(items, list) else []:
+        name, prompt, check = (str(item.get(key, "")).strip() for key in ("name", "prompt", "check"))
+        files = item.get("files") or {}
+        if not (name and prompt and check):
+            raise ValueError("Cada desafio precisa de nome, pedido e verificação.")
+        if any(Path(file).name != file or file.startswith(".") for file in files):
+            raise ValueError("Os arquivos iniciais devem ser nomes simples, sem pastas.")
+        result.append(Scenario(name, prompt, check, {str(k): str(v) for k, v in files.items()}))
+    return result
+
+
+def summarize(model: str, item: dict) -> dict:
+    """What the Studio shows for one finished task."""
+    errors = [f"[{e.event_type}] {e.message}" for e in item["events"] if _ERROR.search(e.event_type)]
+    errors += [turn["error"] for turn in item["turns"] if turn["error"]]
+    errors += [text for text in (item["problem"], "" if item["passed"] else item["check"]) if text]
+    return {
+        "type": "task_finished", "model": model, "task": item["name"], "passed": item["passed"],
+        "status": item["status"], "verdict": _verdict(item), "seconds": round(item["seconds"]),
+        "errors": [_redact(text) for text in errors[-8:]],
+        "activity": [_redact(f"{e.event_type}: {e.message}") for e in item["events"] if e.event_type not in _NOISE][-40:],
+        "answers": [_redact((t["thinking"][:800] + "\n\n" if t["thinking"] else "") + (t["answer"][:800] or t["error"]))
+                    for t in item["turns"][:8]],
+    }
 
 _NOISE = {"subtask_recursive_progress", "context_budget_measured", "subtask_progress"}
 _ERROR = re.compile(r"fail|error|reject|denied|blocked|violation|stall", re.IGNORECASE)
@@ -204,17 +256,77 @@ def render_report(results: dict[str, list[dict]]) -> str:
 
 
 def run_evaluation(models, client_factory, settings, output: Path, *, timeout: float = 600,
-                   only: set[str] | None = None, progress=print) -> dict:
-    chosen = [s for s in SCENARIOS if not only or s.name in only]
+                   only: set[str] | None = None, progress=print, extra: list[Scenario] = (),
+                   emit=None) -> dict:
+    chosen = [s for s in [*SCENARIOS, *extra] if not only or s.name in only]
     if not chosen:
         raise ValueError("Nenhuma tarefa com esse nome: " + ", ".join(s.name for s in SCENARIOS))
     results: dict[str, list[dict]] = {}
     for model in models:
         for scenario in chosen:
             progress(f"{model} · {scenario.name} ...")
+            if emit:
+                emit({"type": "task_started", "model": model, "task": scenario.name})
             item = run_scenario(scenario, client_factory(model), settings, timeout)
             results.setdefault(model, []).append(item)
             progress(f"  {_verdict(item)} ({item['seconds']:.0f} s)")
             # Saved after every task, so an interrupted run still leaves a report.
             output.write_text(render_report(results), encoding="utf-8")
+            if emit:
+                emit(summarize(model, item))
     return results
+
+
+def _installed_models(settings) -> list[str]:
+    try:
+        response = httpx.get(settings.ollama_base_url.rstrip("/") + "/api/tags", timeout=10)
+        response.raise_for_status()
+        return sorted(item["name"] for item in response.json().get("models", []))
+    except (httpx.HTTPError, ValueError, KeyError):
+        return []
+
+
+def _stop_when_parent_closes() -> None:
+    """The Studio stops a run by closing stdin; that also covers the app quitting."""
+    from .studio_protocol import _detach_command_pipe
+    _detach_command_pipe()
+    pipe = sys.stdin
+
+    def watch() -> None:
+        pipe.read()
+        os._exit(3)
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
+def run_command(args, settings) -> int:
+    if args.list:
+        print(json.dumps({"models": _installed_models(settings), "tasks": [describe(s) for s in SCENARIOS]}))
+        return 0
+
+    def emit(data: dict) -> None:
+        print(json.dumps(data), flush=True)
+
+    if args.think:
+        os.environ["KARDECAGENT_THINK"] = "1"
+    if args.json:
+        _stop_when_parent_closes()
+    output = Path(args.output).resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        run_evaluation(
+            args.model or [settings.llm_model],
+            lambda model: OllamaClient(settings.ollama_base_url, model, settings.llm_timeout_seconds),
+            settings, output, timeout=args.timeout,
+            only=set(args.only.split(",")) if args.only else None,
+            extra=load_custom(Path(args.scenarios)) if args.scenarios else [],
+            progress=(lambda text: None) if args.json else print,
+            emit=emit if args.json else None)
+    except (OSError, ValueError) as exc:
+        emit({"type": "error", "message": str(exc)}) if args.json else print(f"Erro: {exc}")
+        return 2
+    if args.json:
+        emit({"type": "finished", "report": str(output)})
+    else:
+        print(f"Relatório salvo em {output}")
+    return 0
