@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import cancellation, checkpoints
+from . import cancellation, checkpoints, insights
 from .cancellation import TaskCancelled, cancellable
 from .agent.loop import AgentLoop
 from .agent.cognitive.intent_router import classify_intent, conversational_reply
@@ -1138,6 +1138,11 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
                 _write({"type": "apps.page.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": True, **result}})
             except Exception as exc:
                 _write({"type": "apps.page.response", "schema_version": 1, "command_id": command_identifier, "payload": {"available": False, "message": str(exc)[:1000]}})
+            continue
+
+        if message.get("schema_version") == 1 and str(message.get("type", "")).startswith("insights."):
+            _write({"type": "insights.response", "schema_version": 1, "command_id": message.get("command_id"),
+                    "payload": insights.handle(root, message["type"], message.get("payload") or {})})
             continue
 
         if message.get("schema_version") == 1 and message.get("type") in {"checkpoint.list", "checkpoint.restore"}:

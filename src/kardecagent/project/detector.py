@@ -61,6 +61,22 @@ def detect_project(root: Path) -> ProjectProfile:
         if (root / "ruff.toml").exists() or (root / "ruff").exists():
             commands["lint"] = "ruff check ."
 
+    elif "go.mod" in names:
+        language, kind, manager = "go", "go", "go"
+        commands = {"test": "go test ./...", "build": "go build ./..."}
+
+    elif "Cargo.toml" in names:
+        language, kind, manager = "rust", "rust", "cargo"
+        commands = {"test": "cargo test", "build": "cargo build"}
+
+    elif "pom.xml" in names:
+        language, kind, manager = "java", "java", "maven"
+        commands = {"test": "mvn -q test", "build": "mvn -q compile"}
+
+    elif any(name.endswith((".csproj", ".sln")) for name in names):
+        language, kind, manager = "csharp", "dotnet", "dotnet"
+        commands = {"test": "dotnet test", "build": "dotnet build"}
+
     else:
         files = list(iter_project_files(root))
         if any(p.suffix.lower() == ".html" for p in files):

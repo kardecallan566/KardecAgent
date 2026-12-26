@@ -1780,3 +1780,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .studio-eval section>details{margin:6px 0;border:1px solid #2c2f38;border-left:3px solid #e08b95;border-radius:6px;padding:6px 8px}
 .studio-eval section>details.ok{border-left-color:#6fcf97}
 .studio-eval pre{max-height:200px;overflow:auto;white-space:pre-wrap;background:#111318;padding:8px;border-radius:5px;font-size:11px}
+.studio-dash{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px;overflow:auto;padding:12px}
+.studio-dash section{border:1px solid #2c2f38!important;border-radius:8px}
+.studio-bar{display:grid;grid-template-columns:90px 1fr auto;gap:8px;align-items:center;margin:5px 0}
+.studio-bar i{display:block;height:8px;border-radius:4px;background:#9b85f5}
+.studio-bar small{color:#858d9c}
+.studio-grid{overflow:auto;max-height:420px}

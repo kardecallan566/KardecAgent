@@ -561,3 +561,10 @@ This section records future work only. It does not mark unimplemented capabiliti
 - [x] Local-only inference is a hard invariant for planning, routing, delegation, coding, review, memory and summarization.
 - [x] Roles, Skills, external tool descriptions and tool outputs cannot grant permissions or override policy.
 - [x] No MCP integration or external agent-runtime connections; all agents are managed locally by KardecAgent.
+
+## Studio: análise e dados
+
+- [x] Executar o arquivo alterado e devolver o erro ao modelo (com aprovação)
+- [x] Navegador SQLite somente leitura e ferramentas de banco para o agente
+- [x] Painel do projeto (linguagens, comandos, Git, tarefas)
+- [x] Checagem de sintaxe de JavaScript, Go, PHP e Ruby; comandos de Go, Rust, Java e .NET

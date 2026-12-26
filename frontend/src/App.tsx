@@ -11,6 +11,7 @@ import {
   Zap, GitFork, Circle, AlertCircle, Settings, Wifi, RefreshCw, X, CheckCircle, Play, FilePlus2, FolderPlus, Terminal, Send, Square, IndentIncrease
 } from "lucide-react";
 import { Mentions, Suggestions, toRelative } from "./studio/mentions";
+import { DashboardLauncher, DatabaseLauncher } from "./studio/insights";
 import { EvaluationLauncher } from "./studio/evaluation";
 import { UndoPanel } from "./studio/undo";
 import { LiveChangeBar, firstChangedLine, type LiveChange } from "./studio/live";
@@ -44,7 +45,7 @@ type StudioSettings = {
   shell: "powershell" | "cmd"; terminalFontSize: number;
   uiTheme: "dark" | "midnight" | "light"; uiFontFamily: string; uiFontSize: number; accentColor: "violet" | "cyan" | "blue" | "green";
   confirmBeforeTaskRemoval: boolean; showWorkspaceOverview: boolean;
-  contextWindow: number; maxIterations: number; requireTests: "plan" | "strict" | "0"; strictSteps: boolean; autoBuiltinSkills: boolean; autoSave: boolean;
+  contextWindow: number; maxIterations: number; requireTests: "plan" | "strict" | "0"; strictSteps: boolean; autoBuiltinSkills: boolean; autoSave: boolean; smokeRun: boolean;
 };
 type SettingsSection = "agent" | "core" | "intelligence" | "apps" | "editor" | "appearance" | "terminal" | "memory" | "diagnostics" | "workspace";
 type AppSearchResult = { title: string; url: string; snippet: string };
@@ -373,7 +374,7 @@ const DEFAULT_SETTINGS: StudioSettings = {
   editorFontSize: 13, editorFontFamily: "Shantell Sans", lineHeight: 1.6, tabSize: 2, wordWrap: false, showLineNumbers: true,
   shell: "powershell", terminalFontSize: 12,
   uiTheme: "dark", uiFontFamily: "Shantell Sans", uiFontSize: 13, accentColor: "violet", confirmBeforeTaskRemoval: true, showWorkspaceOverview: true,
-  contextWindow: 16384, maxIterations: 20, requireTests: "plan", strictSteps: false, autoBuiltinSkills: true, autoSave: false
+  contextWindow: 16384, maxIterations: 20, requireTests: "plan", strictSteps: false, autoBuiltinSkills: true, autoSave: false, smokeRun: true
 };
 function agentEnvironment(settings: StudioSettings): Record<string, string> {
   return {
@@ -382,6 +383,7 @@ function agentEnvironment(settings: StudioSettings): Record<string, string> {
     KARDECAGENT_REQUIRE_TESTS: settings.requireTests,
     KARDECAGENT_STRICT_STEPS: settings.strictSteps ? "1" : "0",
     KARDECAGENT_AUTO_BUILTIN_SKILLS: settings.autoBuiltinSkills ? "1" : "0",
+    KARDECAGENT_SMOKE_RUN: settings.smokeRun ? "1" : "0",
   };
 }
 type ProjectEntry = { name: string; path: string; is_dir: boolean };
@@ -2825,6 +2827,8 @@ function App() {
           <button className={activeNav === "projects" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("projects")} title="Projetos"><FolderOpen /></button>
           <button className={activeNav === "agent" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("agent")} title="Agent"><Bot /></button>
           <button className={activeNav === "tasks" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("tasks")} title="Tarefas"><Workflow /></button>
+          <DashboardLauncher online={runtimeStatus === "online"} tasks={runtimeTasks}/>
+          <DatabaseLauncher online={runtimeStatus === "online"} onAsk={text => { setInstructionDraft(text); setActiveNav("agent"); setAgentPaneCollapsed(false); }}/>
           <EvaluationLauncher config={{ pythonExecutable: settings.pythonPath.trim() || null, ollamaBaseUrl: settings.ollamaUrl, agentEnv: agentEnvironment(settings) }}/>
           <button className={activeNav === "approvals" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("approvals")} title="Aprovações"><ShieldCheck /></button>
           <button className={activeNav === "skills" ? "rail-button selected" : "rail-button"} onClick={() => setActiveNav("skills")} title="Skills"><WandSparkles /></button>
@@ -3488,6 +3492,7 @@ function App() {
                   </label>
                   <label className="settings-toggle"><input type="checkbox" checked={settings.strictSteps} onChange={event => setSettings(current => ({ ...current, strictSteps: event.target.checked }))}/> Seguir os passos do plano de forma rígida</label>
                   <label className="settings-toggle"><input type="checkbox" checked={settings.autoBuiltinSkills} onChange={event => setSettings(current => ({ ...current, autoBuiltinSkills: event.target.checked }))}/> Usar Skills nativas automaticamente</label>
+                  <label className="settings-toggle"><input type="checkbox" checked={settings.smokeRun} onChange={event => setSettings(current => ({ ...current, smokeRun: event.target.checked }))}/> Sem testes no projeto, executar o arquivo alterado para achar erros (pede aprovação)</label>
                 </div>
               </>}
               {settingsSection === "apps" && <McpEditor/>}

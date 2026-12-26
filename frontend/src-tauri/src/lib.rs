@@ -972,7 +972,8 @@ fn test_ollama_connection(
     })
 }
 
-const AGENT_ENV_ALLOWED: [&str; 5] = [
+const AGENT_ENV_ALLOWED: [&str; 6] = [
+    "KARDECAGENT_SMOKE_RUN",
     "KARDECAGENT_SMALL_CTX",
     "KARDECAGENT_MAX_ITERATIONS",
     "KARDECAGENT_REQUIRE_TESTS",

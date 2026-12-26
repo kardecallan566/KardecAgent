@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from .. import insights
+from . import smoke
 from .task_context import project_conventions
 from .. import checkpoints
 from ..cancellation import raise_if_cancelled
@@ -73,6 +75,8 @@ _WEB_REQUEST = re.compile(
     r"\b(pesquis\w*|busqu\w*|buscar|internet|web|online|documenta[cç][aã]o|docs?|search|research|latest|vers[aã]o mais recente)\b",
     re.IGNORECASE,
 )
+DB_TOOLS = frozenset({"db_schema", "db_query"})
+_DB_REQUEST = re.compile(r"\b(banco|database|sql\w*|tabelas?|consulta\w*|query)\b", re.IGNORECASE)
 WEB_TOOLS = frozenset({"search_web", "fetch_web_page", "search_github_repositories"})
 GIT_READ_TOOLS = frozenset({"github_status", "git_status", "git_diff", "git_log", "git_branches", "git_remotes", "git_pr_status"})
 
@@ -82,6 +86,8 @@ def small_model_tools(request: str) -> frozenset[str]:
     names = SMALL_MODEL_TOOLS
     if _GIT_REQUEST.search(request):
         names = names | GIT_READ_TOOLS | GIT_MUTATING_TOOLS
+    if _DB_REQUEST.search(request):
+        names = names | DB_TOOLS
     if _WEB_REQUEST.search(request):
         names = names | WEB_TOOLS
     return names
@@ -1032,6 +1038,12 @@ class AgentExecutor:
             return json.dumps(list_app_tools(args.get("app")), ensure_ascii=False)
         if action.tool == "app_call":
             return json.dumps(call_app_tool(args["app"], args["tool"], args.get("arguments")), ensure_ascii=False)
+        if action.tool == "db_schema":
+            if not args.get("path"):
+                return json.dumps({"databases": insights.list_databases(root)})
+            return json.dumps(insights.schema(root, args["path"]), ensure_ascii=False)[:6000]
+        if action.tool == "db_query":
+            return json.dumps(insights.query(root, args["path"], args["sql"]), ensure_ascii=False, default=str)[:6000]
         if action.tool == "github_status":
             return json.dumps(github.status())
         if action.tool == "github_create_repo":
@@ -2020,6 +2032,22 @@ class AgentExecutor:
                     root, security_required=security_required,
                     changed_paths=changed_paths,
                 )
+                # Without a test command, running the script is the only proof it works.
+                targets = (smoke.smoke_targets(root, changed_paths)
+                           if verification["verified"] and smoke.enabled() and high_risk_approval_callback
+                           and not profile.commands.get("test") else [])
+                if targets and high_risk_approval_callback(ExecutionPlan(
+                        summary="Autorização: executar para testar · " + ", ".join(targets),
+                        steps=["Executar o arquivo alterado uma vez, com entrada simulada."],
+                        validation=["Ler o erro, se houver."],
+                        risks=["O código gerado pelo modelo será executado neste computador."],
+                        completion_criteria=["O programa roda sem erro."],
+                        security_level="high_risk",
+                        security_requirements=["Aprovação explícita para executar o código."])):
+                    for check in filter(None, (smoke.run_script(root, name) for name in targets)):
+                        verification["checks"].append(check)
+                        if not check["passed"]:
+                            verification["verified"] = verification["summary"]["verified"] = False
                 verification["quality_intelligence"] = assess_validation_quality(
                     state.events, verification
                 )

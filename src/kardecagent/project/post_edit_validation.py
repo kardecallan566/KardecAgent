@@ -3,6 +3,9 @@ from __future__ import annotations
 import ast
 import json
 import tomllib
+import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +34,19 @@ def _safe_changed_file(root: Path, relative: str) -> Path:
     if not resolved.is_file():
         raise ValueError("changed path is not a regular file")
     return resolved
+
+
+def _external_checker(suffix: str, target: Path) -> list[str] | None:
+    """A parse-only command from an installed toolchain; none of these runs the code."""
+    tool, args = {".js": ("node", ["--check"]), ".mjs": ("node", ["--check"]), ".cjs": ("node", ["--check"]),
+                  ".go": ("gofmt", ["-e", "-l"]), ".php": ("php", ["-l"]), ".rb": ("ruby", ["-c"])}.get(suffix, (None, []))
+    program = shutil.which(tool) if tool else None
+    if not program:
+        return None
+    # `node --check` cannot know whether a plain .js file is an ES module.
+    if suffix == ".js" and re.search(r"^\s*(import|export)\b|<[A-Za-z]", target.read_text(encoding="utf-8", errors="replace"), re.M):
+        return None
+    return [program, *args, str(target)]
 
 
 def validate_changed_files(root: Path, paths: list[str]) -> dict[str, Any]:
@@ -73,6 +89,14 @@ def validate_changed_files(root: Path, paths: list[str]) -> dict[str, Any]:
                 tomllib.loads(raw.decode("utf-8"))
                 results.append({"path": key, "language": "toml", "status": "passed",
                                 "check": "toml_parse", "message": "TOML is valid."})
+            elif _external_checker(suffix, target):
+                done = subprocess.run(
+                    _external_checker(suffix, target), capture_output=True, text=True, timeout=20,
+                    encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
+                if done.returncode != 0:
+                    raise SyntaxError((done.stderr or done.stdout).strip()[:600])
+                results.append({"path": key, "language": suffix.lstrip("."), "status": "passed",
+                                "check": "syntax"})
             elif suffix in {".md", ".markdown", ".txt", ".css", ".js", ".jsx", ".ts", ".tsx",
                             ".rs", ".go", ".java", ".html", ".yaml", ".yml", ".sql"}:
                 results.append({"path": key, "language": suffix.lstrip("."), "status": "skipped",

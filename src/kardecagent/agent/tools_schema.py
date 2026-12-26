@@ -46,6 +46,8 @@ TOOL_SCHEMAS = {
     "git_create_pr": {"required": ["title"], "types": {"title": str}, "optional": {"body": str, "base": str, "draft": bool}},
     "app_list": {"required": [], "types": {}, "optional": {"app": str}},
     "app_call": {"required": ["app", "tool"], "types": {"app": str, "tool": str}, "optional": {"arguments": dict}},
+    "db_schema": {"required": [], "types": {}, "optional": {"path": str}},
+    "db_query": {"required": ["path", "sql"], "types": {"path": str, "sql": str}, "optional": {}},
     "github_status": {"required": [], "types": {}, "optional": {}},
     "github_create_repo": {"required": ["name"], "types": {"name": str}, "optional": {"description": str, "private": bool}},
     "github_comment": {"required": ["number", "body"], "types": {"number": int, "body": str}, "optional": {}},
