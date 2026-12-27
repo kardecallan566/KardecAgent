@@ -1,0 +1,16 @@
+{
+  "id": "refactoring",
+  "name": "Refatoração",
+  "description": "Melhorar a estrutura sem mudar o comportamento.",
+  "version": "1.0.0",
+  "tags": [
+    "refatorar",
+    "refactor",
+    "limpar",
+    "organizar",
+    "duplicado"
+  ],
+  "dependencies": [
+    "testing-debugging"
+  ]
+}

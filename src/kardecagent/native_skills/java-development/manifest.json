@@ -1,0 +1,14 @@
+{
+  "id": "java-development",
+  "name": "Java",
+  "description": "Classes, coleções e build com Maven ou Gradle.",
+  "version": "1.0.0",
+  "tags": [
+    "java",
+    "maven",
+    "gradle",
+    "classe",
+    "spring-core"
+  ],
+  "dependencies": []
+}

@@ -1,0 +1,14 @@
+{
+  "id": "javascript-engineering",
+  "name": "JavaScript moderno",
+  "description": "Código JavaScript com módulos, async/await e erros tratados.",
+  "version": "1.0.0",
+  "tags": [
+    "javascript",
+    "js",
+    "node",
+    "ecmascript",
+    "async"
+  ],
+  "dependencies": []
+}

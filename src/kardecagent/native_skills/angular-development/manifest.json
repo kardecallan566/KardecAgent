@@ -1,0 +1,15 @@
+{
+  "id": "angular-development",
+  "name": "Angular",
+  "description": "Componentes, serviços e injeção de dependência.",
+  "version": "1.0.0",
+  "tags": [
+    "angular",
+    "rxjs",
+    "service",
+    "componente"
+  ],
+  "dependencies": [
+    "typescript-engineering"
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "id": "kubernetes-deploy",
+  "name": "Kubernetes",
+  "description": "Manifestos com saúde e limites.",
+  "version": "1.0.0",
+  "tags": [
+    "kubernetes",
+    "k8s",
+    "deployment",
+    "pod",
+    "helm"
+  ],
+  "dependencies": [
+    "docker-containers"
+  ]
+}

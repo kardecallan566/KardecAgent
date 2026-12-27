@@ -1,0 +1,15 @@
+{
+  "id": "caching-strategy",
+  "name": "Cache",
+  "description": "Quando guardar resultados e como invalidar.",
+  "version": "1.0.0",
+  "tags": [
+    "cache",
+    "invalidacao",
+    "memoizacao",
+    "ttl"
+  ],
+  "dependencies": [
+    "performance-profiling"
+  ]
+}

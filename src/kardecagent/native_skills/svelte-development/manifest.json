@@ -1,0 +1,14 @@
+{
+  "id": "svelte-development",
+  "name": "Svelte",
+  "description": "Componentes e reatividade no Svelte.",
+  "version": "1.0.0",
+  "tags": [
+    "svelte",
+    "sveltekit",
+    "stores"
+  ],
+  "dependencies": [
+    "frontend-engineering"
+  ]
+}

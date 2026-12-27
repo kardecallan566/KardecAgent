@@ -1,0 +1,16 @@
+{
+  "id": "e2e-testing",
+  "name": "Testes de ponta a ponta",
+  "description": "Fluxos reais no navegador.",
+  "version": "1.0.0",
+  "tags": [
+    "e2e",
+    "playwright",
+    "cypress",
+    "selenium",
+    "navegador"
+  ],
+  "dependencies": [
+    "testing-debugging"
+  ]
+}

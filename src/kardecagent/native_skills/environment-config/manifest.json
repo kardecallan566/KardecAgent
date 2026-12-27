@@ -1,0 +1,15 @@
+{
+  "id": "environment-config",
+  "name": "Configuração e variáveis de ambiente",
+  "description": "Separar configuração do código e proteger segredos.",
+  "version": "1.0.0",
+  "tags": [
+    "configuracao",
+    "env",
+    "variaveis",
+    "ambiente",
+    "dotenv",
+    "settings"
+  ],
+  "dependencies": []
+}

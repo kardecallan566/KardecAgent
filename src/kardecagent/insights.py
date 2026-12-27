@@ -8,7 +8,10 @@ from pathlib import Path
 from . import checkpoints
 from .project.context import iter_project_files
 from .project.detector import detect_project
+from .tools import github
 from .tools.git import git_is_repo, git_log, git_status
+from .tools.mcp import AppError, list_app_tools
+from .tools.web_search import find_obscura
 
 _DB_SUFFIXES = {".db", ".sqlite", ".sqlite3"}
 _SKIP = {".git", "node_modules", ".venv", "venv", "target", "dist", "build", ".kardecagent", "__pycache__"}
@@ -117,11 +120,18 @@ def handle(root: Path, command: str, payload: dict) -> dict:
     try:
         if command == "insights.dashboard":
             return {"kind": "dashboard", "data": dashboard(root)}
+        if command == "insights.github":
+            return {"kind": "github", "data": github.status()}
+        if command == "insights.app.test":
+            return {"kind": "app", "data": list_app_tools(str(payload.get("app", "")), timeout=90)}
+        if command == "insights.obscura":
+            return {"kind": "obscura", "data": find_obscura() or ""}
         if command == "insights.db.list":
             return {"kind": "databases", "data": list_databases(root)}
         name = str(payload.get("path", ""))
         if command == "insights.db.schema":
             return {"kind": "schema", "data": schema(root, name)}
         return {"kind": "rows", "data": query(root, name, str(payload.get("sql", ""))[:5000])}
-    except (OSError, DatabaseError, sqlite3.Error, checkpoints.CheckpointError) as exc:
+    except (OSError, DatabaseError, sqlite3.Error, checkpoints.CheckpointError,
+            github.GitHubError, AppError) as exc:
         return {"kind": "error", "data": str(exc)[:500]}

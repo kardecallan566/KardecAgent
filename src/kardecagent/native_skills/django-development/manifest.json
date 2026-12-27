@@ -1,0 +1,16 @@
+{
+  "id": "django-development",
+  "name": "Django",
+  "description": "Modelos, views, migrações e admin.",
+  "version": "1.0.0",
+  "tags": [
+    "django",
+    "orm",
+    "migrations",
+    "migracao",
+    "admin"
+  ],
+  "dependencies": [
+    "python-engineering"
+  ]
+}

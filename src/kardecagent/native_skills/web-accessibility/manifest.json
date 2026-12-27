@@ -1,0 +1,17 @@
+{
+  "id": "web-accessibility",
+  "name": "Acessibilidade web",
+  "description": "Interfaces usáveis por teclado e leitor de tela.",
+  "version": "1.0.0",
+  "tags": [
+    "acessibilidade",
+    "accessibility",
+    "a11y",
+    "aria",
+    "wcag",
+    "contraste"
+  ],
+  "dependencies": [
+    "html-semantics"
+  ]
+}

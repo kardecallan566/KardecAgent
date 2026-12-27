@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { Database, LayoutDashboard } from "lucide-react";
 
 /** Envia um pedido de leitura ao núcleo e entrega a resposta pelo tipo. */
-function useCore(onReply: (kind: string, data: any) => void) {
+export function useCore(onReply: (kind: string, data: any) => void) {
   const handler = useRef(onReply);
   handler.current = onReply;
   const mine = useRef(new Set<string>());

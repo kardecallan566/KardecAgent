@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Callable
 
 from .skills import SkillCatalog, SkillError
 
+_STOPWORDS = frozenset(
+    "que com para por uma uns umas dos das nos nas sem sobre como funciona este esta esse essa isso aqui "
+    "ele ela meu minha seu sua mais mas nao the and for with this that from into your use".split())
 _TOKEN = re.compile(r"[a-z0-9_+-]{3,}", re.IGNORECASE)
 
 
@@ -38,7 +42,8 @@ class SkillOrchestrator:
 
     @staticmethod
     def _tokens(value: str) -> set[str]:
-        return {item.casefold() for item in _TOKEN.findall(value)}
+        plain = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode()
+        return {item.casefold() for item in _TOKEN.findall(plain)} - _STOPWORDS
 
     def select(self, task: str) -> SkillPreparation:
         if not isinstance(task, str) or not task.strip():
@@ -57,7 +62,8 @@ class SkillOrchestrator:
             # similarly scored generic bundled guide.
             if item.source == "project":
                 raw += 1.5
-            if raw:
+            # A word that only appears in a description is not evidence enough.
+            if (tags or names) and raw:
                 scored.append((item.id, raw / max(1, 3 * len(tokens))))
         scored.sort(key=lambda pair: (-pair[1], pair[0]))
         chosen = [skill_id for skill_id, _ in scored[:self.max_skills]]

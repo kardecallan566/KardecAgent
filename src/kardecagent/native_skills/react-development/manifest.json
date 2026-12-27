@@ -1,0 +1,16 @@
+{
+  "id": "react-development",
+  "name": "Componentes React",
+  "description": "Componentes funcionais, estado e efeitos corretos.",
+  "version": "1.0.0",
+  "tags": [
+    "react",
+    "jsx",
+    "componente",
+    "component",
+    "hooks"
+  ],
+  "dependencies": [
+    "frontend-engineering"
+  ]
+}

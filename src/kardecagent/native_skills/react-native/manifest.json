@@ -1,0 +1,16 @@
+{
+  "id": "react-native",
+  "name": "React Native e Expo",
+  "description": "Aplicativos móveis com React.",
+  "version": "1.0.0",
+  "tags": [
+    "react-native",
+    "expo",
+    "mobile",
+    "celular",
+    "app"
+  ],
+  "dependencies": [
+    "react-development"
+  ]
+}

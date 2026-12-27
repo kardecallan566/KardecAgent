@@ -1,0 +1,14 @@
+{
+  "id": "kotlin-android",
+  "name": "Android com Kotlin",
+  "description": "Telas e ciclo de vida no Android.",
+  "version": "1.0.0",
+  "tags": [
+    "android",
+    "kotlin",
+    "compose",
+    "activity",
+    "apk"
+  ],
+  "dependencies": []
+}

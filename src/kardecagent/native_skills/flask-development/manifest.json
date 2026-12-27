@@ -1,0 +1,15 @@
+{
+  "id": "flask-development",
+  "name": "Flask",
+  "description": "Aplicações Flask com blueprints.",
+  "version": "1.0.0",
+  "tags": [
+    "flask",
+    "blueprint",
+    "jinja",
+    "wsgi"
+  ],
+  "dependencies": [
+    "python-engineering"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "id": "php-development",
+  "name": "PHP",
+  "description": "Aplicações PHP e Laravel.",
+  "version": "1.0.0",
+  "tags": [
+    "php",
+    "laravel",
+    "composer",
+    "eloquent"
+  ],
+  "dependencies": []
+}

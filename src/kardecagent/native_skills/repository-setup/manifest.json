@@ -1,0 +1,17 @@
+{
+  "id": "repository-setup",
+  "name": "Criação de repositório",
+  "description": "README, .gitignore e licença.",
+  "version": "1.0.0",
+  "tags": [
+    "repositorio",
+    "repository",
+    "readme",
+    "gitignore",
+    "licenca",
+    "publicar"
+  ],
+  "dependencies": [
+    "git-workflow"
+  ]
+}

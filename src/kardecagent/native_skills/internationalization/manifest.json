@@ -1,0 +1,14 @@
+{
+  "id": "internationalization",
+  "name": "Internacionalização",
+  "description": "Textos e formatos por idioma.",
+  "version": "1.0.0",
+  "tags": [
+    "i18n",
+    "traducao",
+    "idioma",
+    "locale",
+    "internacionalizacao"
+  ],
+  "dependencies": []
+}

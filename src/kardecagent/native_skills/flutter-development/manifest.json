@@ -1,0 +1,13 @@
+{
+  "id": "flutter-development",
+  "name": "Flutter",
+  "description": "Aplicativos com Dart e widgets.",
+  "version": "1.0.0",
+  "tags": [
+    "flutter",
+    "dart",
+    "widget",
+    "mobile"
+  ],
+  "dependencies": []
+}

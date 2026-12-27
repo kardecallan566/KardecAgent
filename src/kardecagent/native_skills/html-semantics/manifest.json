@@ -1,0 +1,14 @@
+{
+  "id": "html-semantics",
+  "name": "HTML semântico",
+  "description": "Estrutura de páginas com elementos corretos.",
+  "version": "1.0.0",
+  "tags": [
+    "html",
+    "semantica",
+    "pagina",
+    "page",
+    "marcacao"
+  ],
+  "dependencies": []
+}

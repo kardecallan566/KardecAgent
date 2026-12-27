@@ -1,0 +1,14 @@
+{
+  "id": "etl-pipelines",
+  "name": "Pipelines de dados",
+  "description": "Extração, transformação e carga repetíveis.",
+  "version": "1.0.0",
+  "tags": [
+    "etl",
+    "pipeline",
+    "carga",
+    "ingestao",
+    "transformacao"
+  ],
+  "dependencies": []
+}

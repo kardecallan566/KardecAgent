@@ -1,0 +1,16 @@
+{
+  "id": "docker-containers",
+  "name": "Docker",
+  "description": "Imagens pequenas e reproduzíveis.",
+  "version": "1.0.0",
+  "tags": [
+    "docker",
+    "dockerfile",
+    "container",
+    "compose",
+    "imagem"
+  ],
+  "dependencies": [
+    "devops-ci-engineering"
+  ]
+}

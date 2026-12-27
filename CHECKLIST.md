@@ -568,3 +568,5 @@ This section records future work only. It does not mark unimplemented capabiliti
 - [x] Navegador SQLite somente leitura e ferramentas de banco para o agente
 - [x] Painel do projeto (linguagens, comandos, Git, tarefas)
 - [x] Checagem de sintaxe de JavaScript, Go, PHP e Ruby; comandos de Go, Rust, Java e .NET
+- [x] 60 novas skills nativas e seleção que envia só as relevantes
+- [x] Catálogo de aplicativos MCP com conexão persistente e teste de conexão (GitHub, Obscura, apps)

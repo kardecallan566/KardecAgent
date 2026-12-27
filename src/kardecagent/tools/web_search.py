@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryFile
@@ -63,7 +65,7 @@ def fetch_page_with_obscura(url: str, *, executable: str | None = None, timeout:
     if not isinstance(url, str) or len(url) > 2048:
         raise ValueError("URL inválida ou muito longa.")
     _validate_url(url, allow_domains=allow_domains, deny_domains=deny_domains)
-    binary = executable or shutil.which("obscura")
+    binary = executable or find_obscura()
     if not binary:
         raise FileNotFoundError("Obscura não está instalado ou não foi encontrado no PATH.")
     if not 1 <= timeout <= 30:
@@ -84,5 +86,15 @@ def fetch_page_with_obscura(url: str, *, executable: str | None = None, timeout:
     return {"url": url, "markdown": output, "truncated": str(output_size > MAX_PAGE_BYTES).lower()}
 
 
+def find_obscura() -> str | None:
+    """KARDECAGENT_OBSCURA_PATH, then ~/.kardecagent/bin, then PATH."""
+    configured = os.getenv("KARDECAGENT_OBSCURA_PATH", "").strip()
+    local = Path.home() / ".kardecagent" / "bin" / ("obscura.exe" if os.name == "nt" else "obscura")
+    for candidate in (configured, str(local)):
+        if candidate and Path(candidate).is_file():
+            return candidate
+    return shutil.which("obscura")
+
+
 def obscura_available() -> bool:
-    return shutil.which("obscura") is not None
+    return find_obscura() is not None

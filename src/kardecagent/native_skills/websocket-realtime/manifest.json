@@ -1,0 +1,14 @@
+{
+  "id": "websocket-realtime",
+  "name": "Tempo real",
+  "description": "WebSocket e eventos com reconexão.",
+  "version": "1.0.0",
+  "tags": [
+    "websocket",
+    "tempo-real",
+    "realtime",
+    "sse",
+    "socket"
+  ],
+  "dependencies": []
+}

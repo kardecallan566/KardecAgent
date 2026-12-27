@@ -1,4 +1,8 @@
+import sys
+
 import pytest
+
+from kardecagent import evaluation
 
 from kardecagent.config import Settings
 from kardecagent.evaluation import SCENARIOS, check_scenario, load_custom, run_evaluation
@@ -59,3 +63,9 @@ def test_user_challenges_are_loaded_and_validated(tmp_path):
     path.write_text('[{"name":"x","prompt":"p","check":"c","files":{"../fora":"1"}}]', encoding="utf-8")
     with pytest.raises(ValueError):
         load_custom(path)
+
+
+def test_bundled_core_does_not_run_checks_with_itself(monkeypatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(evaluation.shutil, "which", lambda name: "/usr/bin/python3" if name == "python" else None)
+    assert evaluation.python_interpreter() == "/usr/bin/python3"

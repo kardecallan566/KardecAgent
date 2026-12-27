@@ -1,0 +1,15 @@
+{
+  "id": "fastapi-development",
+  "name": "FastAPI",
+  "description": "APIs Python com Pydantic.",
+  "version": "1.0.0",
+  "tags": [
+    "fastapi",
+    "pydantic",
+    "uvicorn",
+    "endpoint"
+  ],
+  "dependencies": [
+    "backend-api-engineering"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "id": "node-backend",
+  "name": "Backend Node.js",
+  "description": "Servidores Express, Fastify e afins.",
+  "version": "1.0.0",
+  "tags": [
+    "express",
+    "fastify",
+    "node",
+    "servidor",
+    "server",
+    "middleware"
+  ],
+  "dependencies": [
+    "backend-api-engineering"
+  ]
+}

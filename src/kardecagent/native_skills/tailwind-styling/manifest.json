@@ -1,0 +1,14 @@
+{
+  "id": "tailwind-styling",
+  "name": "Tailwind CSS",
+  "description": "Classes utilitárias consistentes.",
+  "version": "1.0.0",
+  "tags": [
+    "tailwind",
+    "utilitarias",
+    "classes"
+  ],
+  "dependencies": [
+    "css-layout"
+  ]
+}

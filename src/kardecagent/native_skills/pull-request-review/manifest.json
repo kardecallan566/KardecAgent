@@ -1,0 +1,15 @@
+{
+  "id": "pull-request-review",
+  "name": "Revisão de Pull Request",
+  "description": "Revisão focada em riscos.",
+  "version": "1.0.0",
+  "tags": [
+    "revisao",
+    "review",
+    "pr",
+    "pull-request"
+  ],
+  "dependencies": [
+    "git-workflow"
+  ]
+}

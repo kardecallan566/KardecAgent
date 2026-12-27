@@ -1,0 +1,14 @@
+{
+  "id": "swift-ios",
+  "name": "iOS com Swift",
+  "description": "SwiftUI e concorrência.",
+  "version": "1.0.0",
+  "tags": [
+    "swift",
+    "ios",
+    "swiftui",
+    "iphone",
+    "xcode"
+  ],
+  "dependencies": []
+}

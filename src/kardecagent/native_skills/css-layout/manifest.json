@@ -1,0 +1,16 @@
+{
+  "id": "css-layout",
+  "name": "CSS e layout",
+  "description": "Flexbox, grid e responsividade.",
+  "version": "1.0.0",
+  "tags": [
+    "css",
+    "layout",
+    "flexbox",
+    "grid",
+    "responsivo",
+    "estilo",
+    "design"
+  ],
+  "dependencies": []
+}

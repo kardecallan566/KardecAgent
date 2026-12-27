@@ -1,0 +1,16 @@
+{
+  "id": "nosql-modeling",
+  "name": "Dados NoSQL",
+  "description": "Documentos e chave-valor.",
+  "version": "1.0.0",
+  "tags": [
+    "mongodb",
+    "redis",
+    "nosql",
+    "documento",
+    "cache-db"
+  ],
+  "dependencies": [
+    "database-engineering"
+  ]
+}

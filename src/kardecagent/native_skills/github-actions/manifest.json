@@ -1,0 +1,16 @@
+{
+  "id": "github-actions",
+  "name": "GitHub Actions",
+  "description": "Workflows de CI no GitHub.",
+  "version": "1.0.0",
+  "tags": [
+    "actions",
+    "workflow",
+    "github-actions",
+    "yaml",
+    "pipeline-ci"
+  ],
+  "dependencies": [
+    "devops-ci-engineering"
+  ]
+}

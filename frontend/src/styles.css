@@ -1786,3 +1786,4 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .studio-bar i{display:block;height:8px;border-radius:4px;background:#9b85f5}
 .studio-bar small{color:#858d9c}
 .studio-grid{overflow:auto;max-height:420px}
+.studio-app{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #292c34}.studio-app>div{flex:1}.studio-app small{display:block;color:#858d9c}.studio-app button{border:1px solid #383b46;border-radius:6px;padding:4px 10px}

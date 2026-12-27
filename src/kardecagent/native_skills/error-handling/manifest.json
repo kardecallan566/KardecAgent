@@ -1,0 +1,16 @@
+{
+  "id": "error-handling",
+  "name": "Tratamento de erros",
+  "description": "Falhas previsíveis e mensagens claras.",
+  "version": "1.0.0",
+  "tags": [
+    "erro",
+    "excecao",
+    "exception",
+    "tratamento",
+    "try",
+    "catch",
+    "validacao"
+  ],
+  "dependencies": []
+}

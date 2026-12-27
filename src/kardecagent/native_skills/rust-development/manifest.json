@@ -1,0 +1,14 @@
+{
+  "id": "rust-development",
+  "name": "Rust",
+  "description": "Propriedade, erros e módulos em Rust.",
+  "version": "1.0.0",
+  "tags": [
+    "rust",
+    "cargo",
+    "ownership",
+    "borrow",
+    "tauri"
+  ],
+  "dependencies": []
+}

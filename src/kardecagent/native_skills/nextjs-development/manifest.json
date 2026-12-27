@@ -1,0 +1,15 @@
+{
+  "id": "nextjs-development",
+  "name": "Next.js",
+  "description": "Rotas, renderização no servidor e no cliente.",
+  "version": "1.0.0",
+  "tags": [
+    "next",
+    "nextjs",
+    "app-router",
+    "ssr"
+  ],
+  "dependencies": [
+    "react-development"
+  ]
+}

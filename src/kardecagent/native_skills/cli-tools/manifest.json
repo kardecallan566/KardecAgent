@@ -1,0 +1,15 @@
+{
+  "id": "cli-tools",
+  "name": "Ferramentas de linha de comando",
+  "description": "Argumentos, saída e códigos de retorno.",
+  "version": "1.0.0",
+  "tags": [
+    "cli",
+    "terminal",
+    "comando",
+    "argparse",
+    "linha-de-comando",
+    "script"
+  ],
+  "dependencies": []
+}

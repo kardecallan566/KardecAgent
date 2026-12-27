@@ -1,0 +1,19 @@
+{
+  "id": "authentication-flows",
+  "name": "Autenticação",
+  "description": "Login, sessão, senha e permissões.",
+  "version": "1.0.0",
+  "tags": [
+    "login",
+    "autenticacao",
+    "auth",
+    "senha",
+    "password",
+    "jwt",
+    "sessao",
+    "oauth"
+  ],
+  "dependencies": [
+    "security-review"
+  ]
+}

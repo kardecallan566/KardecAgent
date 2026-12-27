@@ -1,0 +1,16 @@
+{
+  "id": "spring-boot",
+  "name": "Spring Boot",
+  "description": "Serviços REST com Spring.",
+  "version": "1.0.0",
+  "tags": [
+    "spring",
+    "springboot",
+    "controller",
+    "repository",
+    "bean"
+  ],
+  "dependencies": [
+    "java-development"
+  ]
+}

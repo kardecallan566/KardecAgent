@@ -1,0 +1,17 @@
+{
+  "id": "schema-migrations",
+  "name": "Migrações de banco",
+  "description": "Mudanças de esquema sem perder dados.",
+  "version": "1.0.0",
+  "tags": [
+    "migracao",
+    "migration",
+    "schema",
+    "alembic",
+    "flyway",
+    "prisma"
+  ],
+  "dependencies": [
+    "database-engineering"
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "id": "sql-queries",
+  "name": "Consultas SQL",
+  "description": "Consultas corretas e parametrizadas.",
+  "version": "1.0.0",
+  "tags": [
+    "sql",
+    "consulta",
+    "select",
+    "join",
+    "sqlite",
+    "postgres",
+    "mysql"
+  ],
+  "dependencies": [
+    "database-engineering"
+  ]
+}

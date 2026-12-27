@@ -1,0 +1,13 @@
+{
+  "id": "go-development",
+  "name": "Go",
+  "description": "Código Go idiomático.",
+  "version": "1.0.0",
+  "tags": [
+    "go",
+    "golang",
+    "goroutine",
+    "modulo"
+  ],
+  "dependencies": []
+}

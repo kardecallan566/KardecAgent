@@ -1,0 +1,14 @@
+{
+  "id": "logging-observability",
+  "name": "Logs e monitoramento",
+  "description": "Logs úteis para diagnosticar.",
+  "version": "1.0.0",
+  "tags": [
+    "log",
+    "logging",
+    "metricas",
+    "observabilidade",
+    "monitoramento"
+  ],
+  "dependencies": []
+}

@@ -1,0 +1,17 @@
+{
+  "id": "orm-usage",
+  "name": "ORM",
+  "description": "Modelos e relações em ORMs.",
+  "version": "1.0.0",
+  "tags": [
+    "orm",
+    "sqlalchemy",
+    "prisma",
+    "typeorm",
+    "entidade",
+    "relacao"
+  ],
+  "dependencies": [
+    "database-engineering"
+  ]
+}

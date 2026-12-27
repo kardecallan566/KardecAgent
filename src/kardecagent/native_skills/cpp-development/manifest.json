@@ -1,0 +1,14 @@
+{
+  "id": "cpp-development",
+  "name": "C e C++",
+  "description": "Memória segura e build.",
+  "version": "1.0.0",
+  "tags": [
+    "cpp",
+    "c++",
+    "cmake",
+    "ponteiro",
+    "memoria"
+  ],
+  "dependencies": []
+}

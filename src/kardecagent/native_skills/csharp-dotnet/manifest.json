@@ -1,0 +1,14 @@
+{
+  "id": "csharp-dotnet",
+  "name": "C# e .NET",
+  "description": "Aplicações e APIs em .NET.",
+  "version": "1.0.0",
+  "tags": [
+    "csharp",
+    "dotnet",
+    "aspnet",
+    "linq",
+    "nuget"
+  ],
+  "dependencies": []
+}

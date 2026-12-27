@@ -1,0 +1,15 @@
+{
+  "id": "game-development",
+  "name": "Jogos",
+  "description": "Laço de jogo, entrada e colisão.",
+  "version": "1.0.0",
+  "tags": [
+    "jogo",
+    "game",
+    "pygame",
+    "canvas",
+    "colisao",
+    "sprite"
+  ],
+  "dependencies": []
+}

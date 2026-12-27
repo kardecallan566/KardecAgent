@@ -88,7 +88,7 @@ class SkillCatalog:
 
     MANIFEST = "manifest.json"
     INSTRUCTIONS = "SKILL.md"
-    MAX_SKILLS = 100
+    MAX_SKILLS = 300
     MAX_MANIFEST_BYTES = 16_384
     MAX_INSTRUCTIONS_BYTES = 65_536
 

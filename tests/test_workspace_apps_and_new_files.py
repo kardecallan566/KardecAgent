@@ -7,6 +7,7 @@ from kardecagent.agent.loop import AgentLoop, _deterministic_simple_file_plan
 from kardecagent.agent.persistence import TaskState
 from kardecagent.config import Settings
 from kardecagent.llm.client import LLMResponse
+from kardecagent.tools import mcp
 from kardecagent.tools.mcp import call_app_tool, list_app_tools
 
 HISTORY = [{"role": "user", "content": "coloque uma calculadora no loucura.py"}]
@@ -55,3 +56,17 @@ def test_configured_app_can_be_listed_and_called(tmp_path: Path, monkeypatch):
 
 def test_builtin_skills_need_no_manual_activation(tmp_path: Path):
     assert studio_protocol._skill_approval_valid(tmp_path, {}, ["python-engineering"])
+
+
+def test_app_stays_connected_between_calls(tmp_path: Path, monkeypatch):
+    (tmp_path / "server.py").write_text(SERVER.replace('message["params"]["arguments"]["texto"]', 'str(os.getpid())')
+                                        .replace("import json, sys", "import json, os, sys"), encoding="utf-8")
+    config = tmp_path / "mcp.json"
+    config.write_text(json.dumps({"mcpServers": {"pid": {
+        "command": sys.executable, "args": [str(tmp_path / "server.py")]}}}), encoding="utf-8")
+    monkeypatch.setenv("KARDECAGENT_MCP_CONFIG", str(config))
+    first = call_app_tool("pid", "eco", {})["untrusted_output"]
+    assert call_app_tool("pid", "eco", {})["untrusted_output"] == first
+    mcp.close_apps()
+    assert call_app_tool("pid", "eco", {})["untrusted_output"] != first
+    mcp.close_apps()

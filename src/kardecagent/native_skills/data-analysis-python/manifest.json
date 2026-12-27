@@ -1,0 +1,18 @@
+{
+  "id": "data-analysis-python",
+  "name": "Análise de dados",
+  "description": "Pandas e estatística básica.",
+  "version": "1.0.0",
+  "tags": [
+    "pandas",
+    "dados",
+    "data",
+    "analise",
+    "csv",
+    "planilha",
+    "estatistica"
+  ],
+  "dependencies": [
+    "python-engineering"
+  ]
+}

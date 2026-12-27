@@ -1,0 +1,13 @@
+{
+  "id": "ruby-development",
+  "name": "Ruby",
+  "description": "Ruby e Rails.",
+  "version": "1.0.0",
+  "tags": [
+    "ruby",
+    "rails",
+    "gem",
+    "activerecord"
+  ],
+  "dependencies": []
+}

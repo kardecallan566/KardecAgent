@@ -1,0 +1,13 @@
+{
+  "id": "desktop-tauri",
+  "name": "Apps desktop",
+  "description": "Tauri e Electron com ponte segura.",
+  "version": "1.0.0",
+  "tags": [
+    "tauri",
+    "electron",
+    "desktop",
+    "janela"
+  ],
+  "dependencies": []
+}

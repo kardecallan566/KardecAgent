@@ -1234,13 +1234,17 @@ class AgentLoop:
             "workspace_access": {"root": str(root), "tools": ["list_files", "read_file", "search_files", "write_file", "append_file", "replace_in_file", "create_directory", "apply_patch", "run_command", "git_status", "git_diff", "git_log", "git_branches", "git_remotes", "git_fetch", "git_pull", "git_push", "git_create_branch", "git_checkout", "git_commit", "git_merge", "git_create_pr", "git_pr_status", "git_merge_pr"], "path_rule": "All tool paths are relative to this workspace root; list_files accepts an optional relative directory path."},
             "conversation_history": conversation_history or [],
             "active_editor": active_editor_context or None,
-            "available_skills": self._available_skills(root),
+            "available_skills": self._available_skills(root, task),
         }
 
     @staticmethod
-    def _available_skills(root: Path) -> list[dict]:
+    def _available_skills(root: Path, task: str = "") -> list[dict]:
+        """Only the guides that match the request: the full catalog would fill a small context."""
         try:
-            return SkillCatalog(root).list_available()
+            catalog = SkillCatalog(root)
+            wanted = SkillOrchestrator(catalog).select(task).candidate_ids[:5] if task.strip() else ()
+            return [{key: item[key] for key in ("id", "name", "description", "source") if key in item}
+                    for item in catalog.list_available() if item["id"] in wanted]
         except SkillError:
             # An invalid optional package must not block ordinary project tasks.
             return []
@@ -1932,7 +1936,13 @@ class AgentLoop:
             project_symbol_data=symbol_context,
         )
         if skill_preparation is not None and skill_preparation.prompt_sections:
-            context["skill_prompt_sections"] = list(skill_preparation.prompt_sections)
+            sections = list(skill_preparation.prompt_sections)
+            scores = dict(skill_preparation.scores)
+            if len(sections) == len(skill_preparation.candidate_ids):
+                # Small models only receive the first guides: most specific first.
+                sections = [text for _, text in sorted(
+                    zip(skill_preparation.candidate_ids, sections), key=lambda pair: -scores.get(pair[0], 0.0))]
+            context["skill_prompt_sections"] = sections
         from .orchestrator import Orchestrator, OrchestrationError
         orchestrator = Orchestrator(self.llm, self.settings)
         adaptive_assessment = AdaptiveIntelligenceEngine().assess(

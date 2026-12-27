@@ -1,0 +1,16 @@
+{
+  "id": "graphql-api",
+  "name": "GraphQL",
+  "description": "Schemas, resolvers e limites.",
+  "version": "1.0.0",
+  "tags": [
+    "graphql",
+    "schema",
+    "resolver",
+    "mutation",
+    "query-graphql"
+  ],
+  "dependencies": [
+    "backend-api-engineering"
+  ]
+}

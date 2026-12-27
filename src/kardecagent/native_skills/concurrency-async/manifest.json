@@ -1,0 +1,15 @@
+{
+  "id": "concurrency-async",
+  "name": "Concorrência",
+  "description": "Async, threads e condições de corrida.",
+  "version": "1.0.0",
+  "tags": [
+    "concorrencia",
+    "async",
+    "thread",
+    "paralelo",
+    "deadlock",
+    "race"
+  ],
+  "dependencies": []
+}

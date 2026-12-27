@@ -1,0 +1,14 @@
+{
+  "id": "shell-scripting",
+  "name": "Scripts de shell",
+  "description": "Bash e PowerShell seguros.",
+  "version": "1.0.0",
+  "tags": [
+    "bash",
+    "shell",
+    "powershell",
+    "script",
+    "automacao"
+  ],
+  "dependencies": []
+}

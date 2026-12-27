@@ -10,6 +10,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -126,10 +127,20 @@ _NOISE = {"subtask_recursive_progress", "context_budget_measured", "subtask_prog
 _ERROR = re.compile(r"fail|error|reject|denied|blocked|violation|stall", re.IGNORECASE)
 
 
+def python_interpreter() -> str | None:
+    """A real Python: inside the Windows bundle sys.executable is the agent itself."""
+    if not getattr(sys, "frozen", False):
+        return sys.executable
+    return shutil.which("python") or shutil.which("python3") or shutil.which("py")
+
+
 def check_scenario(scenario: Scenario, root: Path) -> tuple[bool, str]:
+    python = python_interpreter()
+    if not python:
+        return False, "Instale o Python para conferir os resultados."
     try:
         done = subprocess.run(
-            [sys.executable, "-B", "-c", "import sys; sys.path.insert(0, '.')\n" + scenario.check],
+            [python, "-B", "-c", "import sys; sys.path.insert(0, '.')\n" + scenario.check],
             cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
             stdin=subprocess.DEVNULL, env={**command_environment(), "PYTHONUTF8": "1"})
     except subprocess.TimeoutExpired:

@@ -1,0 +1,14 @@
+{
+  "id": "typescript-engineering",
+  "name": "TypeScript",
+  "description": "Tipagem estrita sem any desnecessário.",
+  "version": "1.0.0",
+  "tags": [
+    "typescript",
+    "ts",
+    "tsx",
+    "tipos",
+    "types"
+  ],
+  "dependencies": []
+}

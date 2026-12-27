@@ -1,0 +1,17 @@
+{
+  "id": "release-versioning",
+  "name": "Versões e changelog",
+  "description": "Lançamentos com versionamento semântico.",
+  "version": "1.0.0",
+  "tags": [
+    "release",
+    "versao",
+    "version",
+    "changelog",
+    "tag",
+    "semver"
+  ],
+  "dependencies": [
+    "git-workflow"
+  ]
+}

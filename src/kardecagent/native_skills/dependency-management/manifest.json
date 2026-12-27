@@ -1,0 +1,16 @@
+{
+  "id": "dependency-management",
+  "name": "Dependências",
+  "description": "Instalar e atualizar pacotes com cuidado.",
+  "version": "1.0.0",
+  "tags": [
+    "dependencia",
+    "pacote",
+    "package",
+    "npm",
+    "pip",
+    "instalar",
+    "atualizar"
+  ],
+  "dependencies": []
+}

@@ -1,0 +1,15 @@
+{
+  "id": "vue-development",
+  "name": "Vue",
+  "description": "Componentes com Composition API.",
+  "version": "1.0.0",
+  "tags": [
+    "vue",
+    "vuejs",
+    "composition",
+    "pinia"
+  ],
+  "dependencies": [
+    "frontend-engineering"
+  ]
+}

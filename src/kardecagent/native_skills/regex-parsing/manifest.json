@@ -1,0 +1,14 @@
+{
+  "id": "regex-parsing",
+  "name": "Expressões regulares e parsing",
+  "description": "Extrair e validar texto.",
+  "version": "1.0.0",
+  "tags": [
+    "regex",
+    "expressao-regular",
+    "parsing",
+    "parser",
+    "extrair"
+  ],
+  "dependencies": []
+}

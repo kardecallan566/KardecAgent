@@ -1,0 +1,17 @@
+{
+  "id": "unit-testing",
+  "name": "Testes unitários",
+  "description": "Testes pequenos e determinísticos.",
+  "version": "1.0.0",
+  "tags": [
+    "unitario",
+    "unit",
+    "teste-unitario",
+    "jest",
+    "vitest",
+    "mock"
+  ],
+  "dependencies": [
+    "testing-debugging"
+  ]
+}

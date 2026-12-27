@@ -1,0 +1,16 @@
+{
+  "id": "api-integration",
+  "name": "Consumo de APIs",
+  "description": "Chamar serviços externos com robustez.",
+  "version": "1.0.0",
+  "tags": [
+    "integracao",
+    "api-externa",
+    "http",
+    "fetch",
+    "requests",
+    "webhook",
+    "sdk"
+  ],
+  "dependencies": []
+}

@@ -1,0 +1,16 @@
+{
+  "id": "code-explanation",
+  "name": "Explicação de código",
+  "description": "Explicar fluxos a partir do código real.",
+  "version": "1.0.0",
+  "tags": [
+    "explicar",
+    "explique",
+    "explain",
+    "entender",
+    "como-funciona"
+  ],
+  "dependencies": [
+    "project-analysis"
+  ]
+}

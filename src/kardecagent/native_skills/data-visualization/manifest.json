@@ -1,0 +1,15 @@
+{
+  "id": "data-visualization",
+  "name": "Gráficos",
+  "description": "Visualizações claras de dados.",
+  "version": "1.0.0",
+  "tags": [
+    "grafico",
+    "chart",
+    "visualizacao",
+    "matplotlib",
+    "plot",
+    "dashboard"
+  ],
+  "dependencies": []
+}
