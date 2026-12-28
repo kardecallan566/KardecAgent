@@ -398,9 +398,21 @@ def _detach_command_pipe() -> None:
         null = os.open(os.devnull, os.O_RDONLY)
         os.dup2(null, 0)
         os.close(null)
+        _repoint_windows_stdin()
     except (OSError, ValueError, AttributeError):
         return
     sys.stdin = private
+
+
+def _repoint_windows_stdin() -> None:
+    """dup2 closes the old handle but Windows may still point at it (WinError 6)."""
+    if os.name != "nt":
+        return
+    import ctypes
+    import msvcrt
+
+    std_input_handle = -10
+    ctypes.windll.kernel32.SetStdHandle(std_input_handle, ctypes.c_void_p(msvcrt.get_osfhandle(0)))
 
 
 def _checkpoint_command(root: Path, message: dict) -> dict:

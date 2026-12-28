@@ -29,7 +29,7 @@ def _git(root: Path, args: list[str], timeout: float = 30.0) -> GitResult:
             errors="replace",
             timeout=timeout,
             env={**os.environ, **git_auth_environment()} if args[0] in {"push", "pull", "fetch"} else None,
-        )
+         stdin=subprocess.DEVNULL)
         return GitResult(command, p.returncode, p.stdout, p.stderr)
     except subprocess.TimeoutExpired as exc:
         return GitResult(
@@ -266,7 +266,7 @@ def _run_gh(root: Path, args: list[str], timeout: float = 60.0) -> GitResult:
         process = subprocess.run(
             ["gh", *args], cwd=root, capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=timeout,
-        )
+         stdin=subprocess.DEVNULL)
         return GitResult(command, process.returncode, process.stdout, process.stderr)
     except FileNotFoundError:
         return GitResult(command, 127, "", "GitHub CLI (gh) is not installed.")

@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -205,7 +206,7 @@ def run_scenario(scenario: Scenario, client, settings, timeout: float) -> dict:
         except TaskCancelled:
             status, problem = "tempo esgotado", f"Passou de {timeout:.0f} s."
         except Exception as exc:  # the report must show crashes, not stop on them
-            problem = f"{type(exc).__name__}: {exc}"
+            problem = f"{type(exc).__name__}: {exc}\n" + "".join(traceback.format_exc().splitlines(True)[-8:])
         finally:
             timer.cancel()
         passed, output = check_scenario(scenario, root)

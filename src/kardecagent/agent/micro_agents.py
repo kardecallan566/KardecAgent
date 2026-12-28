@@ -25,7 +25,10 @@ def plan_files(plan) -> list[str]:
 def is_small_model(llm) -> bool:
     name = str(getattr(llm, "model", "") or "").lower()
     match = re.search(r"(?<![\d.])e?(\d+(?:\.\d+)?)b\b", name)
-    return bool(match and float(match[1]) <= 7)
+    if match:
+        return float(match[1]) <= 7
+    # LFM tags such as "lfm3:latest" carry no size; the family is small.
+    return name.rsplit("/", 1)[-1].startswith("lfm")
 
 
 def should_use_micro_agents(llm, plan) -> bool:

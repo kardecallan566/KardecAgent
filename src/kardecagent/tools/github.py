@@ -42,7 +42,7 @@ def _token() -> str:
     value = stored_token()
     if not value:
         try:
-            done = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=15)
+            done = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
             value = done.stdout.strip() if done.returncode == 0 else None
         except (OSError, subprocess.SubprocessError):
             value = None
@@ -86,7 +86,7 @@ def _api(method: str, path: str, body: dict | None = None) -> dict:
 
 def _git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
     done = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", timeout=120, env={**os.environ, **git_auth_environment()})
+                          errors="replace", timeout=120, env={**os.environ, **git_auth_environment()}, stdin=subprocess.DEVNULL)
     if check and done.returncode != 0:
         raise GitHubError(f"git {args[0]} failed: {done.stderr.strip()[:400]}")
     return done

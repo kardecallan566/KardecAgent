@@ -565,7 +565,7 @@ def _run_benchmark_test(root: Path, case: AgenticCase) -> tuple[int, str]:
         text=True,
         timeout=60,
         check=False,
-    )
+     stdin=subprocess.DEVNULL)
     output = (proc.stdout + "\n" + proc.stderr).strip()[-6000:]
     return proc.returncode, output
 

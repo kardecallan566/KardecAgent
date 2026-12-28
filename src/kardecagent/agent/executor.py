@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from ..llm.client import LLMResponse
+from .micro_agents import is_small_model, plan_files
 from .. import insights
 from . import smoke
 from .task_context import project_conventions
@@ -269,6 +271,25 @@ class AgentExecutor:
         for path in paths:
             if not self._scope_allows(root, path, scope):
                 raise ValueError(f"subtask scope violation: {path}")
+
+    @staticmethod
+    def _missing_file_advice(root: Path, task: str, action) -> str | None:
+        """Small models keep reading a file they were asked to create."""
+        name = str(action.arguments.get("path", ""))
+        if (action.tool != "read_file" or not name or (root / name).exists()
+                or Path(name).name.lower() not in task.lower()):
+            return None
+        return (f"FILE DOES NOT EXIST YET: {name}. Do not read it again. Your next action must be "
+                f"write_file with path {name!r} and the complete content.")
+
+    @staticmethod
+    def _is_whole_task(task: str, plan, action) -> bool:
+        """True when writing this one file is all the request asked for."""
+        files = plan_files(plan)
+        path = str(action.arguments.get("path", "")).replace("\\", "/")
+        generated = plan.summary.startswith("Correção focada em ") or len(plan.steps) <= 2
+        return bool(generated and len(files) == 1 and files[0].rsplit("/", 1)[-1] == path.rsplit("/", 1)[-1]
+                    and not _GIT_REQUEST.search(task))
 
     def _syntax_errors(self, root: Path, action) -> list[dict]:
         """Parse the files an edit just touched, without executing project code."""
@@ -1397,6 +1418,7 @@ class AgentExecutor:
         independent_review_attempts = sum(
             1 for event in state.events if event.event_type == "independent_review"
         )
+        harness_finish = None
         strict_steps = os.getenv("KARDECAGENT_STRICT_STEPS", "0").strip().lower() in {"1", "true", "yes"}
         verification_repair_mode = False
         protocol_escalation_attempted = False
@@ -1496,7 +1518,10 @@ class AgentExecutor:
                 persistence_callback(state, plan)
             try:
                 native_chat = getattr(self.llm, 'chat_with_tools', None)
-                response = native_chat(messages, action_tools) if callable(native_chat) else self.llm.chat(messages)
+                if harness_finish:
+                    response, harness_finish = harness_finish, None
+                else:
+                    response = native_chat(messages, action_tools) if callable(native_chat) else self.llm.chat(messages)
             except Exception as exc:
                 duration = round(time.monotonic() - model_started, 3)
                 error = f"{type(exc).__name__}: {exc}"
@@ -2380,6 +2405,21 @@ class AgentExecutor:
                             "The edit was saved but has syntax errors, listed in syntax_errors. "
                             "Fix them now, before completing the active step."
                         )
+                    elif (not strict_steps and action.tool in {"write_file", "replace_in_file"}
+                            and is_small_model(self.llm) and self._is_whole_task(task, plan, action)):
+                        # Small models rarely close a step; they re-read until stalled.
+                        # The harness finishes and lets the checks and review judge.
+                        while not tracker.completed:
+                            tracker.start(tracker.current_step)
+                            tracker.complete(tracker.current_step)
+                        verification_repair_mode = True
+                        path = str(action.arguments.get("path"))
+                        harness_finish = LLMResponse(json.dumps({"tool": "finish", "arguments": {
+                            "reason": f"Arquivo {path} gravado.",
+                            "criteria_evidence": [f"Arquivo {path} gravado e sem erro de sintaxe."
+                                                  for _ in plan.completion_criteria]}}), {})
+                        state.record("finished_by_harness", "The single requested file was written; checks decide.",
+                                     path=path)
                 messages += [
                     {"role": "assistant", "content": response.content,
                      "kardecagent_ephemeral": True,
@@ -2435,7 +2475,7 @@ class AgentExecutor:
                                  "failure_assessment": failure_assessment.as_dict(),
                                  "active_plan_step": active_step_number(),
                                  "active_plan_step_description": active_step_description(),
-                                 "instruction": (
+                                 "instruction": self._missing_file_advice(root, task, action) or (
                                      "Follow the recovery guidance for this failure category. "
                                      "Do not repeat an unchanged failed action. Permission failures "
                                      "must not be bypassed; request approval for any scope change. "

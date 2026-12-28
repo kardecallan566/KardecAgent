@@ -74,7 +74,7 @@ def fetch_page_with_obscura(url: str, *, executable: str | None = None, timeout:
         completed = subprocess.run(
             [binary, "fetch", url, "--dump", "markdown", "--timeout", str(int(timeout)), "--wait-until", "domcontentloaded", "--quiet"],
             stdout=stdout_file, stderr=stderr_file, timeout=timeout + 3, check=False,
-        )
+         stdin=subprocess.DEVNULL)
         stdout_file.seek(0, 2)
         output_size = stdout_file.tell()
         stdout_file.seek(0)

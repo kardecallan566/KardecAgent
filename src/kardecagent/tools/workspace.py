@@ -123,7 +123,7 @@ def _safe_remediation_path(root: Path, raw: str) -> Path:
 
 
 def _git_tracked_paths(root: Path) -> set[str]:
-    result = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True)
+    result = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True, stdin=subprocess.DEVNULL)
     return {item.decode("utf-8").replace("\\", "/") for item in result.stdout.split(b"\0") if item}
 
 
@@ -131,7 +131,7 @@ def _git_changed_paths(root: Path) -> set[str]:
     result = subprocess.run(
         ["git", "status", "--porcelain", "--untracked-files=all"],
         cwd=root, capture_output=True, check=True,
-    )
+     stdin=subprocess.DEVNULL)
     paths: set[str] = set()
     for line in result.stdout.decode("utf-8", errors="replace").splitlines():
         if len(line) < 4:
@@ -149,7 +149,7 @@ def git_has_rename_or_copy(root: Path) -> bool:
     result = subprocess.run(
         ["git", "status", "--porcelain=v1", "--untracked-files=all"],
         cwd=root, capture_output=True, check=True,
-    )
+     stdin=subprocess.DEVNULL)
     return any(
         (len(line) >= 3 and line[1] in {"R", "C"}) or
         (len(line) >= 2 and line[0] in {"R", "C"})

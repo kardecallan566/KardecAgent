@@ -655,3 +655,7 @@ def main() -> int:
     for event in state.events[-10:]:
         print(f"[{event.event_type}] {event.message}")
     return 0 if state.status.value == "completed" else 1
+
+
+if __name__ == "__main__":  # the Studio launches "-m kardecagent.cli" with a system Python
+    raise SystemExit(main())

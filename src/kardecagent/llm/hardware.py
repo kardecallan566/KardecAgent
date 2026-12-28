@@ -129,7 +129,7 @@ def _nvidia_devices() -> tuple[GPUDevice, ...]:
             [executable, "--query-gpu=name,memory.total,memory.free",
              "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=3, check=False,
-        )
+         stdin=subprocess.DEVNULL)
         if completed.returncode != 0:
             return ()
         devices = []

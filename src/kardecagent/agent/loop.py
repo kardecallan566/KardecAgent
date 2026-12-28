@@ -1589,6 +1589,10 @@ class AgentLoop:
                             requires_user_approval=True,
                         )
                         return fallback_plan
+                    if _CREATION_TASK.search(task):
+                        state.record("plan_fallback_created", "A generic plan was created after an empty model response.",
+                                     fallback_kind="generic", requires_user_approval=True)
+                        return _fallback_plan(task)
                 return None
             raw_response = getattr(response, "raw", {}) or {}
             context_budget = raw_response.get("_kardecagent_context_budget") if isinstance(raw_response, dict) else None
