@@ -51,6 +51,9 @@ export function DashboardLauncher({ online, tasks }: { online: boolean; tasks: A
           {Object.entries(data.commands).map(([name, command]) => <p key={name}>{name}: <code>{String(command)}</code></p>)}
           <p>Bancos SQLite: {data.databases.length}</p><p>Pontos para desfazer: {data.restore_points}</p></section>
         <section><h4>Git</h4>{data.git ? <><p>{data.git.changes} arquivo(s) alterado(s)</p><pre>{data.git.commits.join("\n")}</pre></> : <p className="studio-hint">Sem repositório Git.</p>}</section>
+        <section><h4>Histórico do projeto</h4>{(data.history || []).map((item: any) => <p key={item.at} title={item.files.join("\n")}>
+          <small>{new Date(item.at * 1000).toLocaleString()} · {item.status}</small><br />{item.task}</p>)}
+          {!data.history?.length && <p className="studio-hint">Nenhuma tarefa registrada ainda.</p>}</section>
         <section><h4>Tarefas do agente nesta sessão</h4>{Object.entries(states).map(([name, total]) => <p key={name}>{name}: {total}</p>)}
           {!tasks.length && <p className="studio-hint">Nenhuma tarefa ainda.</p>}</section>
       </div>}

@@ -39,7 +39,7 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Ignore generated/dependency directories
 - [x] Read/write files
 - [x] Text search
-- [ ] Symbol-aware search
+- [x] Symbol-aware search
 - [x] Language detection
 - [ ] Context extraction
 
@@ -49,7 +49,7 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Output limits
 - [x] Basic dangerous-command protection
 - [x] Configurable allowlist
-- [ ] Process cancellation
+- [x] Process cancellation
 - [x] Cancel the running task from the Studio (stops model waiting and further tools; a command already running finishes on its own)
 - [ ] Resource limits
 - [ ] Interactive commands
@@ -136,7 +136,7 @@ Legend: [ ] Not started | [~] In progress | [x] Completed | [!] Blocked
 - [x] Coding conventions (KARDEC.md / AGENTS.md read when planning and executing)
 - [ ] Decisions
 - [ ] Known issues
-- [ ] Task history
+- [x] Task history
 - [ ] Memory retrieval/update/validation
 
 ## M5 — Developer Interfaces

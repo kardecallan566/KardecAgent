@@ -13,6 +13,8 @@ import time
 import uuid
 from pathlib import Path
 
+from . import history
+
 _MAX_FILE_BYTES = 2 * 1024 * 1024
 _KEEP = 15
 _current: "Checkpoint | None" = None
@@ -46,6 +48,7 @@ class Checkpoint:
         self.root = root.resolve()
         self.id = f"{int(time.time() * 1000)}-{uuid.uuid4().hex[:6]}"
         self.folder = _home(self.root) / self.id
+        self.status = "interrompida"
         self.data = {"id": self.id, "task": " ".join(task.split())[:160], "created": time.time(), "files": {}}
 
     def capture(self, relative: str) -> None:
@@ -93,6 +96,7 @@ def session(root: Path, task: str):
         finished, _current = _current, previous
         with contextlib.suppress(OSError, CheckpointError):
             finished.seal()
+            history.record(finished.root, task, finished.status, sorted(finished.data["files"]))
             for old in sorted(_home(finished.root).glob("*/"), reverse=True)[_KEEP:]:
                 shutil.rmtree(old, ignore_errors=True)
 

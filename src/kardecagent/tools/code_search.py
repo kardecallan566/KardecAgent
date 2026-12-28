@@ -47,6 +47,13 @@ def _snippet(lines: list[str], line_number: int, radius: int = 1) -> dict[str, A
     }
 
 
+_DECLARATION = re.compile(
+    r"^\s*(?:(?:export|default|public|private|protected|internal|static|final|abstract|async|pub(?:\([a-z]+\))?|unsafe)\s+)*"
+    r"(?P<kind>class|def|function|func|fn|interface|struct|enum|trait|record|type)\s+"
+    r"(?:\([^)]*\)\s*)?(?P<name>[A-Za-z_]\w*)")
+_TYPE_KINDS = {"class", "interface", "struct", "enum", "trait", "record"}
+
+
 def search_code(
     root: Path,
     query: str,
@@ -145,16 +152,15 @@ def search_code(
             ) else 0.0
             # Prefer a symbol declaration when it is as relevant as a usage
             # line: the declaration gives the agent a stable navigation anchor.
-            declaration_match = re.match(
-                r"^\s*(class|def|async\s+def|export\s+(?:class|function))\b",
-                line,
-            )
+            declaration_match = _DECLARATION.match(line)
             # Class declarations are strong navigation anchors when a query
             # combines a type name with methods defined on that type.
-            declaration_boost = (
-                6.0 if declaration_match and declaration_match.group(1) == "class"
-                else 2.0 if declaration_match else 0.0
-            )
+            declaration_boost = 0.0
+            if declaration_match:
+                declaration_boost = 6.0 if declaration_match["kind"] in _TYPE_KINDS else 2.0
+                # Asking for a name should lead to where it is defined.
+                if declaration_match["name"].casefold() == query.strip().casefold():
+                    declaration_boost += 10.0
             score = (
                 matched_weight + phrase_boost + identifier_boost
                 + path_boost + declaration_boost

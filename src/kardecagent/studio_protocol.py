@@ -1325,7 +1325,7 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
                     })
 
                 try:
-                    with cancellable(), checkpoints.session(root, text):
+                    with cancellable(), checkpoints.session(root, text) as restore_point:
                         state = agent.run(
                             root,
                             text.strip(),
@@ -1344,6 +1344,7 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
                                 identifier, execution_id, request, kind="specialist_dispatch"
                             ),
                         )
+                        restore_point.status = state.status.value
                     recent_task_outcomes.append(_task_outcome_from_state(text.strip(), state))
                     del recent_task_outcomes[:-20]
                     summary = state.events[-1].message if state.events else f"Task ended with status {state.status.value}."
@@ -1953,8 +1954,9 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
                 }
                 if payload.get("specialist_reassignment") is not None:
                     resume_kwargs["specialist_reassignment"] = payload["specialist_reassignment"]
-                with cancellable(), checkpoints.session(root, persisted_state.task):
+                with cancellable(), checkpoints.session(root, persisted_state.task) as restore_point:
                     state = agent.resume(root, persisted_state.task, **resume_kwargs)
+                    restore_point.status = state.status.value
                 summary = state.events[-1].message if state.events else f"Task ended with status {state.status.value}."
                 completed = state.status.value == "completed"
                 _write({
@@ -2160,7 +2162,7 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
             })
 
         try:
-            with cancellable(), checkpoints.session(root, instruction):
+            with cancellable(), checkpoints.session(root, instruction) as restore_point:
                 state = agent.run(
                     root,
                     instruction,
@@ -2179,6 +2181,7 @@ def run_stdio(project_root: Path, agent: AgentLoop) -> int | Path:
                         identifier, execution_id, request, kind="specialist_dispatch"
                     ),
                 )
+                restore_point.status = state.status.value
             recent_task_outcomes.append(_task_outcome_from_state(instruction, state))
             del recent_task_outcomes[:-20]
             reported = [event for event in state.events

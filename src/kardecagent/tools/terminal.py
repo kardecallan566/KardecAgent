@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shlex
+import signal
 import subprocess
+import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +26,7 @@ class ParsedCommand:
     argv: tuple[str, ...]
     executable: str
 
+from .. import cancellation
 
 _SECRET_ENV_NAME = re.compile(
     r"(?:^|_)(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?)(?:_|$)",
@@ -39,6 +44,9 @@ def command_environment() -> dict[str, str]:
         name: value for name, value in os.environ.items()
         if name.upper() in keep or not _SECRET_ENV_NAME.search(name)
     }
+
+
+MAX_OUTPUT_BYTES = 20_000_000
 
 
 DEFAULT_ALLOWED_COMMANDS = {
@@ -170,29 +178,48 @@ def run_command(
             "Only approved development commands without shell syntax are allowed."
         )
 
-    try:
-        completed = subprocess.run(
-            list(parsed.argv),
-            cwd=root,
-            shell=False,
-            env=command_environment(),
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            encoding="utf-8",
-            errors="replace",
+    # Output goes to files so a chatty program cannot exhaust memory.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        process = subprocess.Popen(
+            list(parsed.argv), cwd=root, shell=False, env=command_environment(),
+            stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+            start_new_session=os.name != "nt",
         )
-        return CommandResult(
-            command,
-            completed.returncode,
-            completed.stdout[-max_output_chars:],
-            completed.stderr[-max_output_chars:],
-        )
-    except subprocess.TimeoutExpired as exc:
-        return CommandResult(
-            command,
-            -1,
-            str(exc.stdout or "")[-max_output_chars:],
-            str(exc.stderr or "")[-max_output_chars:],
-            True,
-        )
+        deadline = time.monotonic() + timeout
+        stopped = ""
+        try:
+            while process.poll() is None:
+                cancellation.raise_if_cancelled()
+                if time.monotonic() > deadline:
+                    stopped = "timeout"
+                elif os.fstat(out.fileno()).st_size + os.fstat(err.fileno()).st_size > MAX_OUTPUT_BYTES:
+                    stopped = "output"
+                if stopped:
+                    break
+                time.sleep(0.05)
+        finally:
+            _stop_tree(process)
+
+        def tail(handle) -> str:
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, size - max_output_chars * 4))
+            return handle.read().decode("utf-8", errors="replace").replace("\r\n", "\n")[-max_output_chars:]
+
+        stdout, stderr = tail(out), tail(err)
+    if stopped == "output":
+        stderr = (stderr + "\nComando interrompido: saída grande demais.")[-max_output_chars:]
+    return CommandResult(
+        command, -1 if stopped else process.returncode, stdout, stderr, stopped == "timeout")
+
+
+def _stop_tree(process: subprocess.Popen) -> None:
+    """Stop the command and whatever it started."""
+    if os.name == "nt":
+        if process.poll() is None:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)],
+                           capture_output=True, stdin=subprocess.DEVNULL)
+    else:
+        # The group may outlive the parent, so signal it even after exit.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+    process.wait()

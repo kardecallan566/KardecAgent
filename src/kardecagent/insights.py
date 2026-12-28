@@ -5,7 +5,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from . import checkpoints
+from . import checkpoints, history
 from .project.context import iter_project_files
 from .project.detector import detect_project
 from .tools import github
@@ -112,7 +112,8 @@ def dashboard(root: Path) -> dict:
                "commits": git_log(root).stdout.splitlines()[:5]}
     return {"kind": profile.kind, "commands": profile.commands, "git": git,
             "languages": sorted(languages.values(), key=lambda item: -item["lines"]),
-            "databases": list_databases(root), "restore_points": len(checkpoints.available(root))}
+            "databases": list_databases(root), "restore_points": len(checkpoints.available(root)),
+            "history": history.recent(root)}
 
 
 def handle(root: Path, command: str, payload: dict) -> dict:
