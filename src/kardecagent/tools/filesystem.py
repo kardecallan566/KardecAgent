@@ -320,6 +320,10 @@ class ProjectFilesystem:
         if expected_sha256 is not _UNSET and original_digest != expected_sha256:
             raise RuntimeError(f"file changed concurrently before replacement: {path.name}")
         count = original.count(find)
+        if count == 0 and "\r\n" in original:
+            # Models write "\n"; files saved on Windows use "\r\n".
+            find, replacement = (text.replace("\r\n", "\n").replace("\n", "\r\n") for text in (find, replacement))
+            count = original.count(find)
         if count == 0:
             return 0
         expected = (

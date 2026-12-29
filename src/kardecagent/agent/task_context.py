@@ -126,3 +126,27 @@ def project_conventions(root: Path) -> str:
         except (OSError, UnicodeError):
             continue
     return ""
+
+
+CREATE_PREFIX = "Criação focada em "
+_CREATE_FILE = re.compile(
+    r"\b(?:crie|criar|cria|create)\s+(?:o\s+|um\s+|a\s+|the\s+)?(?:nov[oa]\s+|new\s+)?(?:arquivo|file)\s+[`'\"]?"
+    r"((?:[\w-]+/)*[\w-]+\.\w+)", re.IGNORECASE)
+
+
+def focused_target(summary: str) -> str | None:
+    for prefix in (FOCUSED_PREFIX, CREATE_PREFIX):
+        if summary.startswith(prefix):
+            return summary[len(prefix):]
+    return None
+
+
+def focused_creation_target(root: Path, task: str) -> str | None:
+    """One new file that only refers to existing ones: "crie README.md explicando calc.py"."""
+    match = _CREATE_FILE.search(task)
+    if not match or (root / match[1]).exists():
+        return None
+    others = [name for name in re.findall(r"(?<![\w./])((?:[\w-]+/)*[\w-]+\.(?:py|jsx?|tsx?|md|json|html|css))(?!\w)", task)
+              if name != match[1]]
+    # A second file that does not exist yet is a second deliverable.
+    return match[1] if others and all((root / name).is_file() for name in others) else None

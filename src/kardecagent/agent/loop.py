@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 from ..project.context import iter_project_files
-from .task_context import project_conventions, planning_memory, previous_request, FOCUSED_PREFIX, focused_fix_target, mentioned_context, relevant_history
+from .task_context import CREATE_PREFIX, focused_creation_target, focused_target, project_conventions, planning_memory, previous_request, FOCUSED_PREFIX, focused_fix_target, mentioned_context, relevant_history
 from .micro_agents import micro_board, plan_files, should_use_micro_agents
 from .exploration import MAX_ROUNDS, explore, parse_request, relevant_files
 from ..config import Settings
@@ -1250,6 +1250,17 @@ class AgentLoop:
             return []
 
     def _create_plan(self, root: Path, task: str, state: TaskState, conversation_history: list[dict] | None = None, active_editor_context: dict | None = None, project_inventory_data: dict | None = None, project_symbol_data: dict | None = None) -> ExecutionPlan | None:
+        new_file = focused_creation_target(root, task)
+        if new_file and not assess_security(task).sensitive:
+            state.record("focused_creation_planned", "The request is one new file.", path=new_file)
+            return ExecutionPlan(
+                summary=CREATE_PREFIX + new_file,
+                steps=[f"Criar `{new_file}` com write_file. Pedido: {' '.join(task.split())[:600]}",
+                       f"Reler `{new_file}` e validar o resultado."],
+                validation=[f"Reler {new_file}."],
+                risks=["Somente este arquivo novo pode ser criado."],
+                completion_criteria=[f"O arquivo {new_file} foi criado conforme o pedido."],
+            )
         history = conversation_history
         conversation_history = relevant_history(task, conversation_history)
         target = focused_fix_target(
@@ -1969,7 +1980,7 @@ class AgentLoop:
         # microtask. Only an operation with a fully prepared, approved payload
         # may bypass decomposition and model execution.
         deterministic_single_file = (plan.deterministic_operation is not None
-                                     or plan.summary.startswith(FOCUSED_PREFIX))
+                                     or focused_target(plan.summary) is not None)
         registry_snapshot = (
             None if deterministic_single_file or self._cognitive_brain is None
             else self._load_cognitive_registry(root, state)

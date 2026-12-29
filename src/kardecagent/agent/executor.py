@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from .task_context import focused_target
 from ..llm.client import LLMResponse
 from .micro_agents import is_small_model, plan_files
 from .. import insights
@@ -97,6 +98,7 @@ def small_model_tools(request: str) -> frozenset[str]:
 
 _NEW_FILE_TASK = re.compile(
     r"\b(?:nov[oa]s?\s+(?:arquivo|script)s?|(?:arquivo|script)s?\s+nov[oa]s?|new\s+file)\b", re.IGNORECASE)
+_DOCUMENT_SUFFIXES = {".md", ".markdown", ".txt", ".rst", ".html", ".css", ".yml", ".yaml", ".csv"}
 RISK_RANK = {"normal": 0, "low_risk": 1, "sensitive": 2, "high_risk": 3}
 
 class AgentExecutor:
@@ -283,11 +285,22 @@ class AgentExecutor:
                 f"write_file with path {name!r} and the complete content.")
 
     @staticmethod
+    def _relative_path(root: Path, action):
+        """An absolute path inside the project is the same file, written the long way."""
+        raw = action.arguments.get("path")
+        if isinstance(raw, str) and Path(raw).is_absolute():
+            target, base = Path(raw).resolve(), root.resolve()
+            if base in target.parents:
+                return replace(action, arguments={**action.arguments, "path": target.relative_to(base).as_posix()})
+        return action
+
+    @staticmethod
     def _is_whole_task(task: str, plan, action) -> bool:
         """True when writing this one file is all the request asked for."""
-        files = plan_files(plan)
+        target = focused_target(plan.summary)
+        files = [target] if target else plan_files(plan)
         path = str(action.arguments.get("path", "")).replace("\\", "/")
-        generated = plan.summary.startswith("Correção focada em ") or len(plan.steps) <= 2
+        generated = bool(target) or len(plan.steps) <= 2
         return bool(generated and len(files) == 1 and files[0].rsplit("/", 1)[-1] == path.rsplit("/", 1)[-1]
                     and not _GIT_REQUEST.search(task))
 
@@ -404,6 +417,20 @@ class AgentExecutor:
                     # with no test command must still be verifiable by it.
                     ok = result["summary"]["failed"] == 0
                     result["summary"]["verified"] = result["verified"] = ok
+
+        # Text and markup have nothing to compile or test. Failing them for that
+        # made every documentation task end as "failed".
+        summary = result["summary"]
+        written = [root / path for path in (changed_paths or [])]
+        if (not summary["available"] and not summary["failed"] and written
+                and all(path.suffix.lower() in _DOCUMENT_SUFFIXES and path.is_file()
+                        and path.stat().st_size for path in written)):
+            result["checks"].append({
+                "kind": "document", "available": True, "passed": True, "status": "passed",
+                "summary": "Arquivo de texto gravado; não há teste aplicável. Revise o conteúdo."})
+            for key in ("total", "available", "passed"):
+                summary[key] += 1
+            summary["verified"] = result["verified"] = True
 
         profile = detect_project(root)
         if profile.kind in {"web", "static-html"}:
@@ -1613,6 +1640,7 @@ class AgentExecutor:
                         active_step_description=active_step_description(),
                         model=model_name,
                     )
+                action = self._relative_path(root, action)
             except ToolCallError as exc:
                 signature = (str(exc), response.content.strip())
                 repeated_invalid_count = repeated_invalid_count + 1 if signature == last_invalid_signature else 1

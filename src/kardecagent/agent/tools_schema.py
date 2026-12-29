@@ -122,6 +122,36 @@ def _validate_arguments(tool: str, arguments: Any) -> dict[str, Any]:
         if key in arguments and arguments[key] < 1: raise ToolCallError(f"argument '{key}' must be at least 1")
     return arguments
 
+_ALIASES = {
+    "replace_in_file": {"search": "find", "old": "find", "old_text": "find", "new": "replace", "new_text": "replace"},
+    "complete_step": {"step_number": "step"},
+}
+# Harmless extras that small models add to look-only tools.
+_IGNORABLE = {"list_files": {"limit", "recursive", "search"}, "read_file": {"limit", "encoding"}}
+
+
+def _repair_arguments(tool: str, payload: dict, arguments, expected_step: int | None):
+    """Fix the shape mistakes small models make, without changing what they asked for."""
+    if not isinstance(arguments, dict):
+        return arguments
+    fixed = dict(arguments)
+    nested = fixed.pop("plan_step", None)
+    if payload.get("plan_step") is None and nested is not None:
+        payload["plan_step"] = nested
+    for wrong, right in _ALIASES.get(tool, {}).items():
+        if wrong in fixed and right not in fixed:
+            fixed[right] = fixed.pop(wrong)
+    schema = TOOL_SCHEMAS[tool]
+    for name in _IGNORABLE.get(tool, ()):
+        if name not in schema["types"] and name not in schema["optional"]:
+            fixed.pop(name, None)
+    if tool == "complete_step" and "step" not in fixed:
+        step = payload.get("plan_step", expected_step)
+        if isinstance(step, int):
+            fixed["step"] = step
+    return fixed
+
+
 def parse_tool_call(content: str, *, expected_plan_step: int | None = None) -> ToolCall:
     """Parse an action and bind step-scoped tools to the executor's active step.
 
@@ -146,6 +176,7 @@ def parse_tool_call(content: str, *, expected_plan_step: int | None = None) -> T
             arguments = dict(arguments)
             arguments.pop("expected_evidence", None)
     if tool not in TOOL_SCHEMAS: raise ToolCallError("unknown tool: " + tool)
+    arguments = _repair_arguments(tool, payload, arguments, expected_plan_step)
     plan_step = payload.get("plan_step")
     plan_step_inferred = False
     # Some small models serialize integer fields as decimal strings. Preserve

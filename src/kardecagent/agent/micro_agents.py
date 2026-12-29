@@ -55,7 +55,7 @@ def micro_board(plan) -> TaskBoard:
         board.add(Subtask(
             id=sid, title=f"Agente {index}: {names}", objective=instruction,
             # Earlier files stay in scope so this agent can read what it depends on.
-            scope=tuple([*group, *done]), dependencies=(previous,) if previous else (),
+            scope=tuple([*group, *done, *[name for name in files if name not in group and name not in done]]), dependencies=(previous,) if previous else (),
             completion_criteria=(f"A parte de {names} foi implementada e relida.",),
             plan_steps=steps, execution_steps=(instruction,), depth=0,
         ))
